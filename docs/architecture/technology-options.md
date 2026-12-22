@@ -1,7 +1,6 @@
 # Technology recommendation for first daily use
 
-The [client direction](decisions/001-clients.md) and
-[server database](decisions/002-server-database.md) are accepted.
+The [decision index](overview.md#client-strategy) records the accepted stack.
 The scores below express engineering judgment. The standalone database
 experiment supplies no application performance or security measurements.
 
@@ -9,14 +8,14 @@ experiment supplies no application performance or security measurements.
 
 Build a Progressive Web App (PWA) with SvelteKit and TypeScript. Run the daily
 rules and self-check locally. Serve the static files independently of the sync
-operator. Evaluate one ASP.NET Core service with
+operator. Use one [ASP.NET Core service](decisions/003-backend-framework.md) with
 [PostgreSQL](decisions/002-server-database.md) for the self-hosted instance.
 Plan a Capacitor mobile client with native Android
 capture. Defer that client until after the first web release.
 
-This assumes an initial deployment on one host with local persistent storage,
-few simultaneous writes and no existing identity service. Revisit the server
-choice if those assumptions change. Developer familiarity has no weight.
+The initial deployment assumes one host with local persistent storage and
+few simultaneous writes. [Local accounts](decisions/004-account-sign-in.md)
+work independently of optional OpenID Connect integration.
 
 ## Client comparison
 

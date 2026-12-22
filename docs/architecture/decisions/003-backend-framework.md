@@ -1,9 +1,10 @@
 # ADR-003 · Backend framework
 
-Proposed. Start with one ASP.NET Core service on
+Accepted. Start with one ASP.NET Core service on
 [.NET 10 with long-term support](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core)
-if a household can run Mood Observer with local accounts and PostgreSQL alone.
-Confirm the account requirement before accepting this decision.
+and PostgreSQL. Integrated account management lets a household run the service
+without deploying an external identity provider. See [ADR-004](004-account-sign-in.md)
+for local accounts and optional external sign-in.
 
 ## What does the server actually do?
 
@@ -26,15 +27,15 @@ case for Go is the narrow server responsibility. The strongest case for
 Fastify is avoiding a second language. Sharing scoring logic with the server
 has little value because the server has no plaintext observations.
 
-## Costs of the proposed choice
+## Costs of the choice
 
 - The project adds a C# toolchain. It must also protect and persist the
   [server's data protection keys](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/default-settings?view=aspnetcore-10.0)
   across container replacement. These keys must be separate from user content keys.
 - Identity's [built-in bearer tokens](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/identity-api-authorization?view=aspnetcore-10.0)
-  are proprietary. An OpenID Connect provider would be a separate decision.
-  Adopt the account components without assuming a session transport or exposing
-  open registration. Device approval and content recovery remain separate.
+  are proprietary. Keep the choice of session transport separate from external
+  sign-in. Registration policy, device approval and content recovery still
+  require a security design.
 - Keep account state out of reusable [database contexts](https://learn.microsoft.com/en-us/ef/core/performance/advanced-performance-topics#managing-state-in-pooled-contexts).
   Prefer a fresh context per operation initially. Connection pooling is
   independent. Make each [retry](https://learn.microsoft.com/en-us/ef/core/miscellaneous/connection-resiliency)
@@ -54,5 +55,4 @@ has little value because the server has no plaintext observations.
    the [isolation cases](002-server-database.md#acceptance-evidence-for-v010)
    through the service. Replay an operation after a lost response and revoke
    a device before retrying. Verify both the stored rows and what each client
-   receives. Compare candidate frameworks on this flow if the choice remains
-   contested. No backend has passed these tests yet.
+   receives. These tests are planned.

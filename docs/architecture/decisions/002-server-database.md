@@ -29,7 +29,7 @@ We accept the operational cost of running PostgreSQL because a second
 ownership check matters even for a two-person instance. SQLite would have
 been sufficient for the expected load.
 
-If ASP.NET Core is selected, evaluate [Npgsql](https://www.npgsql.org/efcore/).
+Evaluate [Npgsql](https://www.npgsql.org/efcore/) for the [ASP.NET Core service](003-backend-framework.md).
 Supporting both engines would require [separate Entity Framework Core migrations](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/providers)
 and verification for each. Keep client storage independent of that choice.
 

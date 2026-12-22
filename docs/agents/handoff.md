@@ -1,14 +1,14 @@
 # Engineering discovery handoff
 
-**Next question.** Must self-hosted installations work with local accounts
-and no external identity provider? Review [ADR-003](../architecture/decisions/003-backend-framework.md).
-ASP.NET Core is proposed. Device enrollment, recovery and browser sessions
-still need a security design.
+**Next topic.** Security architecture. Start with the first account and
+registration policy on a new instance. Read [ADR-004](../architecture/decisions/004-account-sign-in.md)
+and the [trust boundaries](../architecture/overview.md#who-can-read-the-content).
+Linking, browser sessions, device enrollment and recovery remain open.
 
 **Accepted.** The [product scope](../product/product-spec.md) passed validation.
-[ADR-001](../architecture/decisions/001-clients.md) sets the client direction.
-[ADR-002](../architecture/decisions/002-server-database.md) requires PostgreSQL
-row-level security and isolation tests from v0.1.0.
+The [decision index](../architecture/overview.md#client-strategy) covers
+SvelteKit, PostgreSQL with row-level security, ASP.NET Core and local accounts
+with optional OpenID Connect. External sign-in has no release target yet.
 The [first daily use](../product/product-spec.md#first-daily-use) target is v0.2.0.
 
 **Current boundary.** Work is local on `codex/product-discovery`. The private

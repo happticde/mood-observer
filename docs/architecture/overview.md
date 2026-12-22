@@ -6,11 +6,13 @@
 | --- | --- |
 | [ADR-001 · Web and mobile clients](decisions/001-clients.md) | Accepted |
 | [ADR-002 · Server database](decisions/002-server-database.md) | Accepted |
-| [ADR-003 · Backend framework](decisions/003-backend-framework.md) | Proposed |
+| [ADR-003 · Backend framework](decisions/003-backend-framework.md) | Accepted |
+| [ADR-004 · Account sign-in](decisions/004-account-sign-in.md) | Accepted |
 
 The [technology comparison](technology-options.md) explains the alternatives.
-The backend framework, security design and boundary between shared and native
-code remain open. The database experiment covers a synthetic policy only.
+Browser sessions, device approval, content encryption and the boundary between
+shared and native code remain open. The database experiment covers a synthetic
+policy only.
 
 | Stage | Goal | Evidence |
 | --- | --- | --- |

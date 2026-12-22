@@ -8,7 +8,7 @@ Dates and delivery commitments remain open. See the [roadmap](roadmap.md).
 
 | ID | Capability | Target | Acceptance example | Depends on |
 | --- | --- | --- | --- | --- |
-| F-016 | Private accounts on a self-hosted instance | v0.1.0 | A second account cannot read, change or receive the first account's records through interactive or background operations. Verify the [database isolation tests](../architecture/decisions/002-server-database.md#acceptance-evidence-for-v010). | None |
+| F-016 | Private accounts on a self-hosted instance | v0.1.0 | Local accounts work by default without an external provider. A second account cannot read, change or receive the first account's records through interactive or background operations. Verify the [database isolation tests](../architecture/decisions/002-server-database.md#acceptance-evidence-for-v010). | None |
 | F-017 | End-to-end encryption and recovery | v0.1.0 | Only authorized devices can read test content. Operator access to storage, backups and logs reveals no content. Test recovery and an explicitly confirmed fresh start separately. | F-016 |
 | F-018 | Offline recording and device sync | v0.1.0 | Record offline and reconnect twice. The second device receives each test event once. | F-017 |
 | F-001 | Personal indicators | v0.2.0 | Create and edit a color and mode. Past observations retain their original meaning. | F-017 |
@@ -28,6 +28,7 @@ Dates and delivery commitments remain open. See the [roadmap](roadmap.md).
 | F-019 | Optional reminders | v0.4.0 | Respect per-category choices, quiet hours, snooze and device coordination. Keep personal content out of push payloads. | F-018, F-008 |
 | F-020 | Zen mode | v0.5.0 | Switch manually by default. Allow an optional threshold, retain critical notices and keep all functions reachable. | F-003 |
 | F-021 | Mobile capture outside the app | Later, Android first | Record a configured break offline from a widget or quick action. Two intentional taps count twice. Retrying one action counts once. Verify [individual lock-screen permissions](user-journeys.md#choose-lock-screen-actions) on each supported entry point, including interactive reminders when F-019 is available. | F-002 |
+| F-022 | Optional OpenID Connect sign-in | Unscheduled | An operator can enable external sign-in. Verify [identity separation and device approval](../architecture/decisions/004-account-sign-in.md#planned-verification) with synthetic accounts. | F-016, F-017 |
 | F-009 | Alternative assessment methods | Later | Recalculate the same history under a named version while preserving earlier results and the red safety rule. | F-005, F-006 |
 | F-010 | Trusted people | v1.x | Invite and revoke a person without implicitly sharing any history. | F-017 |
 | F-012 | Selective access | v1.x | Grant observation submission separately from reading selected content. Revocation prevents future access to new content. | F-010 |
