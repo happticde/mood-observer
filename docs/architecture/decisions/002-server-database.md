@@ -1,7 +1,8 @@
 # ADR-002 · Server database
 
-Proposed for discussion. PostgreSQL is the current recommendation for the
-sync service. Browser and mobile storage are separate decisions.
+Accepted. Use PostgreSQL as the only server database. Require Row-Level
+Security (RLS) and automated isolation tests for account-owned sync records
+from v0.1.0. Browser and mobile storage are separate decisions.
 
 ## What changed in the comparison?
 
@@ -22,12 +23,11 @@ check on the affected rows when the authenticated account context is correct.
 | Verification | Test all application paths and [database restore](https://sqlite.org/backup.html). | Also test role privileges, connection reuse, policies after migrations and [complete backups](https://www.postgresql.org/docs/current/app-pgdump.html). |
 | Future sharing | Add explicit recipient grants to application queries. | Test grants in both the application and database policies before enabling sharing. |
 
-## Recommendation and limits
+## Decision and limits
 
-Choose one server database. Prefer PostgreSQL if we will implement and test
-row-level security for account-owned sync records from v0.1.0. If simple
-single-process hosting takes priority and we would skip those policies,
-choose SQLite. No measured bottleneck justifies PostgreSQL on throughput alone.
+We accept the operational cost of running PostgreSQL because a second
+ownership check matters even for a two-person instance. SQLite would have
+been sufficient for the expected load.
 
 If ASP.NET Core is selected, evaluate [Npgsql](https://www.npgsql.org/efcore/).
 Supporting both engines would require [separate Entity Framework Core migrations](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/providers)
@@ -46,7 +46,8 @@ and application authorization remain mandatory.
 
 ## Acceptance evidence for v0.1.0
 
-Use a disposable real database and synthetic data. These tests are planned.
+Run against disposable PostgreSQL with synthetic data. The release requires
+evidence from the actual application schema and runtime role.
 
 1. Reuse one pooled connection for account A, account B, no account, then A.
    Repeat after a rollback and with a retried background job.
@@ -58,3 +59,15 @@ Use a disposable real database and synthetic data. These tests are planned.
    Reject revoked devices at the service boundary.
 4. Repeat after migration and restore. Verify both accounts were backed up
    completely and the restored service still enforces the policies.
+
+## Initial evidence
+
+The [database experiment](../../../tests/postgres/check-rls.sh) passed on
+PostgreSQL 17.10 and 18.7 before and after restoring a dump into another
+database in the same disposable cluster. It exercises a sample policy with
+a non-owner role on one connection, including commit, rollback, missing
+context, cross-account writes and a duplicate operation.
+
+The test sets the account directly. It cannot verify authentication, driver
+pooling, application migrations, worker retries, device revocation or role
+provisioning on a fresh cluster. Track those checks under F-016.

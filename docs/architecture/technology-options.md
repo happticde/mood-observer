@@ -1,8 +1,9 @@
 # Technology recommendation for first daily use
 
-The [client direction](decisions/001-clients.md) is accepted. Server options
-remain under review. The scores below express engineering judgment.
-No prototype, performance measurements or security review exist yet.
+The [client direction](decisions/001-clients.md) and
+[server database](decisions/002-server-database.md) are accepted.
+The scores below express engineering judgment. The standalone database
+experiment supplies no application performance or security measurements.
 
 ## Recommended starting point
 
@@ -102,14 +103,9 @@ reader tests and an explicit cache policy are still required.
 
 ## Server choices
 
-| Option | Main benefit | Cost or reason to revisit |
-| --- | --- | --- |
-| ASP.NET Core on [.NET 10 with long-term support](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) | [Identity](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/identity-api-authorization?view=aspnetcore-10.0) and [resource authorization](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/resource-based?view=aspnetcore-10.0) address account management and owner checks. | Adds C# tooling. Account login and content decryption remain separate. |
-| [Fastify with TypeScript](https://fastify.dev/docs/latest/Reference/TypeScript/) | One language for the initial clients and server. | Choose and integrate an identity solution. The server has little use for the client-only scoring rules. |
-| [Go](https://go.dev/doc/tutorial/compile-install) | A compiled service with a simple deployment path. | Reconsider if an external identity provider handles account management and the service mainly relays encrypted changes. |
-
-The [server database comparison](decisions/002-server-database.md) revisits
-the original SQLite preference and defines the account isolation tests.
+The [backend comparison](decisions/003-backend-framework.md) evaluates
+ASP.NET Core, Go, Fastify and Django against the same
+[PostgreSQL isolation requirements](decisions/002-server-database.md).
 
 ## Evidence needed before commitment
 

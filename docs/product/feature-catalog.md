@@ -8,7 +8,7 @@ Dates and delivery commitments remain open. See the [roadmap](roadmap.md).
 
 | ID | Capability | Target | Acceptance example | Depends on |
 | --- | --- | --- | --- | --- |
-| F-016 | Private accounts on a self-hosted instance | v0.1.0 | A second account cannot read, change or receive the first account's records through interactive or background operations. | None |
+| F-016 | Private accounts on a self-hosted instance | v0.1.0 | A second account cannot read, change or receive the first account's records through interactive or background operations. Verify the [database isolation tests](../architecture/decisions/002-server-database.md#acceptance-evidence-for-v010). | None |
 | F-017 | End-to-end encryption and recovery | v0.1.0 | Only authorized devices can read test content. Operator access to storage, backups and logs reveals no content. Test recovery and an explicitly confirmed fresh start separately. | F-016 |
 | F-018 | Offline recording and device sync | v0.1.0 | Record offline and reconnect twice. The second device receives each test event once. | F-017 |
 | F-001 | Personal indicators | v0.2.0 | Create and edit a color and mode. Past observations retain their original meaning. | F-017 |

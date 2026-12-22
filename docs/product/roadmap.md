@@ -34,8 +34,8 @@ and where time was lost.
 - **Before processing personal data.** Review the [architecture proposal](../architecture/overview.md)
   and define the threat model, trusted clients, metadata limits, device
   enrollment and recovery. Review export,
-  migration, deletion and offline conflicts. The [client decision](../architecture/decisions/001-clients.md)
-  is accepted. Server choices remain open.
+  migration, deletion and offline conflicts. The [client and server database](../architecture/overview.md#client-strategy)
+  are accepted. The backend framework remains open.
 - **Before daily use.** Define local day boundaries across travel, when to offer
   the self-check and how to keep the result hidden until the user chooses.
 - **Before trend scoring.** Choose rolling or calendar windows, gap handling,

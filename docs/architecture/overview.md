@@ -5,11 +5,12 @@
 | Architecture decision record | State |
 | --- | --- |
 | [ADR-001 · Web and mobile clients](decisions/001-clients.md) | Accepted |
-| [ADR-002 · Server database](decisions/002-server-database.md) | Proposed |
+| [ADR-002 · Server database](decisions/002-server-database.md) | Accepted |
+| [ADR-003 · Backend framework](decisions/003-backend-framework.md) | Proposed |
 
 The [technology comparison](technology-options.md) explains the alternatives.
-The backend, security design and precise boundary between shared and native
-code remain open. No implementation or security review has taken place.
+The backend framework, security design and boundary between shared and native
+code remain open. The database experiment covers a synthetic policy only.
 
 | Stage | Goal | Evidence |
 | --- | --- | --- |
@@ -154,7 +155,7 @@ These checks are planned. They do not establish security on their own.
 
 | Target | Check |
 | --- | --- |
-| v0.1.0, F-016 | Two accounts on one instance cannot access or change each other's records through direct requests, retries or background sync. Switching accounts keeps queued writes separate. |
+| v0.1.0, F-016 | Verify [PostgreSQL account isolation](decisions/002-server-database.md#acceptance-evidence-for-v010) on real migrations, direct requests, retries and background sync. Switching accounts keeps queued writes separate. |
 | v0.1.0, F-017 | Review the threat model and established encryption and recovery mechanisms. Check enrollment, revocation, recovery, confirmed fresh start and loss of all recovery paths. Inspect synthetic logs, storage and backups for personal content. |
 | v0.1.0, F-018 | Record offline, close and reopen the browser offline, unlock, undo and reconnect. Verify convergence without background sync or duplicates. Test refused storage and failed saves. |
 | v0.2.0, F-001 to F-003 and F-015 | Run both first-use journeys in an ordinary desktop tab without installation and on Android. Test one-tap recording in under five seconds, historical indicator edits, all daily rules, skipped self-checks and preserved comparisons. |
