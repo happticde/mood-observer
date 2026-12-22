@@ -1,0 +1,79 @@
+# Mood Observer product specification
+
+The product owner approved the Product Validation Gate on 2026-12-22.
+The first daily-use target is v0.2.0.
+
+## Who this helps
+
+People can get used to a sustained workload and gradually change what they
+consider normal. A person may also know which breaks help them, yet rarely
+take one on a busy day. Mood Observer helps people notice those patterns
+and act on their own terms.
+
+Users define their own signs of balance, strain and overload. They can record
+an observation in one tap, see why the day has a particular color and choose
+what to do next. The colors describe personal rules. They carry no clinical
+interpretation.
+
+## What counts as success
+
+Either outcome is valuable on its own. Both can occur on the same day.
+
+| Outcome | Question for the first daily-use review | Possible evidence |
+| --- | --- | --- |
+| More self-initiated recovery | Did I actually take more breaks or do more of the recovery activities I chose than before? | A concrete change in routine, even when the daily color agrees with my impression |
+| Greater awareness | Did a difference between how I felt and what I recorded prompt reflection? | A user notices an unexpected yellow or especially red signal and can explain why it appeared |
+
+Before trying the app, optionally describe a typical day in a private note.
+After roughly two weeks, compare similar days and recall one concrete example.
+Ask whether the app helped, added pressure or was hard to use on difficult days.
+More entries alone may reflect better logging. Missing entries say nothing
+about whether an activity happened. A discrepancy alone does not establish
+which perspective was more accurate.
+
+No daily targets, streaks, mandatory surveys or automatic reporting. Keep
+personal histories and check-ins private. Use synthetic examples in public
+issues and tests. Evaluate the development process separately from user outcomes.
+
+## First daily use
+
+On a phone or in a desktop browser, users can set up personal indicators, log
+and correct events offline, then synchronize across devices. Desktop use
+requires no installation. A break can be a repeatable green indicator.
+Users can take action without waiting for a recommendation. An optional
+self-check captures a first impression before the daily result appears.
+Skipping it must never delay recording.
+
+The initial usability target is one tap or click in under five seconds for
+a configured action on the open app screen. Test this on both device types,
+including offline. Require no typing or confirmation for routine entries.
+Separately, measure the effort to record a break starting on the phone's
+home screen with the app closed. Use this baseline to evaluate mobile shortcuts.
+
+## Boundaries
+
+- Aim for open-source, self-hosted use by individuals and groups. Keep users'
+  data separate. A hosted service and an independent local mode remain options.
+- Require end-to-end encryption from the first release. Operators must be
+  unable to read personal content, including self-checks, actions, derived
+  signals and shared observations. Calculate signals on authorized devices.
+  Document unavoidable metadata separately.
+- Give each user a personal recovery key, a way to authorize another device
+  and encrypted backup and restore. Support export, migration and deletion.
+- Keep decisions with the user. Recommendations, reminders, sharing and
+  automatic interface changes require user choice.
+- Provide calm, accessible light and dark views with limited motion.
+  Pair color with text and symbols. Avoid
+  blame, rewards for logging or penalties for inactivity.
+
+## Approved scope and next review
+
+The approval covers the [journeys](user-journeys.md), [feature catalog](feature-catalog.md),
+[domain model](domain-model.md), [decisions D-001 through D-025](product-decisions.md)
+and [initial roadmap](roadmap.md) as the basis for engineering. Later targets
+remain provisional. Revisit both outcomes after first daily use.
+
+After approval, [D-026 through D-028](product-decisions.md#clarification-after-product-validation)
+clarified browser access, mobile strategy and control over lock-screen actions. The
+[architecture proposal](../architecture/overview.md) is under discussion.
+Engineering verification and release approval are separate steps.
