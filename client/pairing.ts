@@ -6,7 +6,8 @@ import { answerBody, approvalBody, check, comparison, createOffer, encode, hash,
 import type { Applicant, Exchange } from "./exchange.js";
 import { deliverRevision, openConfiguration, openDelivery, sealConfiguration } from "./delivery.js";
 import type { Configuration } from "./delivery.js";
-import { recoveryAuthorization } from "./revision.js";
+import { historicalGrant, recoveryAuthorization } from "./revision.js";
+import type { Verified } from "./revocation.js";
 import type { Hpke, RecoveryDocument, Revision } from "./revision.js";
 import type { createSession } from "./session.js";
 import type { Grant } from "./vault.js";
@@ -29,7 +30,8 @@ function today(zone: string) {
 export function pairing(identity: ActiveIdentity | Applicant, session: Session, hpke: Hpke,
     current: () => void, approveKey: (passphrase: string) => Promise<CryptoKey>,
     initial: PairState | undefined, persist: (state: PairState) => Promise<void>,
-    sync: (fields: string[], request?: string[]) => Promise<string[]>, guard: (tips: string[]) => Promise<void>) {
+    sync: (fields: string[], request?: string[]) => Promise<Verified>, guard: (tips: string[]) => Promise<void>,
+    boundary: (approval: string[]) => Promise<string | undefined>) {
   const { enrollment } = identity;
   const { root } = enrollment;
   const applicant = "request" in identity ? identity : undefined;
@@ -77,25 +79,24 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
 
   async function send(fields: string[], authority?: CryptoKey) {
     check(actionEpoch === epoch);
-    const tips = await sync(fields, state?.request);
+    const membership = await sync(fields, state?.request);
     const key = authority ?? await matchKey(identity.serviceKey, applicant ? applicant.request[10] : root[8]);
     current();
     const challenge = await session.challenge(account);
     const proof = await sign(key, encode([...prefix(fields, "pair-service"), challenge, await hash(fields)]));
     const rows = await dispatch(session.origin, account, async () => {
-      await guard(tips);
+      await guard(membership.tips);
       current();
       check(actionEpoch === epoch);
       return session.pair(account, fields, challenge, proof);
     });
     current();
-    if (fields[2] === "pair-source" || fields[2] === "pair-record") check(tips.includes(rows[0]?.[8]));
-    return rows;
+    return { rows, membership };
   }
 
   async function read(fields?: string[], authority?: CryptoKey) {
     const saved = known();
-    const result = await send(fields ?? prefix(saved.request, peer ? "pair-inspect" : "pair-read"), authority);
+    const { rows: result } = await send(fields ?? prefix(saved.request, peer ? "pair-inspect" : "pair-read"), authority);
     const chain = await verifyChain(root, saved, result);
     if (saved.active) check(!!chain.configuration);
     if (saved.fullGrant) check(!!chain.fullGrant);
@@ -147,22 +148,25 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
   }
 
   async function sourceRevision(request: string[], operation: string) {
-    const [record, device] = await send([...prefix(request, "pair-source"), operation]);
+    const { rows: [record, device], membership } = await send([...prefix(request, "pair-source"), operation]);
     check(record[9] === operation);
-    return { record, device };
+    const chain = historicalGrant(root, membership, record);
+    return { revision: { record, device }, author: chain && { chain, firstDay: await boundary(chain[1]) } };
   }
 
-  async function deliver(source: string | Revision, document?: RecoveryDocument) {
+  async function deliver(source: string | Revision, document?: RecoveryDocument,
+      snapshot?: Awaited<ReturnType<typeof refresh>>) {
     const operation = typeof source === "string" ? source : source.record[9];
     const pending = known().pendingCopy;
     if (pending && pending.operation !== operation) throw Error("Resume pending delivery first");
-    const { request, grant, active, copies } = await refresh();
+    const { request, grant, active, copies } = snapshot ?? await refresh();
     const delivery = { enrollment, request, grant, firstDay: active.firstDay };
     const authority = document && await recoveryAuthorization(document, enrollment);
-    const revision = typeof source === "string" ? await sourceRevision(request, operation) : source;
+    const { revision, author } = typeof source === "string" ? await sourceRevision(request, operation)
+      : { revision: source, author: undefined };
     const distributor = document ?? peer;
     check(!!distributor);
-    const copy = await deliverRevision(hpke, delivery, revision, distributor);
+    const copy = await deliverRevision(hpke, delivery, revision, distributor, author);
     if (!copy) return null;
     const previous = copies.find(item => item[9] === copy[9] && item[10] === copy[10]);
     const retry = pending && same(pending.fields.slice(0, 12), copy.slice(0, 12)) ? pending.fields : undefined;
@@ -179,8 +183,41 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
     return attempt[10];
   }
 
+  async function receive(saved: Awaited<ReturnType<typeof refresh>>, copy: string[]) {
+    const { request, approval, fullGrant, active } = saved;
+    const grant = copy[9] === await hash(approval) ? approval : fullGrant;
+    check(!!applicant && !!grant);
+    const { rows: [record], membership } = await send([...prefix(request, "pair-record"), copy[10]]);
+    const author = historicalGrant(root, membership, record);
+    const intent = await openDelivery(hpke, { enrollment, request, grant, firstDay: active.firstDay },
+      record, copy, applicant.recipientKey, author);
+    return { operation: record[9], intent };
+  }
+
   return {
     grant,
+    receiveAll: action(async () => {
+      check(!!applicant);
+      const saved = await refresh(), edits = [];
+      for (const copy of saved.copies) edits.push(await receive(saved, copy));
+      return edits;
+    }),
+    share: action(async (operations: string[]) => {
+      check(!!peer);
+      if (!state?.configuration || !operations.length) return;
+      if (state.pendingCopy) await deliver(state.pendingCopy.operation);
+      // Reuse the verified copy list for this pass. Each key release still
+      // checks the live grant, revocations and the local vault before sending.
+      const snapshot = await refresh();
+      for (const operation of operations) await deliver(operation, undefined, snapshot);
+    }),
+    receipt: action(async (operation: string) => {
+      check(!!applicant && !!known().active);
+      const { rows } = await send([...prefix(known().request, "pair-receipt"), operation]);
+      if (!rows.length) return;
+      check(rows.length === 1 && rows[0].length === 1 && /^[0-9a-f]{64}$/.test(rows[0][0]));
+      return rows[0][0];
+    }),
     invalidate(excluded: string[]): PairState | undefined {
       ++epoch;
       // Preserve the local grant for an offline reader. An unfinished
@@ -203,7 +240,7 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       check(!!applicant);
       const { request } = applicant;
       unexpired(request);
-      const rows = await send(request);
+      const { rows } = await send(request);
       check(rows.length === 1 && same(rows[0], request));
       return request;
     }),
@@ -212,7 +249,7 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       const request = [...candidate], configuration = structuredClone(settings);
       await verifyRequest(root, request);
       unexpired(request);
-      const rows = await send(prefix(request, "pair-inspect"));
+      const { rows } = await send(prefix(request, "pair-inspect"));
       check(rows.length === 1 && same(rows[0], request));
       const firstDay = today(configuration.zone);
       const sealed = await sealConfiguration(hpke, request, firstDay, configuration);
@@ -312,14 +349,10 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
     }),
     open: action(async (receipt: string) => {
       check(!!applicant);
-      const { request, approval, fullGrant, active, copies } = await refresh();
-      const copy = copies.find(item => item[10] === receipt);
+      const saved = await refresh();
+      const copy = saved.copies.find(item => item[10] === receipt);
       check(!!copy);
-      const grant = copy[9] === await hash(approval) ? approval : fullGrant;
-      check(!!grant);
-      const [record] = await send([...prefix(request, "pair-record"), receipt]);
-      return openDelivery(hpke, { enrollment, request, grant, firstDay: active.firstDay },
-        record, copy, applicant.recipientKey);
+      return (await receive(saved, copy)).intent;
     }),
   };
 }

@@ -1,13 +1,13 @@
 # Mood Observer handoff
 
-**Next session · F-018.** Check [C1](https://github.com/happticde/mood-observer/issues/15)
-and the [offline tests](dev-env.md#offline-recording-and-restart).
-Confirm review and merge before [C2](https://github.com/happticde/mood-observer/issues/16).
-Can [alternating devices](../architecture/overview.md#one-offline-break-two-devices)
-converge without background sync? Lose an acknowledgment, retry twice
-and preserve independent taps and targeted undo. After re-enrollment,
-verify [confirmed import](../product/user-journeys.md#find-a-revoked-phone)
-only adds authorized missing operations once.
+**Next session · F-018.** Check [C2](https://github.com/happticde/mood-observer/issues/16)
+and the [alternating sync tests](dev-env.md#alternating-writers-and-confirmed-import).
+Confirm review and merge before [C3](https://github.com/happticde/mood-observer/issues/17).
+Can an [offline zone change](../product/user-journeys.md#record-offline-during-a-time-zone-change)
+preserve the assigned day through rotation? Check both sides of corrections
+against the grant. Interrupt a large transfer and resume with another
+eligible peer. Keep [gaps provisional](../architecture/security-protocol.md#delivery-and-provisional-results)
+and measure time and bytes to first use.
 
 **Security boundary.** Check blocks and [permanent removals](../architecture/security-architecture.md#permanent-device-removal)
 inside every transaction. Keep [conflict restrictions](../architecture/security-architecture.md#competing-device-changes)

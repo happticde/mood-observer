@@ -237,6 +237,7 @@ export async function checkBrowserRecovery({ browser, applicant, sql, signIn, at
     assert.deepEqual(await screen(call("pendingRevisions", account)), []);
     const sent = attempts("/revisions").length;
     await assert.rejects(screen(call("commitRevision", account, queued.pending)));
+    await assert.rejects(screen(call("importBreaks", account, passphrase, true)));
     assert.equal(attempts("/revisions").length, sent);
     assert.ok(json(await screen(queue(account))) === queued.sealed && json(await screen(checkOther)) === kept);
     const archive = await screen(stored);

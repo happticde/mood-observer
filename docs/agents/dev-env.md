@@ -486,6 +486,35 @@ pending edits. For the failure cases, repeat the interruptions from the
 browser checks on this test page only. Keep the account, passphrase and
 rows out of test reports. See [coverage and limitations](../architecture/security-architecture.md#offline-recording-and-restart).
 
+## Alternating writers and confirmed import
+
+Run the three [enrollment checks](#first-enrollment) and the
+[recovery variant](#limited-pairing). Repeat the
+[offline restart checks](#offline-recording-and-restart) and run
+`node tests/devices/check_revision.mjs`, `node tests/devices/check_recovery.mjs`
+and `node tests/devices/check_conflicts.mjs`. Use synthetic accounts only.
+
+- The [browser test](../../tests/postgres/sessions/sync-browser.mjs) uses
+  two temporary profiles. After comparison, close each browser and verify
+  no live session before opening the next one. Deny background sync where
+  available. Drop a committed reply in each direction and reconnect twice.
+  Compare operation IDs, active breaks and pending counts. Two taps at
+  the same instant survive independently. Replays keep the targeted undo.
+- Revoke the paired writer with one unacknowledged and one unsent break.
+  Pair again with a fresh limited grant. Decline import, try a wrong
+  passphrase and another account, change a receipt and interrupt the
+  local transaction. Confirm again after restart. Expect one new upload
+  with its original ID, the old queue unchanged and no receipt lookup for
+  the older day or an edit after a known removal. Check a separate
+  [fresh history](../../tests/postgres/sessions/recovery-browser.mjs).
+- The [service checks](../../tests/postgres/sessions/pairing.mjs) exercise
+  session and device proofs, blocks, stale grants and operation collisions.
+  Compare [stored copies](../../tests/postgres/sessions/revisions.mjs) and
+  runtime isolation after restore. A recovered generation must not receive
+  the first device's previous copies through ordinary sync.
+
+See [scope and remaining checks](../architecture/security-architecture.md#alternating-writers-and-confirmed-import).
+
 ## PostgreSQL isolation experiment
 
 With Docker running and a local `postgres:18-alpine` or `postgres:17-alpine`

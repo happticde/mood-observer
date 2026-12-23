@@ -16,8 +16,10 @@ const digest = value => createHash("sha256").update(value).digest("hex");
 
 // Keep both streams private even if an inspection or command fails.
 function docker(args, input, logs = false) {
-  const result = spawnSync("docker", args, { input, encoding: "utf8", timeout: 20000 });
-  assert.equal(result.status, 0, "Docker " + args[0] + " failed");
+  // The repeated foreground exchanges can exceed Node's default 1 MiB
+  // child output limit. Scan complete logs without echoing either stream.
+  const result = spawnSync("docker", args, { input, encoding: "utf8", timeout: 20000, maxBuffer: 8 * 1024 * 1024 });
+  assert.equal(result.status, 0, "Docker " + args[0] + " failed " + (result.error?.code ?? ""));
   return logs ? result.stdout + result.stderr : result.stdout.trim();
 }
 const sql = (query, user = "mood_migration", name = "first") => docker([

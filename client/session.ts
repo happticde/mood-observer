@@ -28,7 +28,7 @@ export function createSession(origin: string) {
     locks.dispatchEvent(new CustomEvent("lock", { detail: resetAccount }));
   }
   type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment" |
-    "/revision-challenge" | "/revisions" | "/pairing" | "/pairing-root" | "/devices" | "/device-access" |
+    "/revision-challenge" | "/revisions" | "/sync" | "/pairing" | "/pairing-root" | "/devices" | "/device-access" |
     "/reset-challenge" | "/reset-code" | "/reset-device" | "/recovery-code" | "/revocations" |
     "/recovery-state" | "/recovery-read" | "/recovery-commit";
 
@@ -187,6 +187,13 @@ export function createSession(origin: string) {
     async commit(accountId: string, revision: Revision, challenge: string, proof: string) {
       requireAccount(accountId);
       return (await request("/revisions", { ...revision, challenge, proof }))?.receipt;
+    },
+    async sync(accountId: string, challenge: string, proof: string) {
+      requireAccount(accountId);
+      const data = await request("/sync", { challenge, proof });
+      requireAccount(accountId);
+      if (!Array.isArray(data?.revisions)) throw Error("Invalid sync response");
+      return data.revisions;
     },
     devices,
     async recoveryState(accountId: string) {

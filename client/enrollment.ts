@@ -130,7 +130,9 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       current(start, accountId);
       active = activated.connect(session, hpke, () => current(start, accountId));
     },
-    async join(invitation: Enrollment, passphrase: string, options?: { archivePrevious: boolean }) {
+    async join(invitation: Enrollment, passphrase: string, options?: {
+      archivePrevious: boolean; previousPassphrase?: string;
+    }) {
       lockTabs();
       const start = epoch;
       const enrollment = structuredClone(invitation);
@@ -140,7 +142,8 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const check = () => current(start, accountId);
       check();
       if (options?.archivePrevious === true)
-        return recoveryVault(origin, accountId, argon, check).rejoin(enrollment, passphrase);
+        return recoveryVault(origin, accountId, argon, check).rejoin(enrollment, passphrase, session,
+          options.previousPassphrase);
       await storeApplicant(origin, enrollment, passphrase, argon, check);
     },
     async unlock(accountId: string, passphrase: string) {
@@ -248,8 +251,19 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       check();
       return activeBreaks(state);
     },
+    syncBreaks(accountId: string) {
+      const { syncBreaks, grant } = authorized(accountId);
+      grant();
+      return syncBreaks(writes.signal);
+    },
+    importBreaks(accountId: string, previousPassphrase: string, confirmed: boolean) {
+      const { importBreaks, grant } = authorized(accountId);
+      grant();
+      return importBreaks(previousPassphrase, confirmed, writes.signal);
+    },
     async stageRevision(accountId: string, intent: string, operation?: string) {
-      const { writer, check } = authorized(accountId);
+      const { writer, check, grant } = authorized(accountId);
+      if (grant().firstDay) throw Error("Use recording for a paired writer");
       return writer().stage(hpke, intent, check, operation);
     },
     async pendingRevisions(accountId: string) {
@@ -260,7 +274,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     },
     async commitRevision(accountId: string, operation: string) {
       const { writer, changes, check } = authorized(accountId);
-      const tips = await changes.sync();
+      const { tips } = await changes.sync();
       check();
       return writer().commit(hpke, session, operation, check, tips);
     },

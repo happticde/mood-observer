@@ -3,7 +3,7 @@ import { createIdentity, digest, hex, sign, unhex, verifyEnrollment } from "./id
 import type { Identity } from "./identity.js";
 import { encode, hash, nonce, same, signed, verifies } from "./exchange.js";
 import type { Enrollment } from "./exchange.js";
-import { recoverWriter, recoveryAuthorization, withRevisionKey } from "./revision.js";
+import { historicalGrant, recoverWriter, recoveryAuthorization, withRevisionKey } from "./revision.js";
 import type { Hpke, RecoveryDocument, Revision } from "./revision.js";
 import { verifyChanges, verifyConfirmations } from "./revocation.js";
 import type { createSession } from "./session.js";
@@ -36,7 +36,7 @@ async function verifyMaterial(value: unknown, account: string, store: RecoverySt
   const { enrollment, state, archives, transition } = value as Material;
   check(Array.isArray(archives));
   const sources = [...archives, { enrollment, state }];
-  const generations = new Map<string, { enrollment: Enrollment; writerTips: string[] }>();
+  const generations = new Map<string, { enrollment: Enrollment; state: Awaited<ReturnType<typeof verifyChanges>> }>();
   const tips: string[] = [];
   const excluded = new Set<string>(), revoked: string[] = [];
   const known = await store.conflict();
@@ -52,10 +52,7 @@ async function verifyMaterial(value: unknown, account: string, store: RecoverySt
     }
     const verified = await verifyConfirmations(await verifyChanges(root, source.state));
     tips.push(...verified.tips);
-    const removed = verified.changes.findIndex(row => row[2] === "resolve"
-      ? [...row[12].split(","), ...row[13].split(",")].includes(root[7]) : row[8] === root[7]);
-    generations.set(root[6], { enrollment: source.enrollment,
-      writerTips: removed < 0 ? verified.tips : verified.tips.slice(0, removed + 1) });
+    generations.set(root[6], { enrollment: source.enrollment, state: verified });
     for (const member of verified.members) {
       check(!excluded.has(member.id));
       excluded.add(member.id);
@@ -148,9 +145,10 @@ export function recovery(session: Session, hpke: Hpke, account: string, unlocked
     for (const revision of revisions) {
       const { record } = revision;
       const source = material.generations.get(record[6]), operation = record[9];
-      check(!!source && source.writerTips.includes(record[8]) && operation > cursor);
+      check(!!source && operation > cursor);
+      const grant = historicalGrant(source.enrollment.root, source.state, record);
       const restored = await withRevisionKey(hpke, source.enrollment, revision, document,
-        async (intent, raw, receipt) => ({ operation, intent, key: hex(raw), receipt }));
+        async (intent, raw, receipt) => ({ operation, intent, key: hex(raw), receipt }), grant);
       current();
       records.push(restored);
       cursor = operation;

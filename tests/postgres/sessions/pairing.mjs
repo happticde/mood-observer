@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { deviceKeys, hex, matchKey, sign, verifyActiveIdentity } from "../../../client/identity.ts";
+import { prepareRevision, proveRevision } from "../../devices/revision-client.mjs";
 import * as hpke from "../../interop/web/hpke.mjs";
 
 const json = JSON.stringify;
@@ -26,7 +27,9 @@ export async function comparison(root, approver, remember) {
   const binding = [hash(request), nonce(), nonce()];
   const answer = await signature(serviceKey, [...prefix("pair-answer"), ...binding, hash(config)]);
   const grant = await signed(approver, [...prefix("pair-approve"), ...binding, answer, hash(config)]);
-  return { prefix, body, prove, request, config, grant, approval, serviceKey };
+  const author = enrollment => ({ request, enrollment,
+    serviceKey: hex(keys[0].scalar), recordKey: hex(keys[1].scalar), recipientKey: hex(keys[3].scalar) });
+  return { prefix, body, prove, request, config, grant, approval, serviceKey, recordKey, author };
 }
 
 export async function checkPairing({ request, other, sql, pending, activated, remember, login }) {
@@ -35,11 +38,15 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   const { serviceKey, recordKey } = await verifyActiveIdentity(identity);
   const approver = await matchKey(pending.approvalKey, root[10]);
   const original = await login();
-  async function authorize(fields, key, handle = original) {
+  async function issue(handle) {
     const response = await request("/revision-challenge", handle, {});
     assert.equal(response.status, 200);
     const { challenge } = await response.json();
     remember(challenge);
+    return challenge;
+  }
+  async function authorize(fields, key, handle = original) {
+    const challenge = await issue(handle);
     const proof = await signature(key, [...fields.slice(0, 9).with(2, "pair-service"), challenge, hash(fields)]);
     return { fields, challenge, proof };
   }
@@ -62,6 +69,30 @@ export async function checkPairing({ request, other, sql, pending, activated, re
 
   const next = await comparison(root, approver, remember);
   const { prefix, body, prove, request: candidate, grant, config, approval, serviceKey: target } = next;
+  const author = next.author(identity.enrollment);
+  const revisions = [];
+  async function sync(handle, status, tip = hash(root), key = serviceKey) {
+    const challenge = await issue(handle);
+    const proof = await signature(key, ["mood-observer", "1", "sync", ...root.slice(3, 8), tip, challenge]);
+    const response = await request("/sync", handle, { challenge, proof });
+    assert.equal(response.status, status);
+    assert.ok(await response.text() === (status === 200 ? json({ revisions }) : ""), "Unexpected sync data");
+    assert.equal((await request("/sync", handle, { challenge, proof })).status, 400);
+  }
+  // Sign a peer attempt for an operation already owned by the first
+  // writer. Only an authorized request reaches the collision check. Neither
+  // a conflict nor rejected credentials may disclose the other writer's copy.
+  async function collide(handle, status, current, tip = hash(root), recipientPoint) {
+    const attempt = await prepareRevision(hpke, author, revision.record[9], nonce(), tip, current);
+    if (recipientPoint) attempt.recipient = await signed(next.recordKey,
+      attempt.recipient.slice(0, -1).with(10, recipientPoint));
+    const challenge = await issue(handle);
+    const proof = await proveRevision(author, attempt, challenge);
+    const response = await request("/revisions", handle, { ...attempt, challenge, proof });
+    assert.equal(response.status, status);
+    assert.ok(await response.text() === "", "Unexpected collision evidence");
+  }
+  const receipt = [...prefix("pair-receipt"), revision.record[9]];
   for (const changed of [body.with(3, randomUUID()), body.with(4, activated.enrollment.root[4]),
     body.with(5, nonce(16)), body.with(6, nonce(16)), body.with(9, String(Date.now() - 60000)),
     body.with(13, root[11]), body.with(13, body[10])]) await check(await prove(changed), target);
@@ -79,6 +110,8 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   const evidence = [candidate, grant];
   await check(grant, serviceKey, evidence);
   await check(grant, serviceKey, evidence);
+  await check(receipt, target);
+  await collide(original, 400, grant);
 
   // A lost approval reply must not allow a new exchange to strand this reader.
   const third = await comparison(root, approver, remember);
@@ -100,6 +133,18 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   await check(source, target);
   await check(source, serviceKey, [revision.record, revision.device]);
   await check(record, target);
+  await check(receipt, target, [[record[9]]]);
+  await check(receipt.with(9, nonce(16)), target, []);
+  await check(receipt, target, 400, activated.handle);
+  await check(receipt, serviceKey);
+  await sync(original, 200);
+  await sync(activated.handle, 400);
+  await sync(original, 400, hash(root), target);
+  await sync(original, 400, nonce());
+  await collide(activated.handle, 400, grant);
+  await collide(original, 400, grant, nonce());
+  await collide(original, 400, grant, hash(root), candidate[13]);
+  await collide(original, 409, grant);
   evidence.push(fullRequest);
   await check(fullRequest, target, evidence);
   await check(prefix("pair-read"), target, evidence);
@@ -116,6 +161,22 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   evidence.push(full);
   await submit(proof, evidence, fresh);
   await submit(proof, 400, fresh);
+  await collide(fresh, 400, grant);
+  await collide(fresh, 409, full);
+
+  const intent = nonce(), operation = nonce(16);
+  remember(intent);
+  const paired = await prepareRevision(hpke, author, operation, intent, undefined, full);
+  const challenge = await issue(fresh);
+  const response = await request("/revisions", fresh, { ...paired, challenge,
+    proof: await proveRevision(author, paired, challenge) });
+  assert.equal(response.status, 200);
+  const digest = hash(paired.record.slice(0, -1));
+  assert.ok(await response.text() === json({ receipt: [digest, paired.record, paired.device] }));
+  revisions.push({ record: paired.record, recipient: paired.recipient });
+  await sync(fresh, 200);
+  await check(source.with(9, operation), serviceKey, [paired.record, paired.recipient]);
+  await check(receipt.with(9, operation), target, [[digest]]);
 
   const copy = [...prefix("pair-copy"), hash(full), record[9], candidate[13],
     hpke.hex((await hpke.receiver()).point), nonce(48)];
@@ -132,19 +193,23 @@ export async function checkPairing({ request, other, sql, pending, activated, re
 
   // Keep the wire requests here so the block tests can retry genuine signed operations.
   return {
-    original, fresh,
+    original, fresh, stored: { revision: paired, intent, grant: [candidate, grant, fullRequest, full] },
     grants: [[candidate, grant, fullRequest, full], [third.request, third.grant]]
       .sort(([a], [b]) => a[8].localeCompare(b[8])),
     writer: { id: root[7], key: approver, serviceKey },
     peer: { id: candidate[8], key: approval, serviceKey: target },
     limited: { id: third.request[8], key: third.approval, serviceKey: third.serviceKey },
-    async revokedWriter(handle) {
+    async revokedWriter(handle, tip) {
+      await sync(handle, 400, tip);
       assert.equal((await request("/enrollment", handle, identity.enrollment)).status, 400);
       await check(third.prefix("pair-inspect"), serviceKey, 400, handle);
       await check([...third.prefix("pair-source"), revision.record[9]], serviceKey, 400, handle);
       await check(third.grant, serviceKey, 400, handle);
     },
-    async blockedReader(handle = fresh) {
+    async blockedReader(handle = fresh, tip = hash(root)) {
+      await sync(handle, 200, tip);
+      await check(receipt, target, 400, handle);
+      await collide(handle, 400, full, tip);
       await check(candidate, target, 400, handle);
       await check(prefix("pair-read"), target, 400, handle);
       await check(record, target, 400, handle);
@@ -154,6 +219,8 @@ export async function checkPairing({ request, other, sql, pending, activated, re
       await check(await prove(body.with(8, nonce(16))), target, 400, handle);
     },
     async blockedWriter() {
+      await sync(original, 400);
+      await collide(original, 400, full);
       const retry = await request("/enrollment", original, identity.enrollment);
       assert.equal(retry.status, 400);
       assert.ok(await retry.text() === "");

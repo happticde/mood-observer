@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { recipient } from "./pairing-browser.mjs";
 import { checkBrowserRecovery } from "./recovery-browser.mjs";
 import { checkBrowserConflicts } from "./conflicts-browser.mjs";
+import { checkBrowserSync } from "./sync-browser.mjs";
 import { retained } from "./revision-browser.mjs";
 
 const json = JSON.stringify;
@@ -320,6 +321,9 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
   await restart();
   await checkBrowserConflicts({ browser, applicant, sql, attempts, rows, local, inspect, abortWrite, lose,
     enroll, connect, vault, queue, scan });
+  await restart();
+  await checkBrowserSync({ browser, applicant, sql, attempts, rows, local, lose, enroll, connect, queue, abortWrite,
+    scan, foreign: other.account });
   scan();
   // Restore the two-account service fixture after inspecting all disposable rows.
   sql(`DELETE FROM mood.local_accounts WHERE account_id IN ('${account}', '${other.account}')`);

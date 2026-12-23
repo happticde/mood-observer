@@ -20,4 +20,11 @@ for (const records of [[first, second, row("c", undo)], [row("c", undo), second,
   assert.throws(() => undoBreak(state, first.operation));
 }
 assert.throws(() => activeBreaks({ records: [row("c", undo)], pending: 1 }));
+// A replay may follow the undo or arrive on a second foreground reconnect.
+const replays = [row("c", undo), first, second, first, row("c", undo), second];
+assert.deepEqual(activeBreaks({ records: replays, pending: 0 }).active.map(item => item.operation), [second.operation]);
+for (const changed of [{ ...undo, day: "2031-06-07" }, { ...undo, calendar: "zone-2" }])
+  assert.throws(() => activeBreaks({ records: [first, row("c", changed)], pending: 0 }));
+assert.throws(() => activeBreaks({ records: [first, row("a", undo)], pending: 0 }));
+assert.throws(() => activeBreaks({ records: [row("b", { ...action, day: "2031-06-07" })], pending: 0 }));
 console.log("Independent breaks, assigned day and targeted undo in either order passed.");

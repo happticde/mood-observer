@@ -105,7 +105,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   function forward(req, res) {
     const { method, url, headers } = req;
     if (!["/registration-scope", "/register", "/login", "/session", "/enrollment", "/logout",
-        "/revision-challenge", "/revisions", "/pairing-root", "/pairing", "/devices", "/device-access",
+        "/revision-challenge", "/revisions", "/sync", "/pairing-root", "/pairing", "/devices", "/device-access",
         "/reset-code", "/reset-challenge", "/reset-device", "/recovery-code", "/revocations",
         "/recovery-state", "/recovery-read", "/recovery-commit"].includes(url) ||
         (url.startsWith("/reset-") && headers.authorization) ||

@@ -116,6 +116,13 @@ export async function checkRecovery({ request, login, sql, remember, restore, pe
   assert.ok(isDeepStrictEqual(saved.enrollment, enrollment) && isDeepStrictEqual(saved.transition, attempt.transition) &&
     isDeepStrictEqual(saved.archives, [{ enrollment: pending.enrollment, state: recovery.state,
       transition: attempt.transition }]));
+  // The recovered history still has the peer's revision, but its original
+  // recipient copy belongs to a different generation.
+  const syncChallenge = await nonce(current);
+  const syncProof = await signature(await matchKey(active.serviceKey, next[8]),
+    [...profile, "sync", ...next.slice(3, 8), hash(next), syncChallenge]);
+  const synced = await send("/sync", { challenge: syncChallenge, proof: syncProof }, 200, current);
+  assert.ok(isDeepStrictEqual(synced, { revisions: [] }));
   const oldChallenge = await nonce(current);
   await send("/revisions", { ...revision, challenge: oldChallenge,
     proof: await proveRevision(pending.identity, revision, oldChallenge) }, 400, current);
