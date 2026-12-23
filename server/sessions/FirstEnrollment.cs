@@ -75,7 +75,7 @@ internal static class FirstEnrollment
         if (await insert.ExecuteNonQueryAsync(cancellation) == 0)
         {
             if (!await DeviceAccess.Lock(connection, account, exclusive: false, cancellation) ||
-                await DeviceAccess.Blocked(connection, account, request.Root[7], cancellation))
+                (await DeviceAccess.Check(connection, account, request.Root[7], cancellation)).Unavailable)
                 return Results.BadRequest();
             // A separate statement sees a concurrent winner after the insert waited.
             await using var retry = connection.CreateCommand();

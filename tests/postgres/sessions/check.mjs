@@ -173,7 +173,7 @@ try {
   const { pending, ...bob } = await register("Bob", Boolean(unlockBundle));
   const foreign = await other.register("Alice");
   if (unlockBundle) await checkMalformedSetups({ sql, request, login, remember });
-  const activated = unlockBundle && await fixture.enroll({ service, sql, remember, login, bob, restart,
+  const activated = unlockBundle && await fixture.enroll({ service, sql, remember, login, bob, restart, inspect,
     separate: await register("BeforeActivation", true) });
   sql("SELECT mood.set_registration(false)", "mood_admin");
   assert.equal(sql("SELECT is_open FROM mood.registration_policy", "mood_admin"), "f");
@@ -182,7 +182,7 @@ try {
     await restart();
     await checkEnrollment({ request, sql, pending, activated, handle: await login(bob), other });
     const concurrent = await start("concurrent", 8082);
-    await checkRevisions({ request, other, concurrent, race, sql, pending, activated, remember, restore, bob,
+    await checkRevisions({ request, other, concurrent, race, sql, pending, activated, remember, restore, bob, restart,
       login: () => login(bob), raceBlocks: raceRow("device_access"), raceCode: raceRow("local_accounts") });
     // Browser restarts leave issued handles behind. Isolate the subsequent session and rate limit checks.
     sql("DELETE FROM mood.sessions");
@@ -199,7 +199,7 @@ try {
   for (const fn of ["local_credential(text)", "start_session(uuid,bigint,bytea,bytea)",
     "session_account(bytea)", "end_session(bytea)", "issue_reset(uuid,text,bytea)",
     "lock_device_reset(uuid,text,bytea)", "reset_password(uuid,text,bytea,text,bytea)",
-    "replacement_credential(bytea)", "replace_code(uuid,bytea,bytea)"])
+    "replacement_credential(bytea)", "replace_code(uuid,bytea,bytea)", "retirement_account(bytea)"])
     assert.equal(sql("SELECT has_function_privilege('mood_admin', 'mood." + fn + "', 'EXECUTE')"), "f");
 
   const credentials = { username: alice.username, password: alice.password };

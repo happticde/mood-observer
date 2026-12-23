@@ -5,6 +5,7 @@ import { openDevice, openRecovery, prepareRevision, proveRevision, recoveryAutho
 import { checkPairing, checkPairingRows } from "./pairing.mjs";
 import { checkBlocks } from "./blocks.mjs";
 import { checkResets } from "./resets.mjs";
+import { checkRevocations } from "./revocations.mjs";
 import * as hpke from "../../interop/web/hpke.mjs";
 
 const json = JSON.stringify;
@@ -56,7 +57,7 @@ async function checkDatabase(sql, name, writers) {
 }
 
 export async function checkRevisions({ request, other, concurrent, race, raceBlocks, raceCode, sql, pending,
-    activated, remember, restore, login, bob }) {
+    activated, remember, restore, login, bob, restart }) {
   const { identity } = pending;
   const operation = activated.revision.record[9];
   const intent = randomBytes(32).toString("hex"), changed = randomBytes(32).toString("hex");
@@ -185,10 +186,26 @@ export async function checkRevisions({ request, other, concurrent, race, raceBlo
   await checkResets({ request, concurrent, sql, bob, pending, activated, pairing, remember, login, raceCode,
     resetWhileQueued });
   assert.ok(paired === checkPairingRows(sql, "first"), "Password reset changed grants, blocks or copies");
+  await restart(); // Start a separate budget for permanent removal and reset attempts.
+  await checkRevocations({ request, concurrent, raceBlocks, sql, login, remember, activated,
+    root: pending.enrollment.root, authority, pairing, interruptWorker,
+    async retry(handle, queued, tip) {
+      await submit(handle, await signed(handle, queued), 400);
+      const rotated = await prepareRevision(hpke, identity, queued.record[9], intent, tip);
+      assert.ok(rotated.record[8] === tip && rotated.record[13] !== queued.record[13]);
+      await submit(handle, await signed(handle, rotated), 200, concurrent.request, rotated);
+      writers.push({ ...pending, revision: rotated, intent });
+    },
+    async rejectWriter(handle, tip) {
+      const attempt = await prepareRevision(hpke, identity, randomBytes(16).toString("hex"), intent, tip);
+      await submit(handle, await signed(handle, attempt), 400);
+    },
+  });
+  const revoked = checkPairingRows(sql, "first");
   await checkDatabase(sql, "first", writers);
   await signed(await login());
   restore();
-  assert.ok(paired === checkPairingRows(sql, "restored"), "Restored pairing mismatch");
+  assert.ok(revoked === checkPairingRows(sql, "restored"), "Restored pairing or revocation mismatch");
   await checkDatabase(sql, "restored", writers);
   console.log("Revision proofs, cross-account collisions, concurrent retries, restored bytes, recovery and isolation passed.");
 }

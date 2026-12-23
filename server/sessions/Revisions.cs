@@ -28,9 +28,10 @@ internal static class Revisions
             return Results.BadRequest();
 
         var root = await DeviceChallenge.Consume(connection, account, session, request.Challenge, cancellation);
-        if (root is null ||
-            VerifyAttempt(account, root, record, device, recovery, request.Challenge, request.Proof) is not { } digest ||
-            await DeviceAccess.Blocked(connection, account, record[7], cancellation))
+        if (root is null || !Hex(record[7], 32)) return Results.BadRequest();
+        var writer = await DeviceAccess.Check(connection, account, record[7], cancellation);
+        if (writer.Unavailable || VerifyAttempt(account, root, writer.Tip, record, device, recovery,
+            request.Challenge, request.Proof) is not { } digest)
             return Results.BadRequest();
 
         return await Store(connection, account, record, device, recovery, digest, cancellation);
@@ -38,14 +39,14 @@ internal static class Revisions
 
     private static byte[] Encode<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value);
 
-    // The activated root is the only membership tip and full grant for this first writer.
+    // The activated root remains the first writer. Each revocation advances the tip.
     // The server can authenticate the envelopes but cannot compare the encrypted intentions.
-    private static byte[]? VerifyAttempt(Guid account, byte[] body, string[] record, string[] device,
+    private static byte[]? VerifyAttempt(Guid account, byte[] body, string? tip, string[] record, string[] device,
         string[] recovery, string challenge, string proof)
     {
         var root = JsonSerializer.Deserialize<string[]>(body);
         if (!FirstEnrollment.ValidRoot(root, account)) return null;
-        string[] scope = [.. root[3..8], Convert.ToHexStringLower(SHA256.HashData(body))];
+        string[] scope = [.. root[3..8], tip ?? Convert.ToHexStringLower(SHA256.HashData(body))];
         if (record is not ["mood-observer", "1", "revision", ..] || !record.AsSpan(3, 6).SequenceEqual(scope) ||
             !Hex(record[9], 32) || !Hex(record[10], 32) || record[11] != "" || !Hex(record[12], 24) ||
             record[13] is not { Length: >= 34 and <= 131104 } ciphertext || ciphertext.Length % 2 != 0 ||

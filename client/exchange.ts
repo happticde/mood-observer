@@ -38,7 +38,7 @@ export async function signed(key: CryptoKey, body: string[]) {
   return [...body, await sign(key, encode(body))];
 }
 
-async function verifies(point: string, body: string[], signature: string) {
+export async function verifies(point: string, body: string[], signature: string) {
   check(isHex(signature, 128));
   const key = await subtle.importKey("raw", unhex(point), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
   return subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, unhex(signature), encode(body));
@@ -140,13 +140,16 @@ export async function approvalBody(request: string[], offer: string[], expected:
   return [...prefix(request, "pair-approve"), ...body.slice(9, 12), answer[13], offer[10]];
 }
 
-// A local attempt may precede its receipt. Match every returned transition to its
-// signed parent and any saved bytes. The controller checks for missing commitments.
-export async function verifyChain(root: string[], saved: Exchange, rows: string[][]) {
-  const { request, offer, expected } = saved;
-  check(Array.isArray(rows) && rows.every(strings) && same(rows[0], request));
+// Other browsers can verify the signed comparison transcript without the
+// one-time offer or its secret. The two pairing screens also check their saved exchange.
+export async function verifyGrant(root: string[], rows: string[][], saved?: Exchange) {
+  check(Array.isArray(rows) && rows.every(strings));
+  const request = rows[0];
   await verifyRequest(root, request);
-  await verifyOffer(root, request, offer);
+  if (saved) {
+    check(same(request, saved.request));
+    await verifyOffer(root, request, saved.offer);
+  }
   const head = (purpose: string) => prefix(request, purpose);
   let index = 1;
   const take = (...purposes: string[]) => purposes.includes(rows[index]?.[2]) ? rows[index++] : undefined;
@@ -156,36 +159,51 @@ export async function verifyChain(root: string[], saved: Exchange, rows: string[
   const fullGrant = take("pair-peer-full", "pair-recover-full");
   const copies = rows.slice(index);
   if (approval) {
-    // Both screens persist the confirmed answer before an approval can be submitted.
-    check(!!saved.answer);
-    await checkSignature(root[10], approval, await approvalBody(request, offer, expected, saved.answer), saved.approval);
+    if (saved) {
+      check(!!saved.answer);
+      await checkSignature(root[10], approval,
+        await approvalBody(request, saved.offer, saved.expected, saved.answer), saved.approval);
+    } else {
+      check(approval.length === 15 && approval[9] === await hash(request) &&
+        isHex(approval[10], 64) && isHex(approval[11], 64) && isHex(approval[13], 64));
+      const answer = [...head("pair-answer"), ...approval.slice(9, 12), approval[13]];
+      check(await verifies(request[10], answer, approval[12]) && await verifies(root[10], approval.slice(0, -1), approval[14]) &&
+        same(approval.slice(0, 9), head("pair-approve")));
+    }
   }
   const limited = approval && await hash(approval);
   if (configuration) {
     const sealed = configuration.slice(10, 14);
     check(!!limited && isHex(sealed[1], 96) && isHex(sealed[2], 24) && sealed[3]?.length >= 34 &&
       sealed[3].length <= 32768 && sealed[3].length % 2 === 0 && !/[^a-f0-9]/.test(sealed[3]) &&
-      await hash(sealed) === offer[10]);
+      await hash(sealed) === approval?.[13]);
     await checkPoint(sealed[0], root, request);
-    await checkSignature(root[9], configuration, [...head("pair-config"), limited, ...sealed], saved.configuration);
+    await checkSignature(root[9], configuration, [...head("pair-config"), limited, ...sealed], saved?.configuration);
   }
   if (fullRequest) {
-    check(!!limited && !!configuration && isHex(fullRequest[10], 64));
+    check(!!limited && (!saved || !!configuration) && isHex(fullRequest[10], 64));
     await checkSignature(request[12], fullRequest, [...head("pair-full-request"), limited, fullRequest[10]],
-      saved.fullRequest);
+      saved?.fullRequest);
   }
   if (fullGrant) {
     check(!!limited && !!fullRequest);
     const authority = fullGrant[2] === "pair-peer-full" ? root[10] : root[12];
-    await checkSignature(authority, fullGrant, [...head(fullGrant[2]), limited, await hash(fullRequest)], saved.fullGrant);
+    await checkSignature(authority, fullGrant, [...head(fullGrant[2]), limited, await hash(fullRequest)], saved?.fullGrant);
   }
+  if (!saved) check(!!approval && !configuration && !copies.length && !!fullRequest === !!fullGrant);
+  return { approval, configuration, fullRequest, fullGrant, copies };
+}
 
+export async function verifyChain(root: string[], saved: Exchange, rows: string[][]) {
+  const { request } = saved;
+  const { approval, configuration, fullRequest, fullGrant, copies } = await verifyGrant(root, rows, saved);
+  const limited = approval && await hash(approval);
   // An upgrade leaves existing limited copies intact. Only recovery grants allow recovery signatures.
   const full = fullGrant && await hash(fullGrant);
   const seen = new Set<string>();
   for (const copy of copies) {
     const [grant, receipt, recipient, enc, wrapped, signature] = copy.slice(9);
-    check(!!configuration && copy.length === 15 && same(copy.slice(0, 9), head("pair-copy")) &&
+    check(!!configuration && copy.length === 15 && same(copy.slice(0, 9), prefix(request, "pair-copy")) &&
       (grant === limited || grant === full) && isHex(receipt, 64) && recipient === request[13] &&
       isHex(wrapped, 96) && !seen.has(grant + receipt));
     await checkPoint(enc, root, request);

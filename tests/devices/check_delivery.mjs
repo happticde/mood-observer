@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createIdentity, matchKey, privateJwk, unhex } from "../../client/identity.ts";
-import { deliverRevision, exchange, openConfiguration, openDelivery, prepareRevision, recoveryAuthorization,
+import { deliverRevision, exchange, openConfiguration, openDelivery, prepareRevision, recoveryAuthorization, revocation,
   sealConfiguration } from "./revision-client.mjs";
 import * as hpke from "../interop/web/hpke.mjs";
 
@@ -109,3 +109,80 @@ for (const [scope, source] of [[full, active], [restored, document]]) {
   await assert.rejects(read(yesterday, limited, earlier));
 }
 console.log("Encrypted configuration, direct day isolation, foreign copies and both history upgrades passed.");
+
+// Verify public membership evidence with neither the saved comparison nor the encrypted configuration.
+const initial = await hash(root);
+const fields = (action, target, actor, parent = initial) =>
+  ["mood-observer", "1", action, ...root.slice(3, 7), initial, target, actor, parent, String(Date.now()), nonce()];
+const basic = [request, grant], upgraded = [...basic, fullRequest, full.grant];
+const remove = [...await signed(peer, fields("revoke", request[8], root[7])), ""];
+const tip = await hash(remove);
+const confirm = await signed(await matchKey(active.serviceKey, root[8]), fields("confirm", root[7], root[7], tip));
+const state = (changes, confirmations = [], evidence = basic) => ({ grants: [evidence], changes, confirmations });
+const verify = async (value, pinned) => revocation.verifyConfirmations(
+  await revocation.verifyChanges(root, value, pinned));
+assert.equal((await verify(state([remove]))).members[0].status, "pending");
+assert.deepEqual((await verify(state([remove], [confirm]), tip)).members.map(m => m.status), ["confirmed", "revoked"]);
+await assert.rejects(verify(state([]), tip));
+await assert.rejects(verify(state([remove, remove])));
+await assert.rejects(verify(state([remove], [confirm, confirm])));
+await assert.rejects(verify(state([remove], [await signed(service, fields("confirm", request[8], request[8], tip))])));
+const pinned = [];
+await assert.rejects(revocation.verifyChanges(root, state([remove, []]), initial, async t => { pinned.push(t); }));
+assert.deepEqual(pinned, [tip]);
+const substitute = row => row.map((field, i) => row.with(i, (field.startsWith("0") ? "1" : "0") + field.slice(1)));
+for (const altered of substitute(remove)) await assert.rejects(verify(state([altered])));
+for (const altered of substitute(confirm)) await assert.rejects(verify(state([remove], [altered])));
+for (const [i, row] of upgraded.entries())
+  await assert.rejects(verify(state([], [], upgraded.with(i, row.with(-1, nonce(64))))));
+const revokeRoot = [...await signed(applicantKey, fields("revoke", root[7], request[8])), ""];
+await assert.rejects(verify(state([revokeRoot]))); // A limited peer cannot revoke a full one.
+await verify(state([revokeRoot], [], upgraded));
+const retired = await signed(peer, fields("retire", root[7], root[7]));
+await assert.rejects(verify(state([[...retired, ""]])));
+await verify(state([[...retired, ""]], [], upgraded));
+const recoveryChange = [...await signed(recovery, fields("revoke", root[7], "recovery", tip)), ""];
+await verify(state([remove, recoveryChange]), tip);
+await assert.rejects(verify(state([remove, recoveryChange], [confirm]), tip));
+console.log("Signed grant roles, removal history, prefix retention and confirmation scope passed.");
+
+// Keep a second limited reader. Exercise the same approval, persistence and confirmation order as the vault.
+const { identity: survivor } = await exchange.newApplicant(enrollment);
+const target = survivor.request;
+const settings = await sealConfiguration(hpke, target, firstDay, configuration);
+const proposal = await exchange.createOffer(hpke, target, await hash(settings), writer);
+const reply = await signed(await matchKey(survivor.serviceKey, target[10]),
+  await exchange.answerBody(target, proposal.offer, proposal.expected));
+const approved = await signed(peer, await exchange.approvalBody(target, proposal.offer, proposal.expected, reply));
+const history = { grants: [basic, [target, approved]], changes: [], confirmations: [] };
+let durable;
+const relay = {
+  challenge: async () => nonce(),
+  async revocations(id, change) {
+    assert.ok(id === account);
+    if (change) {
+      const { fields, proof } = change;
+      if (fields[2] === "revoke") history.changes.push([...fields, proof, ""]);
+      else {
+        assert.ok(fields[2] === "confirm" && durable && fields[10] === durable);
+        history.confirmations.push([...fields, proof]);
+      }
+    }
+    return structuredClone(history);
+  },
+};
+const controls = revocation.revocations(active, relay, async () => peer, async () => {},
+  () => durable, async value => { durable = value; });
+const review = await controls.remove(request[8], "synthetic");
+assert.deepEqual(review.entries.map(m => m.status), ["confirmed", "revoked", "pending"]);
+const current = { enrollment, request: target, grant: approved, firstDay };
+const rotated = await prepareRevision(hpke, active, morning.record[9], observation(firstDay), review.tip);
+const addressed = await send(rotated, current);
+await controls.sync(addressed, target);
+await assert.rejects(controls.sync(today, request));
+assert.ok(await openDelivery(hpke, current, rotated.record, addressed, survivor.recipientKey) === observation(firstDay));
+assert.equal(await send(earlier, current), null);
+for (const copy of [rotated.device, rotated.recovery, addressed])
+  await assert.rejects(unwrap(copy), { name: "OperationError" });
+await assert.rejects(decrypt(rotated), { name: "OperationError" });
+console.log("The surviving reader kept its day boundary. The removed reader could open no new copy.");

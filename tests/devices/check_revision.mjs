@@ -11,10 +11,15 @@ const operation = randomBytes(16).toString("hex");
 const intent = JSON.stringify(["2031-06-07", "Europe/Berlin", "zone-1", "2031-06-07T10:00:00Z", "☀", "test"]);
 const make = () => prepareRevision(hpke, active, operation, intent);
 const first = await make(), retry = await make();
+const successor = randomBytes(32).toString("hex");
+const rotated = await prepareRevision(hpke, active, operation, intent, successor);
+assert.ok(rotated.record[8] === successor && rotated.record[9] === operation);
+assert.ok(rotated.device[8] === successor && rotated.recovery[8] === successor);
+await assert.rejects(prepareRevision(hpke, active, operation, intent, "bad tip"));
 const digest = record => createHash("sha256").update(JSON.stringify(record.slice(0, -1))).digest("hex");
 const read = (record, device) => openDevice(hpke, active, operation, [digest(record), record, device]);
 const recover = (revision, doc = document) => openRecovery(hpke, doc, active.enrollment, operation, revision);
-for (const revision of [first, retry]) {
+for (const revision of [first, retry, rotated]) {
   const { record, device, recovery } = revision;
   assert.ok(await verifyAttempt(active, operation, revision) === digest(record));
   assert.ok(await read(record, device) === intent && await recover(revision) === intent);

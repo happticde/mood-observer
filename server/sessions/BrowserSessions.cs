@@ -63,6 +63,7 @@ internal static class BrowserSessions
         app.MapPost("/pairing", Pairing.Exchange);
         app.MapPost("/devices", DeviceAccess.List);
         app.MapPost("/device-access", DeviceAccess.Change);
+        app.MapPost("/revocations", Revocations.Exchange);
         app.MapGet("/session", async (HttpRequest request, DbDataSource database) =>
         {
             await using var connection = await database.OpenConnectionAsync(request.HttpContext.RequestAborted);

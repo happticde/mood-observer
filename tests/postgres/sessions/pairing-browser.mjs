@@ -7,6 +7,13 @@ import { retained } from "./revision-browser.mjs";
 const json = JSON.stringify;
 const secret = () => randomBytes(24).toString("hex");
 
+// Exercise the actual recipient key without the service filter or client grant checks.
+export async function recipient({ request, recipientKey }) {
+  const receiver = await hpke.receiver(privateJwk(unhex(recipientKey), request[13]));
+  return fields => receiver.open(unhex(fields.at(-3)), unhex(fields.at(-2)),
+    Buffer.from(json(fields.slice(0, -3))), Buffer.from(json(fields.slice(0, 3))));
+}
+
 // Exchange only the public invitation, request, offer and signed answer. Simulate
 // the user reading the fingerprint from each screen independently of the relay.
 export async function checkBrowserPairing({ browser, applicant, account, passphrase, signIn, foreign,
@@ -178,11 +185,7 @@ export async function checkBrowserPairing({ browser, applicant, account, passphr
     await offline(false);
     await connect(second, localKey);
     assert.ok(await second(call("open", receipt)) === additional[0].intent);
-    // Bypass the service filter and client grant checks using the actual limited recipient key.
-    const { request, recipientKey } = inspectApplicant(await second(`(${readRow})()`), localKey);
-    const receiver = await hpke.receiver(privateJwk(unhex(recipientKey), request[13]));
-    const unwrap = fields => receiver.open(unhex(fields.at(-3)), unhex(fields.at(-2)),
-      Buffer.from(json(fields.slice(0, -3))), Buffer.from(json(fields.slice(0, 3))));
+    const unwrap = await recipient(inspectApplicant(await second(`(${readRow})()`), localKey));
     assert.equal((await unwrap(messages("pair-copy")[0])).byteLength, 32);
     for (const { sent } of attempts("/revisions")) {
       const { device, recovery } = JSON.parse(sent);

@@ -9,8 +9,8 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
 });
-const [revision, delivery, exchange] = await Promise.all(["revision", "delivery", "exchange"]
+const [revision, delivery, exchange, revocation] = await Promise.all(["revision", "delivery", "exchange", "revocation"]
   .map(name => import(client + name + ".ts"))).finally(() => hooks.deregister());
-export { exchange };
+export { exchange, revocation };
 export const { prepareRevision, verifyAttempt, openDevice, openRecovery, proveRevision, recoveryAuthorization } = revision;
 export const { sealConfiguration, openConfiguration, deliverRevision, openDelivery } = delivery;
