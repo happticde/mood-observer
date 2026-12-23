@@ -1,13 +1,13 @@
 # Mood Observer handoff
 
 **Next session · F-016.** Confirm the merge and evidence for
-[A1](https://github.com/happticde/mood-observer/issues/3) before starting
-[A2](../architecture/implementation-plan.md#a2). Can two competing requests
-redeem one invitation or bypass a concurrent closure? Check the
-[registration policy](../architecture/decisions/005-instance-registration.md)
-against both responses and committed accounts. Extend the
-[pooled isolation checks](dev-env.md#pooled-account-isolation) as ownership
-boundaries grow. Keep test identities synthetic.
+[A2](https://github.com/happticde/mood-observer/issues/4) before starting
+[A3](../architecture/implementation-plan.md#a3). Can a separately hosted browser
+sign in while [registration](dev-env.md#invitation-registration) is closed?
+Review the [session proposal](../architecture/security-architecture.md#account-and-local-unlock).
+Repeat the [pooled isolation checks](dev-env.md#pooled-account-isolation) using
+authenticated requests, including after logout, expiry and restart. Keep
+test identities synthetic.
 
 **Security boundary.** Chrome and Brave passed the [signed conflict checks](../architecture/device-trust-experiment.md#signed-conflicts).
 The service committed one history. The [security architecture](../architecture/security-architecture.md)

@@ -93,9 +93,10 @@ sh tests/postgres/check-isolation.sh 18
 
 Each run creates a disposable cluster on isolated loopback. Trust authentication
 is confined to that cluster. No host port or existing database is used.
-`mood_migration` applies the [first migration](../../server/migrations/001_account_operations.sql)
-and independently reads all stored rows. The host connects as `mood_runtime`
-with schema usage and table privileges for select, insert, update and delete.
+`mood_migration` applies all [migrations](../../server/migrations)
+in order and independently reads all stored rows. The host connects as
+`mood_runtime` with schema usage and privileges to select, insert, update
+and delete rows in `mood.account_operations`.
 It checks ownership, active row-level security, lack of role memberships and
 the absence of administrative, bypass and truncate privileges.
 
@@ -113,6 +114,35 @@ This covers synthetic principals and one table. Repeat with authenticated
 browser sessions in [A3](../architecture/implementation-plan.md#a3).
 Device revocation, lost responses and restoration of the complete schema
 remain part of [release verification](../architecture/implementation-plan.md#final-acceptance).
+
+## Invitation registration
+
+Use the [same Docker images](#pooled-account-isolation), Node.js 24 and
+Chrome or Brave as in the [browser experiment](#browser-and-service-experiment).
+These runs publish only the [test host](../../tests/postgres/registration/Program.cs)
+on a random loopback port. The two disposable databases stay inside Docker.
+The [browser probe](../../tests/postgres/registration/browser.mjs) uses a temporary
+profile. All accounts and credentials are synthetic.
+
+```sh
+sh tests/postgres/check-isolation.sh 17 --registration
+sh tests/postgres/check-isolation.sh 18 --registration
+```
+
+The [A2 checks](../../tests/postgres/registration/check.mjs) queue requests
+on the policy row and confirm the order with PostgreSQL before releasing it.
+Expect one creation and one rejection for the first invitation. Check both
+orders of closure and redemption, expiry while waiting, revocation, retries
+after duplicate names, and reopening after the last account is deleted.
+The stale snapshot check expects a serialization failure and retries closure.
+
+The inspector compares HTTP responses with committed accounts and checks
+the first password with Identity while registration is closed. It checks
+invitation digests and scans stored rows and service and database logs for
+plaintext test secrets without printing them. The browser checks replay and
+empty storage. This uses the [console policy](../architecture/decisions/005-instance-registration.md#registration-console)
+and a same-origin fixture. Identity's default password rules are provisional.
+Sign-in and browser sessions remain in [A3](../architecture/implementation-plan.md#a3).
 
 ## PostgreSQL isolation experiment
 

@@ -40,7 +40,45 @@ administration interface is planned for a later release.
    the same operation. Reopening requires fresh invitations. Existing users
    can still sign in while registration is closed.
 
+## Registration console
+
+The [registration migration](../../../server/migrations/002_registration.sql)
+requires a separate `mood_admin` role for the PostgreSQL console. Apply it
+as `mood_migration` in one transaction. Use a private, unrecorded console
+and run each command in its own transaction. Keep the invitation ID for
+revocation. Deliver the code securely after commit. Never put it in a URL
+or a command. Issuing while closed returns no rows.
+
+| Action | Console command as `mood_admin` |
+| --- | --- |
+| Check the policy | `SELECT is_open FROM mood.registration_policy` |
+| Issue an invitation | `SELECT * FROM mood.issue_invitation()` |
+| List unexpired invitations | `SELECT id, issued_at FROM mood.invitations WHERE mood.invitation_current(issued_at, clock_timestamp())` |
+| Revoke by ID | `SELECT mood.revoke_invitation('<invitation-id>')` |
+| Close and revoke all invitations | `SELECT mood.set_registration(false)` |
+| Reopen for fresh invitations | `SELECT mood.set_registration(true)` |
+
+The [service](../../../server/registration/Registration.cs) accepts only
+`username`, `password` and `code` in the JSON body of `POST /register`.
+It returns an empty 201 response on creation and 400 for rejected credentials
+or an invalid invitation. Keep request bodies and query strings out of
+diagnostics. The [Identity store](../../../server/registration/RegistrationStore.cs)
+uses `mood_runtime`, which cannot manage invitations or write account rows
+directly. The initial digest lookup avoids hashing passwords for invalid codes.
+
+The final database function [locks](https://www.postgresql.org/docs/17/explicit-locking.html#LOCKING-ROWS)
+the policy row and rechecks expiry against the
+[current clock](https://www.postgresql.org/docs/17/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+It deletes the invitation and inserts the account together. A username
+collision rolls back both changes. Issuance updates the same policy row
+so a closure using a stale snapshot fails. After a
+[serialization failure](https://www.postgresql.org/docs/17/transaction-iso.html#XACT-REPEATABLE-READ),
+retry the whole transaction before treating registration as closed.
+
 ## Planned verification
+
+Run the [A2 integration checks](../../agents/dev-env.md#invitation-registration).
+Verify actual sign-in during closure in [A3](../implementation-plan.md#a3).
 
 | Scenario | Expected result |
 | --- | --- |
