@@ -95,7 +95,7 @@ async function start(name, port) {
 }
 
 const rows = ["local_accounts", "sessions", "first_enrollments", "revisions", "revision_challenges",
-  "pairings", "pairing_copies", "device_access", "reset_challenges"]
+  "pairings", "pairing_copies", "device_access", "reset_challenges", "history_transitions"]
   .map(table => "COPY mood." + table + " TO STDOUT;").join("\n");
 
 function inspect(...additional) {
@@ -110,7 +110,7 @@ function inspect(...additional) {
   }
 }
 
-function restore() {
+function restore(target = "restored") {
   // Restore durable data only. Neither sessions nor their unspent proofs may be revived.
   const live = `SELECT EXISTS (SELECT FROM mood.sessions), EXISTS (SELECT FROM mood.revision_challenges),
     EXISTS (SELECT FROM mood.reset_challenges)`;
@@ -118,13 +118,13 @@ function restore() {
   const dump = docker(["exec", database, "pg_dump", "-h", "/tmp", "-U", "mood_migration",
     "--exclude-table-data=mood.sessions", "--exclude-table-data=mood.revision_challenges",
     "--exclude-table-data=mood.reset_challenges", "first"]);
-  docker(["exec", database, "createdb", "-h", "/tmp", "--owner=mood_migration", "restored"]);
-  sql(dump + "\n", "mood_migration", "restored");
-  assert.equal(sql(live, "mood_migration", "restored"), "f|f|f");
+  docker(["exec", database, "createdb", "-h", "/tmp", "--owner=mood_migration", target]);
+  sql(dump + "\n", "mood_migration", target);
+  assert.equal(sql(live, "mood_migration", target), "f|f|f");
   const credentials = name => digest(sql("SELECT to_jsonb(a) FROM mood.local_accounts a ORDER BY account_id",
     "mood_migration", name));
-  assert.ok(credentials("first") === credentials("restored"), "Restored credentials or recovery verifiers changed");
-  inspect(dump, sql(rows, "mood_migration", "restored"));
+  assert.ok(credentials("first") === credentials(target), "Restored credentials or recovery verifiers changed");
+  inspect(dump, sql(rows, "mood_migration", target));
 }
 
 // Wait for the first service to queue before dispatching to the second.

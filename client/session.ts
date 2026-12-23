@@ -29,7 +29,8 @@ export function createSession(origin: string) {
   }
   type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment" |
     "/revision-challenge" | "/revisions" | "/pairing" | "/pairing-root" | "/devices" | "/device-access" |
-    "/reset-challenge" | "/reset-code" | "/reset-device" | "/recovery-code" | "/revocations";
+    "/reset-challenge" | "/reset-code" | "/reset-device" | "/recovery-code" | "/revocations" |
+    "/recovery-state" | "/recovery-read" | "/recovery-commit";
 
   function requireAccount(accountId: string) {
     if (!session || session.locked || session.accountId !== accountId) throw Error("Sign in first");
@@ -188,10 +189,32 @@ export function createSession(origin: string) {
       return (await request("/revisions", { ...revision, challenge, proof }))?.receipt;
     },
     devices,
-    async revocations(accountId: string,
-        change?: { fields: string[]; challenge: string; proof: string; recoveryProof?: string }) {
+    async recoveryState(accountId: string) {
       requireAccount(accountId);
-      const data = await request("/revocations", change ?? {});
+      const data = await request("/recovery-state", {});
+      requireAccount(accountId);
+      return data?.recovery;
+    },
+    async recoveryRead(accountId: string, body: { challenge: string; proof: string; after: string; target?: string }) {
+      requireAccount(accountId);
+      const data = await request("/recovery-read", body);
+      requireAccount(accountId);
+      return data?.batch;
+    },
+    async recoveryCommit(accountId: string, body: {
+      transition: string[]; enrollment: Identity["enrollment"]; verifier: string; challenge: string; proof: string;
+    }) {
+      requireAccount(accountId);
+      const data = await request("/recovery-commit", body);
+      requireAccount(accountId);
+      session = undefined;
+      lock(accountId);
+      return data?.transition;
+    },
+    async revocations(accountId: string,
+        change?: { fields: string[]; challenge: string; proof: string; recoveryProof?: string }, fingerprint?: string) {
+      requireAccount(accountId);
+      const data = await request("/revocations", change ?? { fingerprint });
       requireAccount(accountId);
       return data?.state;
     },

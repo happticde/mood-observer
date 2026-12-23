@@ -10,6 +10,7 @@ import type { createSession } from "./session.js";
 import { createWriter } from "./writer.js";
 import { changeAccess } from "./device-access.js";
 import type { AccessChange } from "./device-access.js";
+import type { Transition } from "./recovery.js";
 
 // The trusted static client supplies a local Argon2id worker. No fallback or network derivation.
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -24,6 +25,7 @@ type Row = {
   wrapped: string;
   snapshot: string;
   recoveryTip?: string;
+  observedTip?: string;
 };
 type Approval = { salt: string; sealed: string };
 export type Grant = Readonly<{
@@ -31,8 +33,10 @@ export type Grant = Readonly<{
   access: "full" | "limited"; firstDay?: string; provisional?: boolean;
 }>;
 type Device = { status: "active"; identity: ActiveIdentity } | { status: "applicant"; identity: Applicant };
-type LocalState = { pairing?: PairState; tip?: string; retiring?: string[] };
-type Snapshot = ({ status: "pending"; identity: Identity } | Device) & LocalState & { approval: Approval };
+type Restore = { transition: Transition; cursor: string; completed: boolean; remaining: string[] };
+type LocalState = { pairing?: PairState; tip?: string; retiring?: string[]; restore?: Restore };
+type Setup = ({ status: "pending"; identity: Identity } | Device) & LocalState;
+type Snapshot = Setup & { approval: Approval };
 
 const utf8 = new TextEncoder();
 const random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
@@ -71,18 +75,27 @@ async function open(key: CryptoKey, scope: string[], purpose: string, ciphertext
     key, bytes.subarray(12)));
 }
 
+async function encryptSnapshot(key: CryptoKey, scope: string[], data: Snapshot) {
+  const bytes = utf8.encode(JSON.stringify(data));
+  const snapshot = await seal(key, scope, "snapshot", bytes).finally(() => bytes.fill(0));
+  if (snapshot.length > 300000) throw Error("Vault state too large");
+  return snapshot;
+}
+
 function transaction<T>(write: boolean, start: (tx: IDBTransaction) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("mood-observer", 2);
+    const request = indexedDB.open("mood-observer", 3);
     request.onupgradeneeded = event => {
       if (event.oldVersion === 0) request.result.createObjectStore("vaults");
-      request.result.createObjectStore("attempts");
+      if (event.oldVersion < 2) request.result.createObjectStore("attempts");
+      request.result.createObjectStore("recovery");
     };
     request.onerror = () => reject(Error("Vault unavailable"));
     request.onsuccess = () => {
       const db = request.result;
       try {
-        const tx = db.transaction(["vaults", "attempts"], write ? "readwrite" : "readonly", { durability: "strict" });
+        const tx = db.transaction(["vaults", "attempts", "recovery"], write ? "readwrite" : "readonly",
+          { durability: "strict" });
         const result = start(tx);
         tx.oncomplete = () => resolve(result.result);
         tx.onabort = () => reject(Error("Vault changed or unavailable"));
@@ -97,7 +110,8 @@ function transaction<T>(write: boolean, start: (tx: IDBTransaction) => IDBReques
 
 const queue = (scope: string[]) => IDBKeyRange.bound([...scope, "0".repeat(32)], [...scope, "f".repeat(32)]);
 const unchanged = (row: Row | undefined, previous: Row) =>
-  row?.snapshot === previous.snapshot && row.recoveryTip === previous.recoveryTip;
+  row?.snapshot === previous.snapshot && row.recoveryTip === previous.recoveryTip &&
+  row.observedTip === previous.observedTip;
 
 // Never overwrite another tab's setup or recreate a vault deleted during an online attempt.
 function transact(origin: string, accountId: string, next?: Row, previous?: Row,
@@ -130,6 +144,7 @@ async function erase(row: Row) {
     read.onsuccess = () => {
       if (!unchanged(read.result, row)) return tx.abort();
       tx.objectStore("attempts").delete(queue(row.scope));
+      tx.objectStore("recovery").delete(queue(row.scope));
       vaults.delete(id);
     };
     return read;
@@ -223,8 +238,18 @@ export async function storeApplicant(origin: string, enrollment: Enrollment,
   await storeDevice(origin, { status: "applicant", identity, tip }, approvalKey, passphrase, argon, checkCurrent, previous);
 }
 
-async function storeDevice(origin: string, device: (Device & { tip?: string }) | { status: "pending"; identity: Identity },
+async function storeDevice(origin: string, device: Setup,
     approvalKey: string, passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row) {
+  const row = await prepareDevice(origin, device, approvalKey, passphrase, argon);
+  if (previous?.recoveryTip) row.recoveryTip = previous.recoveryTip;
+  if (device.tip) row.observedTip = device.tip;
+  checkCurrent();
+  await transact(origin, row.scope[2], row, previous);
+  checkCurrent();
+}
+
+async function prepareDevice(origin: string, device: Setup, approvalKey: string, passphrase: string,
+    argon: Argon2id): Promise<Row> {
   if (passphrase.length < 15 || passphrase.length > 1024 || /[\ud800-\udfff]/u.test(passphrase))
     throw Error("Choose a long local passphrase");
   const root = device.identity.enrollment.root;
@@ -240,17 +265,12 @@ async function storeDevice(origin: string, device: (Device & { tip?: string }) |
   const key = await aes(raw);
   const wrapped = await seal(wrapper, scope, "vault", raw);
   raw.fill(0);
-  const pending: Snapshot = { ...device, approval };
-  const snapshot = await seal(key, scope, "snapshot", utf8.encode(JSON.stringify(pending)));
-  checkCurrent();
-  const row: Row = { version: 1, scope, salt, wrapped, snapshot };
-  if (previous?.recoveryTip) row.recoveryTip = previous.recoveryTip;
-  await transact(origin, scope[2], row, previous);
-  checkCurrent();
+  const snapshot = await encryptSnapshot(key, scope, { ...device, approval });
+  return { version: 1, scope, salt, wrapped, snapshot };
 }
 
-export async function unlockVault(origin: string, accountId: string, passphrase: string, argon: Argon2id) {
-  const row = await transact(origin, accountId);
+async function unlockSnapshot(origin: string, accountId: string, passphrase: string, argon: Argon2id,
+    row: Row | undefined) {
   if (!row || row.version !== 1 || !Array.isArray(row.scope) || row.scope.length !== 6 ||
       row.scope[0] !== origin || row.scope[2] !== accountId ||
       !row.scope.every(value => typeof value === "string" && value.length <= 2048) ||
@@ -272,6 +292,171 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
   const expected = [origin, ...saved.identity.enrollment.root.slice(3, 8)];
   if (saved.status === "applicant") expected[5] = saved.identity.request[8];
   if (scope.some((value, i) => value !== expected[i])) throw Error("Invalid vault binding");
+  return { row, saved, key };
+}
+
+export type RecoveryStore = ReturnType<typeof recoveryVault>;
+type Restored = { operation: string; key: string; intent: string; receipt: string };
+
+// Keep uncommitted identities out of ordinary unlock and first activation.
+// The recovery store uses account keys for pending setups, full scopes for
+// archived vaults and full scopes plus operation IDs for restored revisions.
+export function recoveryVault(origin: string, accountId: string, argon: Argon2id, current: () => void) {
+  const id = [origin, accountId];
+  const pending = (): Promise<Row | undefined> => transaction(false, tx => tx.objectStore("recovery").get(id));
+
+  // Recheck the unlocked snapshot and the lock inside each write transaction.
+  async function update(previous: Row | undefined, staged: boolean,
+      apply: (vaults: IDBObjectStore, recovery: IDBObjectStore, active?: Row) => void) {
+    current();
+    await transaction(true, tx => {
+      const vaults = tx.objectStore("vaults"), recovery = tx.objectStore("recovery");
+      const active = vaults.get(id), candidate = recovery.get(id);
+      candidate.onsuccess = () => {
+        if (!staged && candidate.result) return tx.abort();
+        const row = staged ? candidate.result : active.result;
+        if (previous ? !unchanged(row, previous) : row !== undefined) return tx.abort();
+        try {
+          current();
+          apply(vaults, recovery, active.result);
+        } catch {
+          tx.abort();
+        }
+      };
+      return candidate;
+    });
+    current();
+  }
+
+  return {
+    async checkPins(root: string[], tips: string[], remember: boolean) {
+      if (root[4] !== accountId) throw Error("Wrong recovery account");
+      // Only a public tip survives a cancelled preview. Check archived generations
+      // too, so a newer root cannot conceal a previously observed removal.
+      const key = [...id, root[3], root[5]];
+      await transaction(remember, tx => {
+        const recovery = tx.objectStore("recovery");
+        const active = tx.objectStore("vaults").get(id), read = recovery.get(key);
+        read.onsuccess = () => {
+          try {
+            current();
+            const row: Row | undefined = active.result;
+            const known = [read.result], tip = tips.at(-1);
+            const local = row && same(row.scope.slice(0, 4), [origin, ...root.slice(3, 6)]);
+            if (local) known.push(row.recoveryTip, row.observedTip);
+            if (known.some(pin => pin && !tips.includes(pin))) return tx.abort();
+            if (!remember) return;
+            if (read.result !== tip) recovery.put(tip, key);
+            // Ordinary sync on a locked or returning device must enforce the
+            // same removal even if the user later cancels this recovery.
+            if (local && row.observedTip !== tip && row.recoveryTip !== tip)
+              tx.objectStore("vaults").put({ ...row, recoveryTip: tip }, id);
+          } catch {
+            tx.abort();
+          }
+        };
+        return read;
+      });
+      current();
+    },
+    async stage(passphrase: string, identity: Identity, approvalKey: string, transition: Transition,
+        confirmed: () => void, remaining: string[]) {
+      current();
+      await verifyIdentity(identity);
+      const { root } = identity.enrollment;
+      if (root[4] !== accountId || transition[11] !== await hash(root)) throw Error("Wrong recovery target");
+      const previous = await pending();
+      if (previous) {
+        // A newly confirmed transition can replace a stale parent. Resume the
+        // exact pending enrollment if its outcome is still in question.
+        const { saved } = await unlockSnapshot(origin, accountId, passphrase, argon, previous);
+        if (saved.status !== "pending" || !saved.restore ||
+            same(saved.restore.transition.slice(7, 10), transition.slice(7, 10)) ||
+            saved.restore.transition[11] === transition[7]) throw Error("Resume pending recovery");
+      }
+      const restore = { transition, cursor: "", completed: false, remaining };
+      const next = await prepareDevice(origin, { status: "pending", identity, restore }, approvalKey, passphrase, argon);
+      await update(previous, true, (_, recovery) => {
+        confirmed();
+        if (previous) recovery.add(previous, previous.scope);
+        recovery.put(next, id);
+      });
+    },
+    async rejoin(enrollment: Enrollment, passphrase: string) {
+      const old = await transact(origin, accountId);
+      const { root } = enrollment;
+      if (!old || !same(old.scope.slice(0, 3), [origin, root[3], root[4]]) || old.scope[4] === root[6])
+        throw Error("Expected an invitation for a new generation");
+      const { identity, approvalKey } = await newApplicant(enrollment);
+      const next = await prepareDevice(origin, { status: "applicant", identity }, approvalKey, passphrase, argon);
+      await update(old, false, (vaults, recovery) => {
+        recovery.add(old, old.scope);
+        vaults.put(next, id);
+      });
+    },
+    async resume(passphrase: string) {
+      current();
+      const staged = await pending();
+      const { row, saved, key } = await unlockSnapshot(origin, accountId, passphrase, argon,
+        staged ?? await transact(origin, accountId));
+      current();
+      if (!saved.restore || saved.retiring || saved.status === "applicant" || !!staged !== (saved.status === "pending"))
+        throw Error("No matching recovery");
+      const { scope } = row;
+      let latest = row, state = saved, restore = saved.restore;
+      return {
+        get active() { return state.status === "active"; },
+        get identity() { return state.identity; },
+        get transition() { return restore.transition; },
+        get cursor() { return restore.cursor; },
+        get completed() { return restore.completed; },
+        get remaining() { return restore.remaining; },
+        async activate(tip: string) {
+          if (state.status !== "pending") throw Error("Already activated");
+          const { verifier, ...identity } = state.identity;
+          const progress = { ...restore, completed: restore.transition[2] === "fresh-start" };
+          const active: Snapshot = { status: "active", identity, tip, restore: progress, approval: state.approval };
+          const next = { ...row, observedTip: tip, snapshot: await encryptSnapshot(key, scope, active) };
+          await update(row, true, (vaults, recovery, old) => {
+            // The old queue stays bound to its old keys. Never move an attempt.
+            if (old) recovery.add(old, old.scope);
+            vaults.put(next, id);
+            recovery.delete(id);
+          });
+          latest = next;
+          state = active;
+          restore = progress;
+        },
+        async checkpoint(cursor: string, completed: boolean, records: Restored[]) {
+          if (state.status !== "active" || restore.completed) throw Error("No restore in progress");
+          const remaining = restore.remaining.filter(id => !records.some(record => record.receipt === id));
+          const previous = latest, progress = { ...restore, cursor, completed, remaining };
+          const active = { ...state, restore: progress };
+          const next = { ...previous, snapshot: await encryptSnapshot(key, scope, active) };
+          const copies = await Promise.all(records.map(async record => {
+            if (!/^[0-9a-f]{32}$/.test(record.operation) || !/^[0-9a-f]{64}$/.test(record.key))
+              throw Error("Invalid restored revision");
+            const id = [...scope, record.operation], data = utf8.encode(JSON.stringify(record));
+            const sealed = await seal(key, id, "restored", data).finally(() => data.fill(0));
+            return { id, sealed };
+          }));
+          await update(previous, false, (vaults, recovery) => {
+            for (const copy of copies) recovery.add(copy.sealed, copy.id);
+            vaults.put(next, id);
+          });
+          latest = next;
+          state = active;
+          restore = progress;
+        },
+      };
+    },
+  };
+}
+
+export async function unlockVault(origin: string, accountId: string, passphrase: string, argon: Argon2id) {
+  const { row, saved, key } = await unlockSnapshot(origin, accountId, passphrase, argon, await transact(origin, accountId));
+  if (saved.status === "pending" && saved.restore) throw Error("Finish recovery online");
+  const { scope } = row;
   const grant: Grant = Object.freeze({ instanceId: scope[1], accountId, history: scope[3],
     generation: scope[4], enrollment: scope[5], access: "full" });
   function unlocked(device: Device & LocalState & { approval: Approval }, initial: Row) {
@@ -305,10 +490,9 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
         }
         async function persist(change: LocalState, pending?: string[]) {
           const previous = latest;
-          const bytes = utf8.encode(JSON.stringify({ ...device, ...change }));
-          const snapshot = await seal(key, scope, "snapshot", bytes).finally(() => bytes.fill(0));
-          if (snapshot.length > 300000) throw Error("Vault state too large");
+          const snapshot = await encryptSnapshot(key, scope, { ...device, ...change });
           const next = { ...previous, snapshot };
+          if (change.tip) next.observedTip = change.tip;
           current();
           await transact(origin, accountId, next, previous, pending);
           Object.assign(device, change);
@@ -380,6 +564,22 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
             await storeApplicant(origin, identity.enrollment, secret, argon, current, latest, device.tip);
           },
           grant: authorized,
+          async restoredRevision(operation: string) {
+            available();
+            if (device.status !== "active" || !device.restore || typeof operation !== "string" ||
+                !/^[0-9a-f]{32}$/.test(operation))
+              throw Error("Unknown restored revision");
+            const id = [...scope, operation];
+            const sealed = await transaction(false, tx => tx.objectStore("recovery").get(id));
+            if (typeof sealed !== "string") throw Error("Unknown restored revision");
+            const data = await open(key, id, "restored", sealed);
+            try {
+              await guard();
+              return JSON.parse(new TextDecoder().decode(data)).intent as string;
+            } finally {
+              data.fill(0);
+            }
+          },
           writer() {
             available();
             if (device.status !== "active") throw Error("First writer required");
@@ -398,7 +598,7 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
       if (session.origin !== origin) throw Error("Wrong service");
       await session.activate(accountId, identity.enrollment, identity.commitment);
       const active: Snapshot = { status: "active", identity, approval: saved.approval };
-      const snapshot = await seal(key, scope, "snapshot", utf8.encode(JSON.stringify(active)));
+      const snapshot = await encryptSnapshot(key, scope, active);
       const updated = { ...row, snapshot };
       await transact(origin, accountId, updated, row);
       return unlocked(active, updated);

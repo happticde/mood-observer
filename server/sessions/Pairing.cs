@@ -119,6 +119,17 @@ internal static class Pairing
     private static async Task<bool> Begin(DbConnection connection, Guid account, string[] fields,
         CancellationToken cancellation)
     {
+        // A returning device must enroll again with a fresh identity, even
+        // if the previous account-scoped grant is absent from this history.
+        await using (var closed = connection.CreateCommand())
+        {
+            closed.CommandText = """
+                SELECT EXISTS (SELECT FROM mood.history_transitions WHERE account_id = $1 AND excluded && $2)
+                """;
+            string[] identity = [fields[8], .. fields[10..14]];
+            Session.Bind(closed, account, identity);
+            if (await closed.ExecuteScalarAsync(cancellation) is true) return false;
+        }
         // A new identifier must not let a blocked peer reuse a key in any role.
         // Include the expired request about to be replaced.
         await using (var read = connection.CreateCommand())

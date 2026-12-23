@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { recipient } from "./pairing-browser.mjs";
+import { checkBrowserRecovery } from "./recovery-browser.mjs";
 import { retained } from "./revision-browser.mjs";
 
 const json = JSON.stringify;
@@ -30,7 +31,7 @@ function replayGrant(grant, { record, device }) {
 // Two more synthetic accounts share the first profile. One retires voluntarily
 // while the other keeps a remotely revoked device's unsent work.
 export async function checkBrowserRevocation({ browser, applicant, recoveryScreen, sql, signIn, attempts,
-    rows, local, secrets, readRow, inspect, abortWrite, lose, scan }) {
+    rows, local, secrets, readRow, inspect, abortWrite, lose, scan, restart }) {
   const vault = account => `(${readRow})(${json(account)})`;
   const queue = account => `(${retained})().then(items => items.filter(([key]) => key[2] === ${json(account)}))`;
   const snapshot = account => `Promise.all([${vault(account)}, ${queue(account)}])`;
@@ -54,8 +55,9 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
     const enrollment = await writer(`setup.pairing(${json(account)}).invitation()`);
     const row = await writer(vault(account));
     rows.push(json(row));
-    inspect(row, passphrase, root, "active", value => local.push(value));
-    return { user, passphrase, account, root, recovery: { enrollment, document: { root, contentKey, fingerprint } } };
+    const clear = inspect(row, passphrase, root, "active", value => local.push(value));
+    const unwrap = await recipient(JSON.parse(clear).identity);
+    return { user, passphrase, account, root, unwrap, recovery: { enrollment, document: { root, contentKey, fingerprint } } };
   }
 
   async function connect(screen, { user, account, passphrase }, unlock = true) {
@@ -164,13 +166,14 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
       assert.equal(confirms().length, count + 1);
       await assert.rejects(writer(pair("deliver", operation)));
       assert.equal(await writer("sentCopies.length"), 1);
-      return { operation, intent, previous, grant, stale, oldKey, unwrap };
+      return { operation, intent, previous, grant, stale, oldKey, unwrap, readerKey };
     });
     return { first, other, exposure };
   });
 
   const { account, root, passphrase, recovery } = first;
   const { operation, intent, previous, grant, stale, oldKey, unwrap } = exposure;
+  const history = new Map([[operation, intent]]);
   const commit = call("commitRevision", account, operation);
   const checkOther = snapshot(other.account);
   // An expired request gets new keys. It must keep the revocation pinned for this history.
@@ -216,6 +219,7 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
     assert.ok(fresh.record[8] === verified.tip && fresh.record[8] !== stale.record[8] &&
       fresh.record[9] === operation && stale.record[9] === operation &&
       fresh.record[10] !== stale.record[10] && fresh.record[13] !== stale.record[13]);
+    assert.ok(await decrypt(await first.unwrap(fresh.device), fresh.record) === intent);
     await assert.rejects(decrypt(oldKey, fresh.record), { name: "OperationError" });
     for (const copy of [fresh.device, fresh.recovery]) await assert.rejects(unwrap(copy), { name: "OperationError" });
     await writer(commit);
@@ -249,6 +253,14 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
     rows.push(kept);
 
     await connect(writer, first);
+    // Leave enough committed work for more than one recovery batch after retirement.
+    for (let i = 0; i < 2; i++) {
+      const observation = secret();
+      local.push(observation);
+      const id = await writer(call("stageRevision", account, observation));
+      await writer(call("commitRevision", account, id));
+      history.set(id, observation);
+    }
     await writer(call("retirement", account));
     const discard = await writer(call("stageRevision", account, intent));
     // New work arrived after review. Even explicit consent for the older queue cannot discard it.
@@ -300,8 +312,11 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
     assert.ok((await writer(call("pendingRevisions", other.account))).includes(other.edit));
     assert.ok(json(await writer(queue(other.account))) === other.pending);
   });
+  console.log("Remote queue retention, last-device proof, explicit loss and scoped retirement across restarts passed.");
+  await restart();
+  await checkBrowserRecovery({ browser, applicant, sql, signIn, attempts, rows, local, inspect, abortWrite, lose,
+    first, other, exposure, history, vault, queue, checkOther, kept });
   scan();
   // Restore the two-account service fixture after inspecting all disposable rows.
   sql(`DELETE FROM mood.local_accounts WHERE account_id IN ('${account}', '${other.account}')`);
-  console.log("Remote queue retention, last-device proof, explicit loss and scoped retirement across restarts passed.");
 }

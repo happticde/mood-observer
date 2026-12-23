@@ -603,10 +603,10 @@ stay intact. Physical erasure of old copies cannot be guaranteed.
 The [tests](../agents/dev-env.md#permanent-device-removal) demonstrate
 the [withholding risk](decisions/007-device-revocation.md#accepted-risk-of-a-withheld-revocation).
 An unaware device can continue to expose edits indefinitely. A lost
-or rolled-back local vault also loses its evidence. The first enrollment
-remains the only writer. Total loss, competing signed histories and
-confirmed import after fresh enrollment belong to [B8](implementation-plan.md#b8),
-[B9](implementation-plan.md#b9) and [C2](implementation-plan.md#c2).
+or rolled-back local vault also loses its evidence. Each generation still
+has one writer. See [total loss](#content-recovery-and-fresh-start),
+[competing signed histories](implementation-plan.md#b9) and
+[confirmed import after fresh enrollment](implementation-plan.md#c2).
 
 ## Password reset
 
@@ -661,6 +661,70 @@ separate provisional limit of 30 requests per minute per address and
 process. Someone who knows both identifiers could interrupt an attempt
 by requesting a newer challenge. Review throttling across instances
 and protection of diagnostics before deployment.
+
+## Content recovery and fresh start
+
+The [B8 client](../../client/recovery.ts) offers two explicit actions.
+Both require a session established after enrollment and within five minutes.
+Ordinary sign-in, a password reset and an empty device list leave membership
+alone. See [ADR-008](decisions/008-device-identity-and-recovery.md#loss-of-all-trusted-device-state).
+
+1. **Recover available records.** Read the encrypted package and signed
+   evidence at `POST /recovery-state`. Match the saved document to the
+   first root of this history. Verify each generation, grant and removal,
+   including any previously observed digest. Sign a one-time challenge
+   for `POST /recovery-read` with the recovery authority. Preview up to
+   two records locally. Warn about gaps and loss of device access.
+   Confirmation keeps the history, account code and recovery keys.
+   Generate four new device keys and rewrap the recovery package for
+   the new generation under the saved content key.
+2. **Start a separate history.** Explain irreversible loss first.
+   Require a separate choice, generate a new history and document, then
+   check selected parts of both secrets and ask for final confirmation.
+   The new authority signs only for the new history. No old device keys,
+   pending edits or restored records are transferred into it. The account
+   password stays valid and the new account code replaces the old one.
+
+Before dispatch, the [vault](../../client/vault.ts) stores the fresh
+identity and signed transition separately under the new local passphrase.
+The transition binds the action, account, previous history, generation,
+root, removal tip and grant digest to a random identifier, the new root
+and a digest of the verifier field. For same-history recovery the field
+is all zeroes and has no reset function. A second signature binds a
+fresh challenge to that transition and enrollment.
+
+The [service](../../server/sessions/ContentRecovery.cs) checks the proofs
+and parent under lock at `POST /recovery-commit`. One
+[transaction](../../server/migrations/011_content_recovery.sql) archives
+the old evidence, replaces the active root, closes old grants and pairing
+requests and invalidates every session and challenge for this account.
+The original registration commitment remains spent. Existing encrypted
+revisions and operation receipts stay under their original history.
+Reject reuse of known device identifiers and public keys. A returning
+profile can explicitly archive its old vault before requesting a fresh
+limited enrollment. Old queues remain separate.
+
+After an interruption, sign in again and compare the entire saved
+transition with the current evidence. If it never committed, confirm
+before resending it against the same parent. A changed parent requires
+another review. Verify subsequent changes before activation. Each
+restore request signs a new challenge, the cursor and the active
+enrollment. The browser checks signed records and recovery copies,
+then seals the recovered keys and contents under the new vault key in
+the same IndexedDB transaction as the checkpoint. Compare the preview
+receipts with the restored batches and report how many are missing.
+A public digest scoped to the history retains evidence of removals
+even after a cancelled preview. The browser stores neither document secret.
+
+The [checks](../agents/dev-env.md#content-recovery-and-fresh-start) use
+the test encryption provider and a single committed chain. Finishing the
+available batches cannot establish completeness or detect every withheld
+update. A lost local checkpoint removes its rollback protection. Old
+copies remain readable with their original keys. The service relies on
+the trusted client for consent and document checks. A recent account
+login can replace the active history but cannot open the earlier one
+without recovery material. Conflict resolution, importing retained edits
+and a general backup format remain separate work.
 
 ## Recovery and continuity
 

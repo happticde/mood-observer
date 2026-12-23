@@ -1,4 +1,4 @@
-import { digest, hex, privateJwk, sign, unhex, verifyActiveIdentity, verifyEnrollment } from "./identity.js";
+import { digest, enrollWriter, hex, privateJwk, sign, unhex, verifyActiveIdentity, verifyEnrollment } from "./identity.js";
 import type { ActiveIdentity, Identity } from "./identity.js";
 
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -171,7 +171,9 @@ export async function openDevice(hpke: Hpke, identity: ActiveIdentity, operation
 async function recoveryKeys(document: RecoveryDocument, enrollment: Identity["enrollment"], body: Bytes) {
   const { root } = enrollment;
   check(Array.isArray(document.root) && document.root.length === root.length &&
-    root.every((field, i) => document.root[i] === field) && document.fingerprint === await digest(body) &&
+    document.fingerprint === await digest(encode(document.root)) &&
+    (document.fingerprint === await digest(body) || (document.root[6] !== root[6] &&
+      [0, 1, 2, 3, 4, 5, 12, 13].every(i => root[i] === document.root[i]))) &&
     typeof document.contentKey === "string" && /^[0-9a-f]{64}$/.test(document.contentKey));
   const sealed = unhex(enrollment.package), secret = unhex(document.contentKey);
   const key = await subtle.importKey("raw", secret, "AES-GCM", false, ["decrypt"]).finally(() => secret.fill(0));
@@ -192,6 +194,21 @@ export async function recoveryAuthorization(document: RecoveryDocument, enrollme
     return await authorizationKey(pair, enrollment.root);
   } finally {
     pair.fill(0);
+  }
+}
+
+export async function recoverWriter(document: RecoveryDocument, enrollment: Identity["enrollment"]) {
+  const { body } = await verifyEnrollment(enrollment);
+  const { root } = enrollment;
+  const pair = await recoveryKeys(document, enrollment, body);
+  const secret = unhex(document.contentKey);
+  try {
+    const authority = await authorizationKey(pair, root);
+    // Keep the document's recovery keys. No password-reset code is issued.
+    return await enrollWriter(root.slice(3, 6), authority, root.slice(12, 14), pair, secret, "0".repeat(64));
+  } finally {
+    pair.fill(0);
+    secret.fill(0);
   }
 }
 

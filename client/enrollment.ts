@@ -4,7 +4,8 @@ import type { Hpke, RecoveryDocument } from "./revision.js";
 import { changeAccess } from "./device-access.js";
 import type { AccessChange } from "./device-access.js";
 import type { createSession } from "./session.js";
-import { hasVault, rememberRecovery, storeApplicant, storePending, unlockVault } from "./vault.js";
+import { hasVault, recoveryVault, rememberRecovery, storeApplicant, storePending, unlockVault } from "./vault.js";
+import { recovery } from "./recovery.js";
 import type { Argon2id, Grant } from "./vault.js";
 import type { Enrollment } from "./exchange.js";
 import { hash } from "./exchange.js";
@@ -22,14 +23,17 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
   const tabs = new BroadcastChannel("mood-observer:lock:" + origin);
   let draft: Draft | undefined;
   let active: ReturnType<Unlocked["connect"]> | undefined;
+  let recovering: { accountId: string; cancel: () => void } | undefined;
   let epoch = 0;
   function lock(resetAccount?: string) {
     // Resetting one account does not switch accounts in another tab.
-    const local = active?.accountId ?? draft?.identity.enrollment.root[4];
+    const local = active?.accountId ?? draft?.identity.enrollment.root[4] ?? recovering?.accountId;
     if (resetAccount && local && local !== resetAccount) return;
     ++epoch;
     draft = undefined;
     active = undefined;
+    recovering?.cancel();
+    recovering = undefined;
   }
   tabs.onmessage = ({ data }) => lock(data?.resetAccount);
   function lockTabs(resetAccount?: string) {
@@ -104,15 +108,18 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       current(start, accountId);
       active = activated.connect(session, hpke, () => current(start, accountId));
     },
-    async join(invitation: Enrollment, passphrase: string) {
+    async join(invitation: Enrollment, passphrase: string, options?: { archivePrevious: boolean }) {
       lockTabs();
       const start = epoch;
       const enrollment = structuredClone(invitation);
       const accountId = await session.account();
       if (!accountId || accountId !== enrollment.root[4]) throw Error("Wrong account");
       await session.checkInvitation(accountId, await hash(enrollment.root));
-      current(start, accountId);
-      await storeApplicant(origin, enrollment, passphrase, argon, () => current(start, accountId));
+      const check = () => current(start, accountId);
+      check();
+      if (options?.archivePrevious === true)
+        return recoveryVault(origin, accountId, argon, check).rejoin(enrollment, passphrase);
+      await storeApplicant(origin, enrollment, passphrase, argon, check);
     },
     async unlock(accountId: string, passphrase: string) {
       lockTabs();
@@ -142,6 +149,17 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     },
     pairing(accountId: string) {
       return authorized(accountId).controller;
+    },
+    recovery(accountId: string) {
+      if (!session.allowsLocal(accountId)) throw Error("Wrong account");
+      lockTabs(accountId);
+      const start = epoch, check = () => current(start, accountId);
+      const controller = recovery(session, hpke, accountId, check, recoveryVault(origin, accountId, argon, check));
+      recovering = { accountId, cancel: controller.cancel };
+      return controller;
+    },
+    restoredRevision(accountId: string, operation: string) {
+      return authorized(accountId).restoredRevision(operation);
     },
     revocations(accountId: string) {
       return authorized(accountId).changes.review();

@@ -137,7 +137,7 @@ export async function revokeWithRecovery(session: Session, account: string, targ
     return verifyConfirmations(state);
   };
   current();
-  const state = await apply(await session.revocations(account));
+  const state = await apply(await session.revocations(account, undefined, await hash(root)));
   return display(await revoke(session, state, target, "recovery", key, async () => current(), apply));
 }
 
@@ -162,8 +162,9 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
   }
 
   async function read() {
+    const fingerprint = await hash(root);
     await guard();
-    return apply(await session.revocations(account));
+    return apply(await session.revocations(account, undefined, fingerprint));
   }
 
   async function confirm(state: Verified) {

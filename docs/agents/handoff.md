@@ -1,11 +1,12 @@
 # Mood Observer handoff
 
-**Next session · F-017.** Check [B7](https://github.com/happticde/mood-observer/issues/12)
-and the [removal tests](dev-env.md#permanent-device-removal).
-Confirm review and merge before [B8](https://github.com/happticde/mood-observer/issues/13).
-How can [recovery after total loss](../product/user-journeys.md#recover-after-losing-all-trusted-device-state)
-resume from stale evidence with one fresh reader? Preserve known
-revocations. Keep a confirmed fresh start separate from recovery.
+**Next session · F-017.** Check [B8](https://github.com/happticde/mood-observer/issues/13)
+and the [recovery tests](dev-env.md#content-recovery-and-fresh-start).
+Confirm review and merge before [B9](https://github.com/happticde/mood-observer/issues/14).
+How can [competing signed changes](../architecture/security-protocol.md#concurrent-device-changes)
+pause uploads, approvals and key delivery across tabs, restarts and workers?
+Preserve local editing and every known revocation until a verified
+successor covers all tips. Recheck recipients and pending work before resuming.
 
 **Security boundary.** Check blocks and [permanent removals](../architecture/security-architecture.md#permanent-device-removal)
 inside every transaction. Keep local work under the

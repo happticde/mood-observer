@@ -8,7 +8,8 @@ using static EnrollmentKey;
 internal static class Revocations
 {
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record Request(string[]? Fields, string? Challenge, string? Proof, string? RecoveryProof);
+    internal sealed record Request(string[]? Fields, string? Challenge, string? Proof, string? RecoveryProof,
+        string? Fingerprint);
 
     [RequestSizeLimit(2048)]
     public static async Task<IResult> Exchange(Request request, HttpRequest http, DbDataSource database,
@@ -25,11 +26,18 @@ internal static class Revocations
                 if (request.Challenge is not null || request.Proof is not null || request.RecoveryProof is not null)
                     return Results.BadRequest();
                 await using var check = connection.CreateCommand();
-                check.CommandText = "SELECT mood.session_account($1) = $2";
+                // An empty chain in a new generation must not look like the old
+                // writer's original grant when it reconnects with a new session.
+                check.CommandText = """
+                    SELECT encode(sha256(root), 'hex') FROM mood.first_enrollments
+                    WHERE account_id = $2 AND mood.session_account($1) = $2
+                    """;
                 Session.Bind(check, session, account);
-                if (await check.ExecuteScalarAsync(cancellation) is not true) return Results.Unauthorized();
+                if (await check.ExecuteScalarAsync(cancellation) is not string fingerprint) return Results.Unauthorized();
+                if (request.Fingerprint is not null && request.Fingerprint != fingerprint) return Results.BadRequest();
             }
-            else if (!await Apply(connection, account, session, request, cancellation)) return Results.BadRequest();
+            else if (request.Fingerprint is not null || !await Apply(connection, account, session, request, cancellation))
+                return Results.BadRequest();
 
             var result = await Read(connection, account, cancellation);
             if (retiring)
@@ -41,7 +49,7 @@ internal static class Revocations
                 Session.Bind(logout, session);
                 await logout.ExecuteNonQueryAsync(cancellation);
             }
-            return result;
+            return Results.Ok(new { state = result });
         }, retiring);
     }
 
@@ -112,7 +120,9 @@ internal static class Revocations
         return await append.ExecuteNonQueryAsync(cancellation) == 1;
     }
 
-    private static async Task<IResult> Read(DbConnection connection, Guid account, CancellationToken cancellation)
+    internal sealed record State(List<string[][]> Grants, string[][] Changes, string[][] Confirmations);
+
+    internal static async Task<State> Read(DbConnection connection, Guid account, CancellationToken cancellation)
     {
         static string[] Decode(byte[] row) =>
             JsonSerializer.Deserialize<string[]>(row) ?? throw new InvalidOperationException("Missing signed evidence");
@@ -141,6 +151,6 @@ internal static class Revocations
         if (!await state.ReadAsync(cancellation)) throw new InvalidOperationException("Missing device access");
         var changes = Array.ConvertAll(state.GetFieldValue<byte[][]>(0), Decode);
         var confirmations = Array.ConvertAll(state.GetFieldValue<byte[][]>(1), Decode);
-        return Results.Ok(new { state = new { grants, changes, confirmations } });
+        return new State(grants, changes, confirmations);
     }
 }
