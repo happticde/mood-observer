@@ -9,6 +9,8 @@ import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inBrowser } from "../../interop/chrome.mjs";
+import { checkedArgon } from "../../devices/argon.mjs";
+import { enrollInBrowser } from "./first-device.mjs";
 
 // Pin only this run's public key in the disposable browser profile.
 function certificate() {
@@ -20,17 +22,22 @@ function certificate() {
   return { key, cert, pin };
 }
 
-export async function startBrowserFixture() {
-  const client = stripTypeScriptTypes(readFileSync("client/session.ts", "utf8"));
+export async function startBrowserFixture(bundle) {
+  const scripts = new Map();
+  for (const name of ["session", "identity", "vault", "enrollment"])
+    scripts.set("/" + name + ".js", stripTypeScriptTypes(readFileSync("client/" + name + ".ts", "utf8")));
+  if (bundle) scripts.set("/derive.js", checkedArgon(bundle) + `
+    onmessage = async ({ data }) => postMessage(await hashwasm.argon2id({ ...data, outputType: "binary" }));
+    postMessage("ready");`);
   const { key, cert, pin } = certificate();
   const publisher = createServer({ key, cert }, (req, res) => {
-    res.setHeader("Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; connect-src " + api + "; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader("Content-Security-Policy", req.url === "/derive.js"
+      ? "default-src 'none'; script-src 'wasm-unsafe-eval'"
+      : "default-src 'none'; script-src 'self'; connect-src " + api + "; frame-ancestors 'none'; base-uri 'none'");
     if (req.url === "/") {
       res.writeHead(200, { "Content-Type": "text/html" }).end('<script type="module" src="/client.js"></script>');
-    } else if (req.url === "/client.js") {
-      res.writeHead(200, { "Content-Type": "text/javascript" })
-        .end(client + "\nwindow.fixture = createSession; window.session = createSession(" + JSON.stringify(api) + ");");
+    } else if (scripts.has(req.url)) {
+      res.writeHead(200, { "Content-Type": "text/javascript" }).end(scripts.get(req.url));
     } else res.writeHead(404).end();
   });
   const proxy = createServer({ key, cert });
@@ -44,6 +51,26 @@ export async function startBrowserFixture() {
     .catch(error => { close(); throw error; });
   const api = "https://127.0.0.1:" + proxy.address().port;
   const origin = "https://localhost:" + publisher.address().port;
+  scripts.set("/client.js", `
+    import { createSession } from "./session.js";
+    import { createEnrollment } from "./enrollment.js";
+    window.session = createSession(${JSON.stringify(api)});
+    if (${Boolean(bundle)}) {
+      const worker = new Worker("/derive.js");
+      await new Promise(resolve => { worker.onmessage = resolve; });
+      let available = Promise.resolve();
+      const argon = input => {
+        const job = available.then(() => new Promise((resolve, reject) => {
+          worker.onmessage = ({ data }) => resolve(data);
+          worker.onerror = () => reject(Error("Derivation failed"));
+          worker.postMessage(input);
+        }));
+        available = job.then(() => {}, () => {});
+        return job;
+      };
+      window.setup = createEnrollment(session, argon);
+    }
+    window.fixture = createSession;`);
 
   async function check({ service, alice, bob, expire, restart, remember }) {
     assert.match(service, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -187,5 +214,6 @@ export async function startBrowserFixture() {
     }
     console.log("Separate HTTPS origins, rejected redirects, two-account session traffic and empty storage passed.");
   }
-  return { origin, check, close };
+  const enroll = options => enrollInBrowser({ ...options, origin, api, pin, proxy });
+  return { origin, enroll, check, close };
 }

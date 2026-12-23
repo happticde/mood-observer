@@ -195,6 +195,65 @@ session. Require the authorized, unblocked device and fresh local proof or
 the separate single-use account code. Never allow a service challenge to
 double as a history grant.
 
+### First enrollment
+
+[B2](implementation-plan.md#b2) implements the first grant for synthetic
+accounts. It follows the [key boundaries](protection-review.md#key-boundaries-for-enrollment).
+The [wire format](security-protocol.md#encoding-and-key-roles) remains a
+proposal. This implementation signs one fixed array of validated ASCII
+strings using compact JSON in UTF-8.
+
+1. The [client](../../client/enrollment.ts) obtains the instance and reserved
+   account from the [invitation](decisions/005-instance-registration.md#registration-console).
+   It creates a new history, generation and enrollment. The [identity](../../client/identity.ts)
+   has four distinct device keys for service proofs, record signatures,
+   sensitive approvals and receiving content. Two more key pairs belong
+   to recovery. The random content secret encrypts the recovery signing
+   and receiving keys together with AES-256-GCM. The scope, enrollment
+   and all six public keys are authenticated.
+2. Save one document with the independent account code and content key,
+   the public root and its SHA-256 fingerprint. The root includes the
+   profile, purpose, scope, generation, enrollment, six public keys and
+   encrypted package digest. The recovery authority signs the root.
+   The client checks one randomly selected eight-digit hexadecimal group
+   from each secret locally. Until both match, the draft exists only in
+   memory. An interruption here requires a new document.
+3. Before sending registration, persist the verified pending setup in the
+   [vault](../../client/vault.ts). A separate local passphrase protects a
+   random vault key. The test profile uses [Argon2id](protection-review.md#local-unlock)
+   with 64 MiB, three passes and four lanes. The approval key uses a second
+   random salt and separate encryption. Routine unlock leaves it sealed.
+   Bind each encryption to the format, purpose, service origin, instance,
+   account, history, generation and enrollment.
+4. Register the account code verifier (SHA-256 of the random code bytes)
+   and a commitment (SHA-256 of the root bytes followed by its 64-byte
+   signature and the 32-byte verifier). The [migration](../../server/migrations/004_first_enrollment.sql)
+   keeps these on the account. The verifier stays outside the public root
+   and recovery package. Existing accounts without a commitment can sign
+   in but cannot obtain an initial grant.
+5. After sign-in, unlock the same pending vault. Send the root, signature,
+   encrypted package and a service-key signature over the activation
+   purpose and commitment to [POST /enrollment](../../server/sessions/FirstEnrollment.cs).
+   Verify the session, scope, exact commitment, public keys and signatures.
+   Record the initial grant once. An identical retry returns the same
+   commitment. This proof authorizes only this initial operation. The
+   endpoint never returns the package or verifier.
+
+Before registration commits, retry with the same invitation and protected
+setup. If the reply is lost, try signing in first. After registration,
+retry activation from that account without reusing the invitation. Only a
+matching response and a successful local transaction enable the full-history
+save callback and remove the pending verifier. A browser restart requires
+local unlock. Clearing site data after registration requires a separate
+recovery path. An empty device list confers no authority.
+
+The trusted client enforces document verification. The service cannot
+prove that a person saved the document. An acknowledgment cannot prove
+future availability. The [checks](../agents/dev-env.md#first-enrollment)
+exercise the save boundary with a synthetic callback. Revision storage,
+pairing, recovery, offline shell startup and the production publisher
+remain separate work.
+
 ## Revision keys and delivery
 
 Start with [direct distribution](content-key-options.md). One shared history

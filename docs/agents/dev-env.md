@@ -215,6 +215,35 @@ plaintext test secrets. See the
 for trust and deployment limits. The test advances the account generation
 directly. Password recovery, device proof and offline data remain separate.
 
+## First enrollment
+
+Use the [session setup](#browser-sessions) and the temporary unpacked
+`package` directory from [local unlock](#local-unlock). The test publisher
+checks the pinned files before serving Argon2id in a local worker.
+No browser dependency is installed in the project.
+
+```sh
+node tests/devices/check_identity.mjs
+sh tests/postgres/check-isolation.sh 17 --enrollment "$package"
+sh tests/postgres/check-isolation.sh 18 --enrollment "$package"
+CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" sh tests/postgres/check-isolation.sh 18 --enrollment "$package"
+```
+
+The [identity check](../../tests/devices/check_identity.mjs) opens the
+recovery package separately and matches all six private keys to public
+points. The [browser check](../../tests/postgres/sessions/first-device.mjs)
+uses synthetic data. Expect no write callback with either answer missing,
+a pending vault after interrupted activation, and one grant after lost
+responses, a mismatched reply and a failed IndexedDB write. Inspect
+storage and traffic in memory. Check password rejection, changed vault
+bindings, offline unlock, tab locks and loss of site data.
+
+The [service check](../../tests/postgres/sessions/enrollment.mjs) compares
+both committed rows, rejects substituted identities and cross-account
+requests, and repeats the session checks. The browser loads the test
+publisher before going offline. This tests [first enrollment](../architecture/security-architecture.md#first-enrollment)
+without a cached shell or personal records.
+
 ## PostgreSQL isolation experiment
 
 With Docker running and a local `postgres:18-alpine` or `postgres:17-alpine`

@@ -6,6 +6,8 @@ import { inBrowser } from "../../interop/chrome.mjs";
 // Run in the disposable browser. Return only a failed check, never the request or response.
 async function checkRegistration(code, password) {
   const invalid = (code[0] === "0" ? "1" : "0") + code.slice(1);
+  const commitment = crypto.getRandomValues(new Uint8Array(32)).toHex();
+  const verifier = crypto.getRandomValues(new Uint8Array(32)).toHex();
   for (const [step, username, invitation, expected] of [
     ["invalid invitation", "Browser", invalid, 400],
     ["registration", "Browser", code, 201],
@@ -14,7 +16,7 @@ async function checkRegistration(code, password) {
     const response = await fetch("/register", {
       method: "POST", redirect: "error", mode: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password, code: invitation }),
+      body: JSON.stringify({ username, password, code: invitation, commitment, verifier }),
     });
     if (response.status !== expected || await response.text() !== "") return step;
     for (const value of response.headers.values()) {

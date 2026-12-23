@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Identity;
 internal sealed class LocalAccount : IdentityUser<Guid>
 {
     public byte[]? InvitationHash { get; init; }
+    public byte[]? Commitment { get; init; }
+    public byte[]? RecoveryVerifier { get; init; }
 }
 
 // Identity validates and normalizes the name and hashes the password. Only the
@@ -23,15 +25,25 @@ internal sealed class RegistrationStore(DbDataSource database) : IUserPasswordSt
         return await command.ExecuteScalarAsync(cancellation);
     }
 
-    public static async Task<bool> PendingAsync(DbDataSource source, byte[] digest, CancellationToken cancellation) =>
-        await ScalarAsync(source, "SELECT mood.invitation_pending($1)", cancellation, digest) is true;
+    public static async Task<(Guid InstanceId, Guid AccountId)?> ScopeAsync(
+        DbDataSource source, byte[] digest, CancellationToken cancellation)
+    {
+        await using var query = source.CreateCommand("SELECT * FROM mood.invitation_scope($1)");
+        var parameter = query.CreateParameter();
+        parameter.Value = digest;
+        query.Parameters.Add(parameter);
+        await using var row = await query.ExecuteReaderAsync(cancellation);
+        return await row.ReadAsync(cancellation) ? (row.GetGuid(0), row.GetGuid(1)) : null;
+    }
 
     public async Task<IdentityResult> CreateAsync(LocalAccount user, CancellationToken cancellation)
     {
         if (user.InvitationHash is not null && user.UserName is not null &&
             user.NormalizedUserName is not null && user.PasswordHash is not null &&
-            await ScalarAsync(database, "SELECT mood.register_local($1, $2, $3, $4, $5)", cancellation,
-                user.InvitationHash, user.Id, user.UserName, user.NormalizedUserName, user.PasswordHash) is true)
+            user.Commitment is not null && user.RecoveryVerifier is not null &&
+            await ScalarAsync(database, "SELECT mood.register_local($1, $2, $3, $4, $5, $6, $7)", cancellation,
+                user.InvitationHash, user.Id, user.UserName, user.NormalizedUserName, user.PasswordHash,
+                user.Commitment, user.RecoveryVerifier) is true)
             return IdentityResult.Success;
         return IdentityResult.Failed();
     }

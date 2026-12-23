@@ -3,10 +3,11 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { startBrowserFixture } from "./browser.mjs";
+import { prepareEnrollment, checkEnrollment, checkMalformedSetups } from "./enrollment.mjs";
 import { checkIsolation } from "./isolation.mjs";
 
-const [database, builder, sdk] = process.argv.slice(2);
-const fixture = await startBrowserFixture();
+const [database, builder, sdk, unlockBundle] = process.argv.slice(2);
+const fixture = await startBrowserFixture(unlockBundle);
 const services = [], secrets = new Set();
 const remember = value => secrets.add(value);
 const digest = value => createHash("sha256").update(value).digest("hex");
@@ -61,16 +62,20 @@ async function start(name, port) {
       assert.ok(!Array.from(secrets).some(secret => value.includes(secret)), "Secret in response headers");
     return response;
   }
-  async function register(username) {
+  async function register(username, enroll = false) {
     const code = sql("SELECT code FROM mood.issue_invitation()", "mood_admin", name);
     const password = "Aa1!" + randomBytes(24).toString("hex");
     remember(code);
     remember(password);
-    assert.equal((await request("/register", "", { username, password, code })).status, 201);
+    const pending = enroll ? await prepareEnrollment(request, code, remember) : undefined;
+    const { commitment, verifier } = pending?.registration ?? {
+      commitment: randomBytes(32).toString("hex"), verifier: randomBytes(32).toString("hex"),
+    };
+    assert.equal((await request("/register", "", { username, password, code, commitment, verifier })).status, 201);
     const accountId = sql("SELECT account_id FROM mood.local_accounts WHERE username = '" + username + "'",
       "mood_migration", name);
     assert.ok(/^[a-f0-9-]{36}$/.test(accountId));
-    return { username, password, accountId };
+    return { username, password, accountId, pending };
   }
   async function login({ username, password }, previous) {
     const response = await request("/login", previous, { username: username.toLowerCase(), password });
@@ -87,7 +92,7 @@ async function start(name, port) {
 }
 
 function inspect() {
-  const rows = "COPY mood.local_accounts TO STDOUT; COPY mood.sessions TO STDOUT;";
+  const rows = "COPY mood.local_accounts TO STDOUT; COPY mood.sessions TO STDOUT; COPY mood.first_enrollments TO STDOUT;";
   const samples = [sql(rows), sql(rows, "mood_migration", "second"),
     docker(["exec", database, "cat", "/tmp/server.log"], null, true),
     ...services.map(id => docker(["logs", id], null, true))];
@@ -98,10 +103,20 @@ function inspect() {
 try {
   const { service, restart, request, register, login } = await start("first", 8080);
   const other = await start("second", 8081);
-  const alice = await register("Alice"), bob = await register("Bob");
+  const alice = await register("Alice");
+  const { pending, ...bob } = await register("Bob", Boolean(unlockBundle));
   const foreign = await other.register("Alice");
+  if (unlockBundle) await checkMalformedSetups({ sql, request, login, remember });
+  const activated = unlockBundle && await fixture.enroll({ service, sql, remember, login, bob });
   sql("SELECT mood.set_registration(false)", "mood_admin");
   assert.equal(sql("SELECT is_open FROM mood.registration_policy", "mood_admin"), "f");
+  if (unlockBundle) {
+    await checkEnrollment({ request, sql, pending, activated, handle: await login(bob), other });
+    inspect();
+    // Browser restarts leave issued handles behind. Isolate the subsequent session and rate limit checks.
+    sql("DELETE FROM mood.sessions");
+    await restart();
+  }
   for (const role of ["mood_runtime", "mood_admin"]) {
     assert.equal(sql("SELECT has_table_privilege('" + role +
       "', 'mood.sessions', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')"), "f");

@@ -16,7 +16,7 @@ internal static class Session
         return handle.All(char.IsAsciiHexDigitLower) ? Digest(handle) : null;
     }
 
-    private static void Bind(DbCommand command, params object[] values)
+    internal static void Bind(DbCommand command, params object[] values)
     {
         foreach (var value in values)
         {

@@ -1,8 +1,7 @@
 // Synthetic local unlock only. Never read a user's vault, password or recovery document.
 import assert from "node:assert/strict";
 import { argon2Sync, createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { checkedArgon } from "./argon.mjs";
 
 // RFC 9106 section 5.3 includes a secret and associated data. Its 32 KiB cost is test-only.
 const vector = argon2Sync("argon2id", {
@@ -108,15 +107,7 @@ if (process.argv[2] === "--html") {
   const directory = process.argv[3];
   let library = "", expected = null;
   if (directory) {
-    // Optional local comparison with hash-wasm 4.13.0. Pin both files before inlining them.
-    function checked(file, sha256) {
-      const data = readFileSync(join(directory, file));
-      assert.ok(createHash("sha256").update(data).digest("hex") === sha256, "Unexpected hash-wasm file");
-      return data.toString("utf8");
-    }
-    const license = checked("LICENSE", "c14dea172f72f2714284a0ac2ab1b00b5352a01409d58255a46227ffc541debd");
-    const source = checked("dist/argon2.umd.min.js", "acfe11b015852f593aaddc51116f71dc7850e4551e6b34d42c1f88cf39635f03");
-    library = `/* ${license} */\n${source}\n;`;
+    library = checkedArgon(directory);
     expected = Array.from(derive(Buffer.alloc(32, 1), Buffer.alloc(16, 2)));
   }
   const script = library + measure + "\n(" + browser + `)(${JSON.stringify(expected)}).catch(() => {

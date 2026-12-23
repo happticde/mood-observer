@@ -58,8 +58,14 @@ or a command. Issuing while closed returns no rows.
 | Close and revoke all invitations | `SELECT mood.set_registration(false)` |
 | Reopen for fresh invitations | `SELECT mood.set_registration(true)` |
 
-The [service](../../../server/registration/Registration.cs) accepts only
-`username`, `password` and `code` in the JSON body of `POST /register`.
+The [service](../../../server/registration/Registration.cs) accepts the
+invitation `code` at `POST /registration-scope`. A valid code returns the
+instance and reserved internal account identifiers. The invitation remains
+unused. See [first enrollment](../security-architecture.md#first-enrollment).
+
+Send only `username`, `password`, `code`, `commitment` and `verifier` in
+the JSON body of `POST /register`. The service obtains the account identifier
+from the invitation and stores both digests in the creation transaction.
 It returns an empty 201 response on creation and 400 for rejected credentials
 or an invalid invitation. Keep request bodies and query strings out of
 diagnostics. The [Identity store](../../../server/registration/RegistrationStore.cs)

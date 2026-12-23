@@ -3,14 +3,16 @@
 set -eu
 case "${1:-18}" in
     17|18) major=${1:-18} ;;
-    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--registration|--sessions]" >&2; exit 2 ;;
+    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--registration|--sessions|--enrollment DIR]" >&2; exit 2 ;;
 esac
 
 sdk=mcr.microsoft.com/dotnet/sdk:10.0-noble
+bundle=
+if [ "${2:-}" = --enrollment ]; then bundle=${3:?Expected the unpacked hash-wasm directory}; fi
 case "${2:-}" in
     "") host=tests/postgres/isolation; set -- --network=none ;;
     --registration) host=tests/postgres/registration; set -- -p 127.0.0.1::8080 ;;
-    --sessions) host=tests/postgres/sessions; set -- -p 127.0.0.1::8080 -p 127.0.0.1::8081 ;;
+    --sessions|--enrollment) host=tests/postgres/sessions; set -- -p 127.0.0.1::8080 -p 127.0.0.1::8081 ;;
     *) echo "Unknown check" >&2; exit 2 ;;
 esac
 database=
@@ -62,7 +64,7 @@ else
     create_instance first
     create_instance second
     if [ "$host" = tests/postgres/sessions ]; then
-        node tests/postgres/sessions/check.mjs "$database" "$builder" "$sdk"
+        node tests/postgres/sessions/check.mjs "$database" "$builder" "$sdk" "$bundle"
         exit
     fi
     service=$(docker run --rm -d --init --ulimit core=0 --pull=never --network="container:$database" \

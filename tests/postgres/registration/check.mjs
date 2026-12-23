@@ -33,10 +33,24 @@ function issue(name = "first") {
     "mood_migration", name) === digest, "Incorrect invitation digest");
   return { id, code };
 }
+async function scope(code, expected = 200) {
+  const response = await fetch(origin + "/registration-scope", {
+    method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }), signal: AbortSignal.timeout(20000),
+  });
+  assert.equal(response.status, expected);
+  if (expected !== 200) return assert.ok(await response.text() === "");
+  const data = await response.json();
+  assert.ok(Object.keys(data).length === 2 &&
+    [data.instanceId, data.accountId].every(id => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)));
+  return data;
+}
 async function post(username, code, extra = {}, path = "/register") {
+  // Only the enrollment checks use a real signed setup.
+  const commitment = randomBytes(32).toString("hex"), verifier = randomBytes(32).toString("hex");
   const response = await fetch(origin + path, {
     method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password, code, ...extra }), signal: AbortSignal.timeout(20000),
+    body: JSON.stringify({ username, password, code, commitment, verifier, ...extra }), signal: AbortSignal.timeout(20000),
   });
   assert.ok(!response.headers.has("set-cookie") && await response.text() === "", "Unexpected response data");
   return response.status;
@@ -107,6 +121,7 @@ for (const fn of ["issue_invitation()", "revoke_invitation(uuid)", "set_registra
 }
 const invalid = randomBytes(32).toString("hex");
 for (const code of [undefined, null, "", invalid, issue("second").code]) {
+  await scope(code, 400);
   assert.equal(await post("NoCode", code), 400);
 }
 assert.equal(await post("Bypass", undefined, {}, "/identity/register"), 404);
@@ -114,22 +129,34 @@ assert.equal(await post("Bypass", undefined, {}, "/admin"), 404);
 assert.deepEqual(accounts(), []);
 
 const first = issue();
+const reserved = await scope(first.code);
+assert.deepEqual(await scope(first.code), reserved);
+assert.notEqual(reserved.accountId, first.id);
 assert.equal(admin("SELECT is_open FROM mood.registration_policy"), "t");
 assert.equal(admin("SELECT id FROM mood.invitations WHERE mood.invitation_current(issued_at, clock_timestamp())"), first.id);
 assert.equal(await post(first.code, first.code), 400);
 assert.equal(await post("QueryOnly", undefined, {}, "/register?code=" + first.code), 400);
 inspect();
 assert.deepEqual(await race(() => post("First", first.code), () => post("Other", first.code)), [201, 400]);
+assert.equal(sql("SELECT account_id FROM mood.local_accounts"), reserved.accountId);
+await scope(first.code, 400);
 assert.equal(await post("Replay", first.code), 400);
 assert.deepEqual(accounts(), ["First"]);
 assert.equal(sql("SELECT count(*) FROM mood.invitations"), "0");
 console.log("First account, competing redemptions, replay and instance boundaries passed.");
 
 const next = issue();
+const second = await scope(next.code);
+assert.equal(second.instanceId, reserved.instanceId);
+assert.notEqual(second.accountId, reserved.accountId);
+for (const extra of [{ commitment: undefined }, { verifier: undefined }, { commitment: "A".repeat(64) },
+  { verifier: invalid.slice(1) }, { accountId: reserved.accountId }, { Verifier: invalid }, { username: "Bad\0Name" }])
+  assert.equal(await post("Invalid", next.code, extra), 400);
 assert.equal(await post("FIRST", next.code), 400);
 assert.equal(await post("Invalid", next.code, { password: "x" }), 400);
 assert.equal(await post("Invalid", next.code, { isAdmin: true }), 400);
 assert.deepEqual(accounts(), ["First"]);
+assert.deepEqual(await scope(next.code), second);
 await registerInBrowser(origin, next.code, browserPassword);
 assert.deepEqual(accounts(), ["Browser", "First"]);
 
@@ -146,9 +173,11 @@ sql("UPDATE mood.registration_policy SET is_open = false");
 assert.equal(await post("Closed", revoked.code), 400);
 admin("SELECT mood.set_registration(true)");
 assert.equal(admin(`SELECT mood.revoke_invitation('${revoked.id}')`), "t");
+await scope(revoked.code, 400);
 assert.equal(await post("Revoked", revoked.code), 400);
 const expired = issue();
 sql(`UPDATE mood.invitations SET issued_at = clock_timestamp() - interval '48 hours' WHERE id = '${expired.id}'`);
+await scope(expired.code, 400);
 assert.equal(await post("Expired", expired.code), 400);
 assert.equal(sql(`SELECT mood.invitation_current(now() - interval '48 hours', now()),
   mood.invitation_current(now() - interval '48 hours' + interval '1 microsecond', now())`), "f|t");
