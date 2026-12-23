@@ -26,7 +26,7 @@ internal static class FirstEnrollment
         root[8..14].All(key => Hex(key, 130) && key.StartsWith("04", StringComparison.Ordinal)) &&
         root[8..14].Distinct().Count() == 6 && Hex(root[14], 64);
 
-    private static bool ValidSignatures(string[] root, byte[] body, byte[] signature, string commitment, byte[] proof)
+    internal static bool ValidSignatures(string[] root, byte[] body, byte[] signature, string commitment, byte[] proof)
     {
         try
         {

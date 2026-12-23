@@ -66,36 +66,45 @@ const activation = (commitment: string) => utf8.encode("mood-observer:activate:1
 
 export async function createIdentity(instanceId: string, accountId: string) {
   check(typeof instanceId === "string" && uuid.test(instanceId) && typeof accountId === "string" && uuid.test(accountId));
-  const [[service, record, approval, recipient], authority, recovery] = await Promise.all([
-    deviceKeys(), keyPair(), keyPair(receiving),
-  ]);
-  const scope = [instanceId, accountId, hex(random(16)), hex(random(16)), hex(random(16))];
-  const points = [service, record, approval, recipient, authority, recovery].map(pair => pair.point);
-  const contentKey = random(32), accountCode = random(32), iv = random(12);
-  const key = await subtle.importKey("raw", contentKey, "AES-GCM", false, ["encrypt"]);
-  const additionalData = utf8.encode(JSON.stringify(["mood-observer", "1", "recovery", ...scope, ...points]));
+  const [authority, recovery] = await Promise.all([keyPair(), keyPair(receiving)]);
+  const contentKey = random(32), accountCode = random(32);
   const privateKeys = new Uint8Array([...authority.scalar, ...recovery.scalar]);
   authority.scalar.fill(0);
   recovery.scalar.fill(0);
+  const setup = await enrollWriter([instanceId, accountId, hex(random(16))], authority.privateKey,
+    [authority.point, recovery.point], privateKeys, contentKey, await digest(accountCode));
+  const root = setup.identity.enrollment.root;
+  return {
+    ...setup,
+    document: {
+      accountCode: hex(accountCode), contentKey: hex(contentKey),
+      fingerprint: await digest(utf8.encode(JSON.stringify(root))), root: [...root],
+    },
+  };
+}
+
+// Keep the document's two recovery roles across a generation change. Never copy a device key.
+export async function enrollWriter(history: string[], authority: CryptoKey, recoveryPoints: string[],
+    privateKeys: Bytes, contentKey: Bytes, verifier: string) {
+  const [service, record, approval, recipient] = await deviceKeys();
+  const scope = [...history, hex(random(16)), hex(random(16))];
+  const points = [service, record, approval, recipient].map(pair => pair.point).concat(recoveryPoints);
+  const iv = random(12);
+  const key = await subtle.importKey("raw", contentKey, "AES-GCM", false, ["encrypt"]);
+  const additionalData = utf8.encode(JSON.stringify(["mood-observer", "1", "recovery", ...scope, ...points]));
   const ciphertext = await subtle.encrypt({ name: "AES-GCM", iv, additionalData }, key, privateKeys)
     .finally(() => privateKeys.fill(0));
   const sealed = new Uint8Array([...iv, ...new Uint8Array(ciphertext)]);
   const root = ["mood-observer", "1", "first-full", ...scope, ...points, await digest(sealed)];
   const body = utf8.encode(JSON.stringify(root));
-  const signature = await sign(authority.privateKey, body);
-  const verifier = await digest(accountCode);
+  const signature = await sign(authority, body);
   const commitment = await bind(body, signature, verifier);
   const proof = await sign(service.privateKey, activation(commitment));
   const identity: Identity = {
     enrollment: { root, signature, package: hex(sealed), proof }, commitment, verifier,
     serviceKey: hex(service.scalar), recordKey: hex(record.scalar), recipientKey: hex(recipient.scalar),
   };
-  return {
-    identity, approvalKey: hex(approval.scalar),
-    document: {
-      accountCode: hex(accountCode), contentKey: hex(contentKey), fingerprint: await digest(body), root: [...root],
-    },
-  };
+  return { identity, approvalKey: hex(approval.scalar) };
 }
 
 // Import each private scalar with the public coordinates pinned for that role.

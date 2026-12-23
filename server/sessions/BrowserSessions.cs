@@ -13,11 +13,11 @@ internal static class BrowserSessions
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            foreach (var policy in new[] { "login", "recovery" })
+            foreach (var policy in new[] { "login", "recovery", "history", "batches" })
                 options.AddPolicy(policy, context => RateLimitPartition.GetFixedWindowLimiter(
                     (policy, context.Connection.RemoteIpAddress), _ => new FixedWindowRateLimiterOptions
                     {
-                        PermitLimit = 30, Window = TimeSpan.FromMinutes(1)
+                        PermitLimit = policy == "batches" ? 60 : 30, Window = TimeSpan.FromMinutes(1)
                     }));
         });
     }
@@ -64,6 +64,9 @@ internal static class BrowserSessions
         app.MapPost("/devices", DeviceAccess.List);
         app.MapPost("/device-access", DeviceAccess.Change);
         app.MapPost("/revocations", Revocations.Exchange);
+        app.MapPost("/recovery-state", ContentRecovery.Inspect).RequireRateLimiting("history");
+        app.MapPost("/recovery-read", ContentRecovery.Read).RequireRateLimiting("batches");
+        app.MapPost("/recovery-commit", ContentRecovery.Commit).RequireRateLimiting("history");
         app.MapGet("/session", async (HttpRequest request, DbDataSource database) =>
         {
             await using var connection = await database.OpenConnectionAsync(request.HttpContext.RequestAborted);

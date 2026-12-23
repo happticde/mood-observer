@@ -381,6 +381,33 @@ Use only synthetic accounts. See [B7 scope and limits](../architecture/security-
   Check confirmation scope, both last-device rules, session invalidation
   and the revoked writer. Compare access, grants and copies after restore.
 
+## Content recovery and fresh start
+
+Run the three [enrollment checks](#first-enrollment) and the
+[recovery variant](#limited-pairing) with synthetic data. Also run
+`node tests/devices/check_identity.mjs`, `node tests/devices/check_revision.mjs`,
+`node tests/devices/check_delivery.mjs`, `node tests/devices/check_recovery.mjs`
+and `python3 tests/devices/check_recovery_transition.py`.
+
+- The [direct client check](../../tests/devices/check_recovery.mjs)
+  interrupts a confirmed change before commit. Retry with explicit
+  consent. Check two generations against the same saved document. Reject
+  omitted evidence, a foreign record, swapped copies and duplicate operations.
+- The [browser checks](../../tests/postgres/sessions/recovery-browser.mjs)
+  withhold a removal, interrupt a read and lose a committed reply. Restart
+  between batches and abort the second local write. Expect one transition,
+  three locally readable records and one new reader. Check that both old
+  readers fail to open new copies. Require new approval on a returning
+  profile. Check the separate loss warning, document answers and explicit
+  fresh start. Compare the old queue and the other account byte for byte.
+- The [service checks](../../tests/postgres/sessions/recovery.mjs) sign
+  stale and substituted requests independently. Retry an account job after
+  recovery. Expect 401 and no write. Reject prior grants, sessions, resets
+  and challenges. Restore a second dump and compare the archive, grants,
+  credentials and encrypted revisions. Repeat runtime isolation checks.
+
+See [B8 coverage and limits](../architecture/security-architecture.md#content-recovery-and-fresh-start).
+
 ## PostgreSQL isolation experiment
 
 With Docker running and a local `postgres:18-alpine` or `postgres:17-alpine`

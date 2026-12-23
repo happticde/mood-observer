@@ -8,8 +8,8 @@ const json = JSON.stringify;
 const secret = () => randomBytes(24).toString("hex");
 
 // Exercise the actual recipient key without the service filter or client grant checks.
-export async function recipient({ request, recipientKey }) {
-  const receiver = await hpke.receiver(privateJwk(unhex(recipientKey), request[13]));
+export async function recipient({ request, enrollment, recipientKey }) {
+  const receiver = await hpke.receiver(privateJwk(unhex(recipientKey), request ? request[13] : enrollment.root[11]));
   return fields => receiver.open(unhex(fields.at(-3)), unhex(fields.at(-2)),
     Buffer.from(json(fields.slice(0, -3))), Buffer.from(json(fields.slice(0, 3))));
 }

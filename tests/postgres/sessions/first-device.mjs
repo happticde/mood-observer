@@ -105,7 +105,8 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     const { method, url, headers } = req;
     if (!["/registration-scope", "/register", "/login", "/session", "/enrollment", "/logout",
         "/revision-challenge", "/revisions", "/pairing-root", "/pairing", "/devices", "/device-access",
-        "/reset-code", "/reset-challenge", "/reset-device", "/recovery-code", "/revocations"].includes(url) ||
+        "/reset-code", "/reset-challenge", "/reset-device", "/recovery-code", "/revocations",
+        "/recovery-state", "/recovery-read", "/recovery-commit"].includes(url) ||
         (url.startsWith("/reset-") && headers.authorization) ||
         headers.cookie || headers.referer || headers.origin !== origin) {
       unsafe = true;
@@ -343,7 +344,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     await restart();
     await checkBrowserRevocation({
       browser, applicant: test => browser(test, second), recoveryScreen: test => browser(test, control),
-      sql, signIn, attempts, rows, local, secrets,
+      sql, signIn, attempts, rows, local, secrets, restart,
       readRow, inspect, abortWrite, lose: purpose => { drop = purpose; },
       scan() {
         for (const value of [...secrets, ...local]) remember(value);

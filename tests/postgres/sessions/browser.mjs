@@ -25,7 +25,7 @@ function certificate() {
 export async function startBrowserFixture(bundle) {
   const scripts = new Map();
   for (const name of ["session", "identity", "vault", "enrollment", "revision", "writer",
-    "delivery", "exchange", "pairing", "device-access", "revocation"])
+    "delivery", "exchange", "pairing", "device-access", "revocation", "recovery"])
     scripts.set("/" + name + ".js", stripTypeScriptTypes(readFileSync("client/" + name + ".ts", "utf8")));
   if (bundle) scripts.set("/hpke.js", readFileSync("tests/interop/web/hpke.mjs", "utf8"));
   if (bundle) scripts.set("/derive.js", checkedArgon(bundle) + `

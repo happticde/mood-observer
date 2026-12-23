@@ -6,6 +6,7 @@ import { checkPairing, checkPairingRows } from "./pairing.mjs";
 import { checkBlocks } from "./blocks.mjs";
 import { checkResets } from "./resets.mjs";
 import { checkRevocations } from "./revocations.mjs";
+import { checkRecovery } from "./recovery.mjs";
 import * as hpke from "../../interop/web/hpke.mjs";
 
 const json = JSON.stringify;
@@ -208,4 +209,6 @@ export async function checkRevisions({ request, other, concurrent, race, raceBlo
   assert.ok(revoked === checkPairingRows(sql, "restored"), "Restored pairing or revocation mismatch");
   await checkDatabase(sql, "restored", writers);
   console.log("Revision proofs, cross-account collisions, concurrent retries, restored bytes, recovery and isolation passed.");
+  await restart();
+  await checkRecovery({ request, login, sql, remember, restore, pending, activated, authority, pairing, revision });
 }
