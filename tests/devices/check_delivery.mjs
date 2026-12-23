@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createIdentity, matchKey, privateJwk, unhex } from "../../client/identity.ts";
+import { captureBreak, undoBreak } from "../../client/offline.ts";
 import { deliverRevision, exchange, openConfiguration, openDelivery, prepareRevision, recoveryAuthorization, revocation,
   sealConfiguration } from "./revision-client.mjs";
 import * as hpke from "../interop/web/hpke.mjs";
@@ -63,6 +64,17 @@ const today = await send({ record: morning.record, device: morning.device });
 await verifyChain(root, saved, [...chain, today]);
 assert.ok(await read(today) === observation(firstDay));
 assert.ok(await send(earlier) === null);
+for (const day of [firstDay, "2031-06-06"]) {
+  const intent = JSON.stringify(captureBreak(new Date(day + "T06:00:00Z"), configuration));
+  const original = await make(intent), operation = original.record[9];
+  const undo = undoBreak({ records: [{ operation, intent }], pending: 1 }, operation);
+  for (const revision of [original, await make(JSON.stringify(undo))]) {
+    const copy = await send(revision);
+    if (day < firstDay) assert.equal(copy, null);
+    else assert.ok(copy && await read(copy, limited, revision) ===
+      (revision === original ? intent : JSON.stringify(undo)));
+  }
+}
 for (const bad of [observation("2031-02-29"), "unknown", JSON.stringify({ day: firstDay, history: [] })])
   await assert.rejects(send(await make(bad)));
 await assert.rejects(send(earlier, limited, document));

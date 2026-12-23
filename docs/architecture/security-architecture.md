@@ -786,6 +786,43 @@ and the limits on previously disclosed keys still apply. The test worker
 checks admission to dispatch without access to vault keys. The service
 worker retries an actual transaction. No background unlock is required.
 
+## Offline recording and restart
+
+The [C1 client](../../client/capture.ts) opens locked, including after a
+cold start. The [service worker](../../client/shell.js) installs a complete
+set of static files with content digests. It serves only exact listed GET
+requests from its own version and ignores requests with authorization.
+The setup page, service requests and responses never enter that cache.
+An update waits for the previous worker's tabs to close. As with all web
+updates, this still requires a [trusted publisher](#trust-and-deployment).
+
+Local unlock runs in the window. No worker receives passphrases or keys.
+Explicit lock and switching accounts invalidate open tabs. Leaving a page
+clears that page. The recording screen locks after five minutes of inactivity
+and rechecks the deadline when returning from suspension.
+
+Each [break](../../client/offline.ts) has its own operation ID. Undo adds
+another operation referencing the first and retaining its assigned day and
+calendar. The [writer](../../client/writer.ts) stages the same serialized
+intent for the local record and the encrypted revision. The vault seals
+them separately with distinct purposes bound to service, instance, account,
+history, generation, enrollment and operation. An IndexedDB transaction
+adds both rows after checking the unlock and vault. Confirm only on
+completion. Lock aborts a live transaction. A commit already in progress
+can finish, but a stale callback cannot show content in the new session.
+An authenticated receipt clears only the pending attempt. Device retirement
+deletes both stores' rows for that enrollment.
+
+The [checks](../agents/dev-env.md#offline-recording-and-restart) use synthetic
+first writers, a fixed calendar and the experimental encryption adapter.
+The static TypeScript screen exercises the offline boundary before the
+[SvelteKit application](decisions/001-clients.md). It reads the local
+log on unlock and after a save. It does not sign in or sync in the
+background. Test authenticated retries separately. Alternating writers,
+confirmed imports and calendar changes remain [C2 and C3](implementation-plan.md#c2).
+The browser can decline persistence. Eviction or clearing site data
+can remove the shell, keys and unsynced work together.
+
 ## Recovery and continuity
 
 To recover, reauthenticate, fetch only the encrypted recovery package

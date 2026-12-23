@@ -1,4 +1,6 @@
 import type { Coverage, Evidence } from "./conflicts.js";
+import { serialize } from "./conflicts.js";
+import { activeBreaks, captureBreak, undoBreak } from "./offline.js";
 import { createIdentity } from "./identity.js";
 import { recoveryAuthorization } from "./revision.js";
 import type { Hpke, RecoveryDocument } from "./revision.js";
@@ -19,22 +21,27 @@ type Draft = Pick<Awaited<ReturnType<typeof createIdentity>>, "identity" | "appr
   { accountPart: string; contentPart: string };
 
 // One controller per session. Reopening and staging can also work offline.
-export function createEnrollment(session: ReturnType<typeof createSession>, argon: Argon2id, hpke: Hpke) {
+export function createEnrollment(session: ReturnType<typeof createSession>, argon: Argon2id, hpke: Hpke,
+    onLock?: () => void) {
   const { origin } = session;
   const tabs = new BroadcastChannel("mood-observer:lock:" + origin);
   let draft: Draft | undefined;
   let active: ReturnType<Unlocked["connect"]> | undefined;
   let recovering: { accountId: string; cancel: () => void } | undefined;
   let epoch = 0;
+  let writes = new AbortController();
   function lock(resetAccount?: string) {
     // Resetting one account does not switch accounts in another tab.
     const local = active?.accountId ?? draft?.identity.enrollment.root[4] ?? recovering?.accountId;
     if (resetAccount && local && local !== resetAccount) return;
     ++epoch;
+    writes.abort();
+    writes = new AbortController();
     draft = undefined;
     active = undefined;
     recovering?.cancel();
     recovering = undefined;
+    onLock?.();
   }
   tabs.onmessage = ({ data }) => lock(data?.resetAccount);
   function lockTabs(resetAccount?: string) {
@@ -56,8 +63,22 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     return { ...active, check: () => current(start, accountId) };
   }
 
+  function record(accountId: string, edit: ReturnType<typeof captureBreak> | { target: string }) {
+    const { writer, check } = authorized(accountId);
+    const { signal } = writes;
+    return serialize(origin, accountId, async () => {
+      check();
+      const local = writer();
+      const action = "target" in edit ? undoBreak(await local.records(check), edit.target) : edit;
+      const operation = await local.stage(hpke, JSON.stringify(action), check, undefined, signal);
+      check();
+      return operation;
+    });
+  }
+
   return {
     lock: () => lockTabs(),
+    lockPage: () => lock(),
     close() {
       lock();
       unsubscribe();
@@ -214,6 +235,18 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     },
     save<T>(accountId: string, write: (grant: Grant) => T): T {
       return write(authorized(accountId).grant());
+    },
+    recordBreak(accountId: string, calendar: Parameters<typeof captureBreak>[1]) {
+      return record(accountId, captureBreak(new Date(), calendar));
+    },
+    undoBreak(accountId: string, target: string) {
+      return record(accountId, { target });
+    },
+    async localBreaks(accountId: string) {
+      const { writer, check } = authorized(accountId);
+      const state = await writer().records(check);
+      check();
+      return activeBreaks(state);
     },
     async stageRevision(accountId: string, intent: string, operation?: string) {
       const { writer, check } = authorized(accountId);

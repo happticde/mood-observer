@@ -15,7 +15,7 @@ import { changeAccess } from "./device-access.js";
 import type { AccessChange } from "./device-access.js";
 import type { Transition } from "./recovery.js";
 
-// The trusted static client supplies a local Argon2id worker. No fallback or network derivation.
+// The trusted static client supplies local Argon2id. No fallback or network derivation.
 type Bytes = Uint8Array<ArrayBuffer>;
 export type Argon2id = (input: {
   password: Bytes; salt: Bytes; memorySize: number; iterations: number; parallelism: number; hashLength: number;
@@ -127,6 +127,7 @@ async function erase(row: Row) {
     read.onsuccess = () => {
       if (!unchanged(read.result, row)) return tx.abort();
       tx.objectStore("attempts").delete(queue(row.scope));
+      tx.objectStore("records").delete(queue(row.scope));
       tx.objectStore("recovery").delete(queue(row.scope));
       vaults.delete(id);
     };
@@ -137,9 +138,11 @@ async function erase(row: Row) {
 export type Attempts = ReturnType<typeof attempts>;
 
 function attempts(row: Row, key: CryptoKey) {
-  function access(operation: string, current: () => void,
-      change?: (store: IDBObjectStore, id: string[], previous?: string) => void): Promise<string | undefined> {
+  async function access(operation: string, current: () => void,
+      change?: (store: IDBObjectStore, id: string[], previous?: string) => void,
+      signal?: AbortSignal): Promise<string | undefined> {
     const id = [...row.scope, operation];
+    let quota: DOMException | undefined;
     return transaction(!!change, tx => {
       const vault = tx.objectStore("vaults").get([row.scope[0], row.scope[2]]);
       const store = tx.objectStore("attempts"), read = store.get(id);
@@ -148,14 +151,43 @@ function attempts(row: Row, key: CryptoKey) {
           current();
           if (!unchanged(vault.result, row)) return tx.abort();
           change?.(store, id, read.result);
-        } catch {
-          tx.abort();
+        } catch (error) {
+          if (error instanceof DOMException && error.name === "QuotaExceededError") quota = error;
+          // A concurrent lock or an interrupted write may have aborted it already.
+          try { tx.abort(); } catch { /* No live transaction left. */ }
         }
       };
       return read;
-    });
+    }, signal).catch(error => { throw quota ?? error; });
   }
   return {
+    async records(current: () => void) {
+      let ids: IDBRequest<IDBValidKey[]>, count: IDBRequest<number>;
+      const sealed = await transaction(false, tx => {
+        const vault = tx.objectStore("vaults").get([row.scope[0], row.scope[2]]);
+        vault.onsuccess = () => { if (!unchanged(vault.result, row)) tx.abort(); };
+        const records = tx.objectStore("records"), range = queue(row.scope);
+        ids = records.getAllKeys(range);
+        count = tx.objectStore("attempts").count(range);
+        return records.getAll(range);
+      });
+      current();
+      const records = await Promise.all(sealed.map(async (value, i) => {
+        const id = ids.result[i];
+        if (!Array.isArray(id) || id.length !== row.scope.length + 1 ||
+            typeof value !== "string" || value.length > 4096) throw Error("Invalid record");
+        const operation = id.at(-1);
+        if (typeof operation !== "string" || !/^[0-9a-f]{32}$/.test(operation)) throw Error("Invalid record");
+        const bytes = await open(key, [...row.scope, operation], "record", value);
+        try {
+          return { operation, intent: new TextDecoder().decode(bytes) };
+        } finally {
+          bytes.fill(0);
+        }
+      }));
+      current();
+      return { records, pending: count!.result };
+    },
     async pending() {
       const keys = await transaction(false, tx => tx.objectStore("attempts").getAllKeys(queue(row.scope)));
       return keys.map(id => {
@@ -164,9 +196,19 @@ function attempts(row: Row, key: CryptoKey) {
         return operation;
       });
     },
-    async retain(operation: string, data: string, current: () => void) {
+    async retain(operation: string, data: string, current: () => void,
+        local?: { intent: string; signal: AbortSignal }) {
       const sealed = await seal(key, [...row.scope, operation], "attempt", utf8.encode(data));
-      await access(operation, current, (store, id) => store.add(sealed, id));
+      const bytes = local && utf8.encode(local.intent);
+      const record = bytes && await seal(key, [...row.scope, operation], "record", bytes).finally(() => bytes.fill(0));
+      current();
+      await access(operation, current, (store, id) => {
+        // A receipt removes the attempt only. The local edit survives sync.
+        if (record) store.transaction.objectStore("records").add(record, id);
+        current();
+        store.add(sealed, id);
+      }, local?.signal);
+      current();
     },
     async load(operation: string, current: () => void) {
       let sealed = await access(operation, current);
@@ -255,6 +297,7 @@ async function prepareDevice(origin: string, device: Setup, approvalKey: string,
 
 async function unlockSnapshot(origin: string, accountId: string, passphrase: string, argon: Argon2id,
     row: Row | undefined) {
+  if (typeof window === "undefined") throw Error("Unlock requires a window");
   if (!row || row.version !== 1 || !Array.isArray(row.scope) || row.scope.length !== 6 ||
       row.scope[0] !== origin || row.scope[2] !== accountId ||
       !row.scope.every(value => typeof value === "string" && value.length <= 2048) ||

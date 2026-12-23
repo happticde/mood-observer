@@ -219,7 +219,8 @@ directly. The [password reset checks](#password-reset) exercise the real transit
 
 Use the [session setup](#browser-sessions) and the temporary unpacked
 `package` directory from [local unlock](#local-unlock). The test publisher
-checks the pinned files before serving Argon2id in a local worker.
+checks the pinned files before serving Argon2id in the page. Retry workers
+receive neither the local passphrase nor derived keys.
 No browser dependency is installed in the project.
 
 ```sh
@@ -436,6 +437,54 @@ Run the three [enrollment checks](#first-enrollment) and the
   check exclusion visibility with the runtime role in both databases.
 
 See [B9 coverage and limits](../architecture/security-architecture.md#competing-device-changes).
+
+## Offline recording and restart
+
+Use the [local unlock bundle](#local-unlock), Node.js 24 and the
+[browser session tools](#browser-sessions). Only use synthetic accounts.
+The [C1 publisher](../../tests/offline/publisher.mjs) builds the static files
+in memory. The [driver](../../tests/offline/run.mjs) supplies temporary
+enrollment responses on a second loopback port. No installation is needed.
+
+```sh
+node tests/devices/check_offline.mjs
+node tests/devices/check_delivery.mjs
+node tests/offline/run.mjs "$package"
+CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" node tests/offline/run.mjs "$package"
+```
+
+- Check two independent taps at the same instant, undo in either order
+  and both sides of the recipient's day boundary.
+- The [browser checks](../../tests/offline/check.mjs) upgrade an existing
+  database, reject a mixed build and a worker unlock, then stop both
+  servers before saving. Expect two full offline restarts, rejection of
+  the wrong passphrase and only the selected break undone. Compare cached
+  bytes, locked controls and both accounts' encrypted rows.
+- Abort after the first request succeeds. Simulate a quota error during
+  the second write. Lock during a transaction, switch accounts from a
+  second tab while encryption waits and simulate an overdue idle timer.
+  Expect no partial save or stale confirmation. Substitute a foreign
+  record and simulate eviction by clearing the disposable database.
+- Repeat the three [enrollment checks](#first-enrollment) and the
+  [recovery variant](#limited-pairing) for real service transactions.
+  After a lost upload reply, verify that a retry leaves one local
+  record, one server row and no pending attempt.
+
+For Android, run `node tests/offline/run.mjs "$package" --manual`.
+Use [port forwarding](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server)
+with the printed publisher port on both ends. In a regular Chrome tab,
+open the printed `/prepare/` address. Prepare a synthetic account with
+a disposable passphrase. Keep its ID for the test. This setup simulates
+activation locally without installing a certificate on the phone.
+Open the recording page and wait for “Ready to reopen offline.”
+
+Stop both servers with Ctrl+C and disconnect the forwarding rule.
+Unlock and record twice. Fully stop Chrome, reopen the same root address
+offline and verify the locked state. Try a wrong passphrase, unlock and
+undo one break. Repeat the cold start. Expect one remaining break and three
+pending edits. For the failure cases, repeat the interruptions from the
+browser checks on this test page only. Keep the account, passphrase and
+rows out of test reports. See [coverage and limitations](../architecture/security-architecture.md#offline-recording-and-restart).
 
 ## PostgreSQL isolation experiment
 

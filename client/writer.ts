@@ -6,7 +6,7 @@ import type { Hpke, Revision } from "./revision.js";
 import type { createSession } from "./session.js";
 import type { Attempts } from "./vault.js";
 
-// Keep the identity inside the unlocked writer. Only encrypted attempts survive a restart.
+// Keep the identity inside the unlocked writer.
 export function createWriter(identity: ActiveIdentity, attempts: Attempts, tip?: string) {
   const accountId = identity.enrollment.root[4];
   async function prepare(hpke: Hpke, operation: string, current: () => void, origins: string[], latest: string) {
@@ -28,6 +28,7 @@ export function createWriter(identity: ActiveIdentity, attempts: Attempts, tip?:
 
   return {
     pending: attempts.pending,
+    records: attempts.records,
     async recheck(hpke: Hpke, current: () => void, origins: string[], latest: string) {
       // A failure leaves every operation queued. Already rotated attempts
       // can be verified again after interruption without changing their IDs.
@@ -35,10 +36,12 @@ export function createWriter(identity: ActiveIdentity, attempts: Attempts, tip?:
         await prepare(hpke, operation, current, origins, latest);
     },
     async stage(hpke: Hpke, intent: string, current: () => void,
-        operation = hex(crypto.getRandomValues(new Uint8Array(16)))) {
+        operation = hex(crypto.getRandomValues(new Uint8Array(16))), local?: AbortSignal) {
+      current();
       const revision = await prepareRevision(hpke, identity, operation, intent, tip);
       const digest = await verifyAttempt(identity, operation, revision);
-      await attempts.retain(operation, JSON.stringify({ digest, revision }), current);
+      await attempts.retain(operation, JSON.stringify({ digest, revision }), current,
+        local && { intent, signal: local });
       return operation;
     },
     async commit(hpke: Hpke, session: ReturnType<typeof createSession>, operation: string,

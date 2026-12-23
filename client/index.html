@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mood Observer · Local breaks</title>
+<link rel="stylesheet" href="/capture.css">
+<script src="/argon.js"></script>
+<script type="module" src="/start.js"></script>
+<main>
+  <header><strong>Mood Observer</strong><button id="lock">Lock</button></header>
+  <p id="message" role="status">Locked</p>
+  <form id="unlock" autocomplete="off">
+    <h1>Unlock this device</h1>
+    <label>Account ID<input id="account" required autocapitalize="off" spellcheck="false"></label>
+    <label>Local passphrase<input id="passphrase" type="password" required autocomplete="off"></label>
+    <button class="primary">Unlock locally</button>
+  </form>
+  <section id="capture" hidden>
+    <h1>Breaks</h1>
+    <button id="record" class="primary">Record a break</button>
+    <p>Pending sync <strong id="pending"></strong> · Other devices may have newer entries.</p>
+    <ul id="entries"></ul>
+    <p id="empty">No breaks recorded here yet.</p>
+  </section>
+  <footer>
+    <p id="shell">Preparing offline access…</p>
+    <p id="persistence" role="status"></p>
+    <p>Clearing site data or losing your passphrase can cost you unsynced edits.</p>
+    <button id="persist">Request persistent storage</button>
+  </footer>
+</main>
+</html>
