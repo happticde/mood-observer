@@ -1,4 +1,5 @@
 import { coverage, covers, grantDigest, parseCoverage } from "./conflicts.js";
+import { checkParent } from "./delivery.js";
 import { createIdentity, digest, hex, sign, unhex, verifyEnrollment } from "./identity.js";
 import type { Identity } from "./identity.js";
 import { encode, hash, nonce, same, signed, verifies } from "./exchange.js";
@@ -147,8 +148,12 @@ export function recovery(session: Session, hpke: Hpke, account: string, unlocked
       const source = material.generations.get(record[6]), operation = record[9];
       check(!!source && operation > cursor);
       const grant = historicalGrant(source.enrollment.root, source.state, record);
-      const restored = await withRevisionKey(hpke, source.enrollment, revision, document,
-        async (intent, raw, receipt) => ({ operation, intent, key: hex(raw), receipt }), grant);
+      const restored = await withRevisionKey(hpke, source.enrollment, revision, document, async (intent, raw, receipt) => {
+        checkParent(record, intent);
+        // The archive authenticates the grant but does not include its local first day.
+        const limited = !!grant && record[11] === await hash(grant[1]);
+        return { operation, intent, key: hex(raw), receipt, generation: record[6], limited };
+      }, grant);
       current();
       records.push(restored);
       cursor = operation;

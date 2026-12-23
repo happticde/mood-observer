@@ -80,13 +80,19 @@ for (const index of [0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
 material = { ...committed, archives: [] };
 await assert.rejects(controller().resume(passphrase, document));
 material = committed;
-for (revisions of [[substituted], [original, original], [{ ...original, recovery: substituted.recovery }]]) {
+// A valid writer signature alone cannot establish the decrypted change's parent.
+const target = nonce(16);
+const undo = JSON.stringify({ day: "2031-06-08", calendar: "zone-1",
+  observation: JSON.stringify({ kind: "undo", target }) });
+const mismatched = await prepareRevision(hpke, { enrollment, ...keys }, operation, undo, undefined, undefined, nonce(16));
+for (revisions of [[substituted], [mismatched], [original, original], [{ ...original, recovery: substituted.recovery }]]) {
   await assert.rejects(controller().resume(passphrase, document));
   assert.ok(!saved.completed && !saved.cursor && !saved.records);
 }
 revisions = [original];
 await controller().resume(passphrase, document);
 assert.ok(saved.active && saved.completed && saved.records[0].intent === intent && attempts === 2);
+assert.ok(saved.records[0].generation === enrollment.root[6] && !saved.records[0].limited);
 const { verifier: unused, ...active } = saved.identity;
 await verifyActiveIdentity(active);
 const second = await prepareRevision(hpke, active, nonce(16), nonce());
@@ -104,6 +110,7 @@ await assert.rejects(controller().resume(passphrase, document));
 material.archives = archives;
 await controller().resume(passphrase, document);
 assert.ok(saved.completed && saved.records.length === 2 && attempts === 3);
+assert.deepEqual(saved.records.map(record => record.generation), revisions.map(revision => revision.record[6]));
 const partial = controller();
 await partial.review(document);
 await partial.recover(document, passphrase, true);

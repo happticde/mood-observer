@@ -4,7 +4,7 @@ import { encode, same } from "./exchange.js";
 import type { Applicant } from "./exchange.js";
 import { matchKey, sign } from "./identity.js";
 import type { ActiveIdentity } from "./identity.js";
-import { activeBreaks, mergeEdits } from "./offline.js";
+import { mergeEdits } from "./offline.js";
 import type { Edit } from "./offline.js";
 import type { pairing, PairState } from "./pairing.js";
 import { beforeRemoval, historicalGrant, withPeerRevisionKey } from "./revision.js";
@@ -144,7 +144,7 @@ export function foreground({ session, hpke, identity, pair, transfer, pairingSta
       }
       const local = await writer().records(current);
       current();
-      return { ...activeBreaks(local), ...transfer.status(), operations: local.records.map(edit => edit.operation) };
+      return local;
     },
   };
 }

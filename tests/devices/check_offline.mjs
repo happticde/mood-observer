@@ -49,3 +49,31 @@ assert.equal(mergeEdits([], [arrived]).active[0].day, boundary);
 assert.equal(mergeEdits(visible, [arrived, first]).active.length, 0);
 assert.deepEqual(visibleEdits([first, move], "2031-06-09"), []);
 console.log("Moves in both directions, stale edits, limited arrivals and durable removals passed.");
+
+const generation = "1".repeat(32);
+const archived = (edit, changes) => ({ generation, limited: false, ...edit, ...changes });
+const restored = (records, local = []) => activeBreaks({ records: local, pending: local.length },
+  { records: records.map(edit => archived(edit)), provisional: false });
+const removed = row("c", undo);
+// Child on the first page, parent on the last. Neither cursor order nor an
+// opaque observation should decide which of two identical taps survives.
+for (const edits of [[removed, second, first], [first, second, removed]]) {
+  const view = restored([...edits, row("f", "opaque")]);
+  assert.deepEqual(view.active.map(item => [item.operation, item.day, item.recovered]),
+    [[second.operation, action.day, true]]);
+  assert.ok(!view.pending && !view.provisional && !view.conflicts.length);
+}
+assert.deepEqual(restored(history).active.map(item => [item.operation, item.day]), [[away.operation, earlier]]);
+assert.equal(restored([arrived]).active.length, 0);
+const current = restored([first, second], [first, removed]);
+assert.deepEqual(current.active.map(item => item.operation), [second.operation]);
+assert.equal(current.pending, 2);
+for (const edits of [[removed], [first, removed, move], [first, archived(move, { limited: true })],
+    [first, archived(removed, { generation: "2".repeat(32) })], [first, row("c", { ...undo, calendar: "other" })]]) {
+  const view = restored([second, ...edits]);
+  assert.ok(view.provisional);
+  assert.deepEqual(view.active.map(item => item.operation), [second.operation]);
+}
+const limited = restored([archived(first, { limited: true })]);
+assert.ok(limited.provisional && limited.active[0].recovered);
+console.log("Read-only recovery, reversed pages, moves, undo, independent gaps and live work passed.");

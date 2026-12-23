@@ -92,11 +92,16 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
       conflicts.length ? "An entry changed elsewhere. A pending edit needs review." : "",
     ].filter(Boolean).join(" ");
     element("empty").hidden = active.length !== 0;
-    entries.replaceChildren(...active.map(({ at, day, zone, operation, correction, restricted }) => {
-      const row = document.createElement("li"), button = document.createElement("button");
+    entries.replaceChildren(...active.map(({ at, day, zone, operation, correction, restricted, recovered }) => {
+      const row = document.createElement("li");
       row.dataset.operation = operation;
       const time = at && new Date(at).toLocaleTimeString(undefined, { timeZone: zone });
       row.textContent = time ? day + " · " + time : day;
+      if (recovered) {
+        row.append(" · Recovered (read-only)");
+        return row;
+      }
+      const button = document.createElement("button");
       button.textContent = "Undo";
       button.setAttribute("aria-label", "Undo break on " + day + (time ? " at " + time : ""));
       button.onclick = () => { if (start === generation) void save(operation); };

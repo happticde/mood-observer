@@ -1,9 +1,10 @@
 export type Edit = { operation: string; intent: string };
+export type RecoveredEdit = Edit & { generation: string; limited: boolean };
 type LocalRecords = { records: Edit[]; pending: number; pendingIds?: string[] };
 export type Calendar = { zone: string; calendar: string };
 type Action = Edit & {
   day: string; calendar: string; kind: "break" | "arrival" | "move" | "undo" | "withdraw";
-  at?: string; zone?: string; target?: string; from?: string;
+  at?: string; zone?: string; target?: string; from?: string; recovered?: boolean;
 };
 
 const id = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
@@ -82,7 +83,7 @@ export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = 
   for (const edit of known.values()) if (!queued.has(edit.operation)) visit(edit);
   for (const edit of known.values()) visit(edit);
   const active = ordered.filter(edit => !replaced.has(edit.operation) && edit.kind !== "undo" && edit.kind !== "withdraw");
-  active.sort((a, b) => (b.at ?? b.day).localeCompare(a.at ?? a.day));
+  active.sort(newestFirst);
   return { active, added, ordered, conflicts: [...conflicts] };
 }
 
@@ -102,9 +103,53 @@ export function visibleEdits(records: Edit[], firstDay?: string): Edit[] {
   return result;
 }
 
-export function activeBreaks({ records, pending, pendingIds }: LocalRecords) {
+const newestFirst = (a: Action, b: Action) => (b.at ?? b.day).localeCompare(a.at ?? a.day);
+
+// The archive cursor orders random IDs, not parent chains. Validate each
+// chain separately so an orphan or a fork cannot hide unrelated breaks.
+function recoveredBreaks(records: RecoveredEdit[], live: Set<string>) {
+  const roots: RecoveredEdit[] = [], active: Action[] = [];
+  const children = new Map<string, RecoveredEdit[]>();
+  let provisional = false;
+  for (const edit of records) {
+    if (live.has(edit.operation)) continue;
+    let action;
+    try { action = readEdit(edit); } catch { continue; } // Earlier experiments saved opaque observations too.
+    if (action.kind === "break") roots.push(edit);
+    else if (action.kind === "move" || action.kind === "undo") {
+      const target = action.target!;
+      children.set(target, [...children.get(target) ?? [], edit]);
+    }
+  }
+  for (const root of roots) {
+    const chain = [root];
+    let parent = root, next = children.get(parent.operation);
+    // A limited author's original approval day is unavailable after total
+    // loss. Flag their captures and withhold chains they tried to change.
+    if (root.limited) provisional = true;
+    while (next?.length === 1 && !next[0].limited && next[0].generation === root.generation) {
+      children.delete(parent.operation);
+      parent = next[0];
+      chain.push(parent);
+      next = children.get(parent.operation);
+    }
+    if (next) continue;
+    try {
+      for (const entry of mergeEdits([], chain).active) active.push({ ...entry, recovered: true });
+    } catch { provisional = true; }
+  }
+  return { active, provisional: provisional || children.size > 0 };
+}
+
+export function activeBreaks({ records, pending, pendingIds }: LocalRecords,
+    archive?: { records: RecoveredEdit[]; provisional: boolean }) {
   const { active, conflicts } = mergeEdits([], records, pendingIds);
-  return { active, pending, conflicts };
+  const history = archive && recoveredBreaks(archive.records, new Set(records.map(edit => edit.operation)));
+  if (history) {
+    for (const entry of history.active) active.push(entry);
+    active.sort(newestFirst);
+  }
+  return { active, pending, conflicts, provisional: !!archive?.provisional || !!history?.provisional };
 }
 
 function selected(state: LocalRecords, target: string) {

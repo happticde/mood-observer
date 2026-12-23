@@ -717,6 +717,25 @@ receipts with the restored batches and report how many are missing.
 A public digest scoped to the history retains evidence of removals
 even after a cancelled preview. The browser stores neither document secret.
 
+The [recording screen](../../client/capture.ts) reads recovered breaks
+from the unlocked enrollment's sealed archive. Recovery checks the
+authenticated parent binding and stores the source generation and grant
+type with each revision. The encrypted checkpoint counts the saved rows.
+An unfinished page, missing preview receipt or failed inventory check
+keeps the archive out of the list and marks it provisional. Explicit
+resume rechecks older checkpoints and missing preview receipts from the
+beginning. A reply cannot skip or replace a previously saved receipt.
+
+The [offline view](../../client/offline.ts) applies moves and undos
+within each original generation. It withholds ambiguous chains and
+keeps unrelated verified breaks visible. The archive authenticates a
+limited author's grant but lacks the first day saved on the approving
+device. Show those captures as provisional and withhold chains changed
+under that grant. The [service](../../server/sessions/Revisions.cs)
+rejects corrections across generations. Earlier generations are read-only.
+Their operations stay out of uploads, peer distribution and current corrections.
+A separate fresh start cannot read this archive.
+
 The [checks](../agents/dev-env.md#content-recovery-and-fresh-start) use
 the test encryption provider and a single committed chain. Finishing the
 available batches cannot establish completeness or detect every withheld

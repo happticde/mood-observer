@@ -256,11 +256,13 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
     rows.push(kept);
 
     await connect(writer, first);
-    // Leave enough committed work for more than one recovery batch after retirement.
+    // Keep an opaque revision and two ordinary breaks across recovery batches.
     for (let i = 0; i < 2; i++) {
-      const observation = secret();
+      const id = await writer(call("recordBreak", account, { zone: "Europe/Berlin", calendar: "zone-1" }));
+      const { active } = await writer(call("localBreaks", account));
+      assert.equal(active.length, i + 1);
+      const observation = active.find(entry => entry.operation === id).intent;
       local.push(observation);
-      const id = await writer(call("stageRevision", account, observation));
       await writer(call("commitRevision", account, id));
       history.set(id, observation);
     }
@@ -323,7 +325,7 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
   await checkBrowserConflicts({ browser, applicant, sql, attempts, rows, local, inspect, abortWrite, lose,
     enroll, connect, vault, queue, scan });
   await restart();
-  await checkBrowserSync({ browser, applicant, sql, attempts, rows, local, lose, enroll, connect, queue, abortWrite,
+  await checkBrowserSync({ browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll, connect, queue, abortWrite,
     scan, foreign: other.account });
   await restart();
   await checkBrowserCalendar({ browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll,

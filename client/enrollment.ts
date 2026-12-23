@@ -63,6 +63,14 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     return { ...active, check: () => current(start, accountId) };
   }
 
+  async function breakList({ restoredEdits, check, transfer }: ReturnType<typeof authorized>,
+      state: Parameters<typeof activeBreaks>[0]) {
+    const archive = await restoredEdits();
+    check();
+    const view = activeBreaks(state, archive), status = transfer.status();
+    return { ...view, gaps: status.gaps, provisional: view.provisional || status.provisional };
+  }
+
   function record(accountId: string, edit: ReturnType<typeof captureBreak> | { target: string; to?: string }) {
     const { writer, check } = authorized(accountId);
     const { signal } = writes;
@@ -263,24 +271,24 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       return record(accountId, { target });
     },
     async localBreaks(accountId: string) {
-      const { writer, check, transfer, grant } = authorized(accountId);
-      const state = await writer().records(check);
-      check();
-      const view = activeBreaks(state), calendar = transfer.calendar(), rights = grant();
+      const device = authorized(accountId);
+      const view = await breakList(device, await device.writer().records(device.check));
+      const calendar = device.transfer.calendar(), rights = device.grant();
       const active = view.active.map(entry => {
-        if (!calendar || !entry.at || entry.calendar === calendar.calendar)
+        if (entry.recovered || !calendar || !entry.at || entry.calendar === calendar.calendar)
           return { ...entry, correction: undefined, restricted: false };
         const proposed = captureBreak(new Date(entry.at), calendar).day;
         if (proposed === entry.day) return { ...entry, correction: undefined, restricted: false };
         const allowed = rights.access === "full" || proposed >= rights.firstDay!;
         return { ...entry, correction: allowed ? proposed : undefined, restricted: !allowed };
       });
-      return { ...view, ...transfer.status(), active };
+      return { ...view, active };
     },
-    syncBreaks(accountId: string, distribute = true) {
-      const { syncBreaks, grant } = authorized(accountId);
-      grant();
-      return syncBreaks(writes.signal, distribute);
+    async syncBreaks(accountId: string, distribute = true) {
+      const device = authorized(accountId);
+      device.grant();
+      const state = await device.syncBreaks(writes.signal, distribute);
+      return { ...await breakList(device, state), operations: state.records.map(edit => edit.operation) };
     },
     importBreaks(accountId: string, previousPassphrase: string, confirmed: boolean) {
       const { importBreaks, grant } = authorized(accountId);
