@@ -75,13 +75,21 @@ internal static class Session
     // Repeat authentication and the complete transaction on every worker attempt.
     public static Task<IResult> RunAsync(DbConnection connection, string authorization,
         Func<Guid, Task<IResult>> operation) =>
-        AccountTransaction.RunAsync(connection, async transaction =>
+        RunAsync(connection, authorization, (account, _) => operation(account));
+
+    public static Task<IResult> RunAsync(DbConnection connection, string authorization,
+        Func<Guid, byte[], Task<IResult>> operation)
+    {
+        var verifier = Verifier(authorization);
+        return AccountTransaction.RunAsync(connection, async transaction =>
         {
-            if (Verifier(authorization) is not { } verifier) return null;
+            if (verifier is null) return null;
             await using var query = connection.CreateCommand();
             query.Transaction = transaction;
             query.CommandText = "SELECT mood.session_account($1)";
             Bind(query, verifier);
             return await query.ExecuteScalarAsync() as Guid?;
-        }, id => id.HasValue ? operation(id.Value) : Task.FromResult(Results.Unauthorized()));
+        }, id => id.HasValue && verifier is not null
+            ? operation(id.Value, verifier) : Task.FromResult(Results.Unauthorized()));
+    }
 }

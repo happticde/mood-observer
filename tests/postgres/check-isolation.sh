@@ -15,6 +15,7 @@ case "${2:-}" in
     --sessions|--enrollment) host=tests/postgres/sessions; set -- -p 127.0.0.1::8080 -p 127.0.0.1::8081 ;;
     *) echo "Unknown check" >&2; exit 2 ;;
 esac
+if [ -n "$bundle" ]; then set -- "$@" -p 127.0.0.1::8082; fi
 database=
 service=
 builder=$(docker run --rm -d --pull=never -v /out \

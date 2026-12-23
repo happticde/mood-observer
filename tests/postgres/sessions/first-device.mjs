@@ -5,6 +5,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inBrowser } from "../../interop/chrome.mjs";
+import { checkBrowserRevision } from "./revision-browser.mjs";
 
 const json = JSON.stringify;
 const bytes = value => Buffer.from(value, "hex");
@@ -90,7 +91,8 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   // Discard the first replies only after the service has committed both transactions.
   function forward(req, res) {
     const { method, url, headers } = req;
-    if (!["/registration-scope", "/register", "/login", "/session", "/enrollment", "/logout"].includes(url) ||
+    if (!["/registration-scope", "/register", "/login", "/session", "/enrollment", "/logout",
+        "/revision-challenge", "/revisions"].includes(url) ||
         headers.cookie || headers.referer || headers.origin !== origin) {
       unsafe = true;
       return res.writeHead(400).end();
@@ -111,6 +113,11 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
         }
         if (url === "/enrollment" && incorrect)
           return res.writeHead(200, { "Access-Control-Allow-Origin": origin }).end(json({ commitment: "0".repeat(64) }));
+        if (url === "/revisions" && incorrect) {
+          const { receipt } = JSON.parse(received);
+          receipt[0] = "0".repeat(64);
+          return res.writeHead(200, { "Access-Control-Allow-Origin": origin }).end(json({ receipt }));
+        }
         res.writeHead(response.statusCode, response.headers).end(received);
       });
     });
@@ -125,7 +132,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   const prepare = `setup.prepare(${json(code)})`;
   const register = `setup.register(...${json([username, password, code, passphrase])})`;
   const activate = `setup.activate(${json(passphrase)})`;
-  let account, root, unlock, save;
+  let account, root, unlock, save, savedDocument;
   const attempts = path => traffic.filter(entry => entry.url === path);
   const count = () => sql("SELECT count(*) FROM mood.first_enrollments");
   async function checkRow(evaluate, page, status) {
@@ -154,6 +161,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     await browser(async (evaluate, offline, page) => {
       const result = await evaluate(prepare);
       const { document, accountGroup, contentGroup } = result;
+      savedDocument = document;
       root = document.root;
       account = root[4];
       const first = document.accountCode.slice(8 * accountGroup, 8 * accountGroup + 8);
@@ -213,6 +221,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
       await offline(true);
       await assert.rejects(evaluate(unlock));
       await assert.rejects(evaluate(save));
+      await assert.rejects(evaluate(`setup.stageRevision(${json(account)}, "pending")`));
       await offline(false);
       await checkRow(evaluate, page, "pending");
       await evaluate(signIn({ username, password }));
@@ -235,6 +244,10 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     });
     const commits = attempts("/enrollment");
     assert.ok(commits.length === 4 && commits.every(entry => entry.status === 200 && entry.sent === commits[0].sent));
+    const written = await checkBrowserRevision({
+      browser, account, bob, signIn: signIn({ username, password }), unlock, attempts, abortWrite, sql,
+      local, rows, loseReply: () => { drop = "/revisions"; }, tamper: value => { incorrect = value; },
+    });
     await browser(async (evaluate, offline, page) => {
       await page("Runtime.evaluate", { expression: "window.peer = window.open('/'); void 0", userGesture: true });
       await evaluate(`(async () => {
@@ -284,7 +297,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     const enrollment = JSON.parse(commits[0].sent);
     assert.ok(json(enrollment.root) === json(root) && !commits[0].sent.includes(registration.verifier));
     console.log("Document gate, protected vault, lost replies, exact activation, offline unlock and clearing passed.");
-    return { enrollment, registration, handle: await login({ username, password }) };
+    return { enrollment, registration, handle: await login({ username, password }), document: savedDocument, ...written };
   } finally {
     proxy.off("request", forward);
     rmSync(profile, { recursive: true, force: true });

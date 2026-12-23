@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { sign, verifyActiveIdentity } from "../../../client/identity.ts";
+import { openDevice, openRecovery, prepareRevision, proveRevision } from "../../devices/revision-client.mjs";
+import * as hpke from "../../interop/web/hpke.mjs";
+
+const json = JSON.stringify;
+const receipt = ({ record, device }) => [
+  createHash("sha256").update(json(record.slice(0, -1))).digest("hex"), record, device,
+];
+
+// Inspect the exact committed bytes independently, including the recovery copy hidden from the runtime.
+async function checkDatabase(sql, name, writers) {
+  const rows = sql(`SELECT account_id, encode(history_id, 'hex'), encode(operation_id, 'hex'), encode(r.receipt, 'hex'),
+      convert_from(record, 'UTF8'), convert_from(device, 'UTF8'), convert_from(recovery, 'UTF8'),
+      convert_from(root, 'UTF8'), encode(signature, 'hex'), encode(package, 'hex'), encode(proof, 'hex')
+    FROM mood.revisions r JOIN mood.first_enrollments USING (account_id)`, "mood_migration", name).split("\n");
+  assert.equal(rows.length, writers.length);
+  for (const { revision, enrollment, document, intent } of writers) {
+    const { root, signature, package: sealed, proof } = enrollment;
+    const operation = revision.record[9];
+    const row = rows.find(value => value.startsWith(root[4] + "|"));
+    const expected = [root[4], root[5], operation, receipt(revision)[0], json(revision.record),
+      json(revision.device), json(revision.recovery), json(root), signature, sealed, proof];
+    assert.ok(row === expected.join("|"), "Unexpected committed revision or enrollment");
+    const [record, device, recovery, savedRoot, savedSignature, savedPackage, savedProof] = row.split("|").slice(4);
+    const source = { root: JSON.parse(savedRoot), signature: savedSignature, package: savedPackage, proof: savedProof };
+    const stored = { record: JSON.parse(record), device: JSON.parse(device), recovery: JSON.parse(recovery) };
+    assert.ok(await openRecovery(hpke, document, source, operation, stored) === intent, "Recovery mismatch");
+  }
+
+  const [a, b] = writers.map(writer => writer.enrollment.root[4]);
+  assert.ok([a, b].every(id => /^[a-f0-9-]{36}$/.test(id)));
+  const read = "SELECT encode(receipt, 'hex') FROM mood.revisions;";
+  const visible = sql(`BEGIN; SET LOCAL app.account_id = '${a}'; ${read}
+    DO $$ BEGIN
+      INSERT INTO mood.revisions (account_id, history_id, operation_id, record, device, recovery, receipt)
+        SELECT '${b}', history_id, operation_id, record, device, device, receipt FROM mood.revisions;
+      RAISE EXCEPTION 'Foreign revision insert succeeded';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END $$;
+    COMMIT; ${read}
+    BEGIN; SET LOCAL app.account_id = '${b}'; ${read} ROLLBACK; ${read}`, "mood_runtime", name);
+  assert.ok(visible === writers.map(writer => receipt(writer.revision)[0]).join("\n"), "Revision scope leaked");
+  const privileges = sql(`SELECT has_column_privilege('mood_runtime', 'mood.revisions', 'recovery', 'SELECT'),
+    has_table_privilege('mood_runtime', 'mood.revisions', 'UPDATE,DELETE,TRUNCATE'),
+    has_any_column_privilege('mood_admin', 'mood.revisions', 'SELECT,INSERT,UPDATE')`, "mood_migration", name);
+  assert.equal(privileges, "f|f|f");
+}
+
+export async function checkRevisions({ request, other, concurrent, race, sql, pending, activated, remember, restore, login }) {
+  const { identity } = pending;
+  const operation = activated.revision.record[9];
+  const intent = randomBytes(32).toString("hex"), changed = randomBytes(32).toString("hex");
+  for (const value of [intent, changed, activated.intent]) remember(value);
+  const revision = await prepareRevision(hpke, identity, operation, intent);
+  const replacement = await prepareRevision(hpke, identity, operation, changed);
+  const { record, device, recovery } = revision;
+  const first = await login(), second = await login();
+  const count = () => sql("SELECT count(*) FROM mood.revisions");
+
+  async function signed(handle, body = revision) {
+    const response = await request("/revision-challenge", handle, {});
+    assert.equal(response.status, 200);
+    const { challenge } = await response.json();
+    assert.ok(/^[0-9a-f]{64}$/.test(challenge));
+    remember(challenge);
+    return { ...body, challenge, proof: await proveRevision(identity, body, challenge) };
+  }
+
+  async function submit(handle, body, status, send = request) {
+    const response = await send("/revisions", handle, body);
+    assert.equal(response.status, status);
+    const text = await response.text();
+    assert.ok(text === (status === 200 ? json({ receipt: receipt(revision) }) : ""), "Unexpected receipt");
+    if (status === 200) return JSON.parse(text).receipt;
+  }
+
+  assert.equal(count(), "1");
+  assert.equal((await request("/revision-challenge", "", {})).status, 401);
+  const wrongSession = await signed(first);
+  const account = pending.enrollment.root[4];
+  assert.ok(/^[a-f0-9-]{36}$/.test(account));
+  const challenges = "SELECT encode(digest, 'hex') FROM mood.revision_challenges;";
+  const visible = sql(`${challenges} BEGIN; SET LOCAL app.account_id = '${account}';
+    ${challenges} ROLLBACK;`, "mood_runtime");
+  assert.ok(visible === createHash("sha256").update(wrongSession.challenge, "hex").digest("hex"),
+    "Unexpected session challenge scope or digest");
+  await submit("", wrongSession, 401);
+  await submit(first, wrongSession, 401, other.request);
+  await submit(second, wrongSession, 400);
+  await submit(activated.handle, wrongSession, 400);
+  const expired = await signed(first);
+  await submit(first, wrongSession, 400);
+  sql("UPDATE mood.revision_challenges SET expires_at = clock_timestamp()");
+  await submit(first, expired, 400);
+  await submit(first, { ...await signed(first), proof: pending.enrollment.proof }, 400);
+  await submit(first, { ...await signed(first), ...replacement }, 400);
+  await submit(first, { ...await signed(first), extra: "unexpected" }, 400);
+
+  const { recordKey } = await verifyActiveIdentity(identity);
+  const resign = async fields => fields.with(-1, await sign(recordKey, Buffer.from(json(fields.slice(0, -1)))));
+  // Sign each altered upload afresh so that the service must check the inner signatures and scope.
+  for (const change of [
+    activated.revision, { record: record.with(4, activated.enrollment.root[4]) },
+    { record: record.with(6, randomBytes(16).toString("hex")) }, { record: record.with(-1, device.at(-1)) },
+    { device: activated.revision.device }, { recovery: activated.revision.recovery },
+    { device: replacement.device }, { recovery: replacement.recovery },
+    { device: device.with(-1, record.at(-1)) }, { recovery: recovery.with(-1, device.at(-1)) },
+    { device: recovery, recovery: device }, { record: [...record, "extra"] },
+    // Even the correct writer cannot substitute the recipient, grant or signed record reference.
+    { device: await resign(device.with(10, activated.enrollment.root[11])) },
+    { recovery: await resign(recovery.with(8, activated.revision.recovery[8])) },
+    { recovery: await resign(recovery.with(9, replacement.recovery[9])) },
+    { device: await resign(device.with(11, recovery[11])) },
+    { recovery: await resign(recovery.with(11, "04" + "0".repeat(128))) },
+  ]) await submit(first, await signed(first, { ...revision, ...change }), 400);
+  assert.equal(count(), "1");
+
+  const attempt = await signed(first), duplicate = await signed(second);
+  await race(() => submit(first, attempt, 200), () => submit(second, duplicate, 200, concurrent.request));
+  await submit(first, attempt, 400);
+  const original = await submit(first, await signed(first, replacement), 200);
+  assert.ok(await openDevice(hpke, identity, operation, original) === intent, "Replaced committed intent");
+  const loggedOut = await signed(first);
+  assert.equal((await request("/logout", first, {})).status, 204);
+  await submit(first, loggedOut, 401);
+  assert.equal(count(), "2");
+  const writers = [activated, { ...pending, revision, intent }];
+  await checkDatabase(sql, "first", writers);
+  await signed(second);
+  restore();
+  await checkDatabase(sql, "restored", writers);
+  console.log("Revision proofs, cross-account collisions, concurrent retries, restored bytes, recovery and isolation passed.");
+}

@@ -10,8 +10,9 @@ export async function prepareEnrollment(request, code, remember) {
   const { identity, document, approvalKey } = await createIdentity(instanceId, accountId);
   for (const secret of [document.accountCode, document.contentKey, approvalKey,
     identity.serviceKey, identity.recordKey, identity.recipientKey]) remember(secret);
-  const { enrollment, commitment, verifier } = identity;
-  return { enrollment, registration: { commitment, verifier } };
+  const { verifier, ...active } = identity;
+  return { enrollment: active.enrollment, registration: { commitment: active.commitment, verifier },
+    identity: active, document };
 }
 
 // Commit malformed synthetic roots up front so the service must check more than the digest.
@@ -95,6 +96,7 @@ export async function checkEnrollment({ request, sql, pending, activated, handle
   assert.equal(count(), "1");
 
   const retry = () => submit(handle, enrollment, 200, registration.commitment);
+  assert.equal((await request("/revision-challenge", handle, {})).status, 400);
   await Promise.all([retry(), retry()]);
   await submit(handle, substitute, 400);
   await submit(activated.handle, activated.enrollment, 200, activated.registration.commitment);

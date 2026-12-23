@@ -1,11 +1,13 @@
 using System.Data.Common;
 using Npgsql;
 
-if (args is not ["first" or "second", var origin]) throw new ArgumentException();
-var port = args[0] == "first" ? 8080 : 8081;
+if (args is not ["first" or "second" or "concurrent", var origin]) throw new ArgumentException();
+// Keep the one-connection pool for isolation checks. A second host can race it on the first database.
+var port = args[0] switch { "first" => 8080, "second" => 8081, _ => 8082 };
 var settings = new NpgsqlConnectionStringBuilder
 {
-    Host = "127.0.0.1", Database = args[0], Username = "mood_runtime", MaxPoolSize = 1
+    Host = "127.0.0.1", Database = args[0] == "concurrent" ? "first" : args[0],
+    Username = "mood_runtime", MaxPoolSize = 1
 };
 await using var pool = NpgsqlDataSource.Create(settings.ConnectionString);
 var builder = WebApplication.CreateSlimBuilder();

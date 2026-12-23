@@ -1,15 +1,16 @@
 # Mood Observer handoff
 
-**Next session · F-017.** Check [B2](https://github.com/happticde/mood-observer/issues/7)
-and the [first enrollment evidence](dev-env.md#first-enrollment).
-Confirm review and merge before [B3](https://github.com/happticde/mood-observer/issues/8).
-How can one [encrypted revision](../architecture/security-architecture.md#revision-keys-and-delivery)
-and its device and recovery copies commit once after a lost reply?
+**Next session · F-017.** Check [B3](https://github.com/happticde/mood-observer/issues/8)
+and the [revision evidence](dev-env.md#encrypted-revisions).
+Confirm review and merge before [B4](https://github.com/happticde/mood-observer/issues/9).
+How can a [second browser](../architecture/security-architecture.md#a-new-phone-at-noon)
+verify its configuration and open today's entries while yesterday stays private?
 
 **Security boundary.** Route every personal write through the
 [verified grant](../architecture/security-architecture.md#first-enrollment).
-The [protocol](../architecture/security-protocol.md#commits-and-retries)
-remains a proposal. Check the [key boundaries](../architecture/protection-review.md#key-boundaries-for-enrollment).
+The [first writer](../architecture/security-architecture.md#one-writer-and-a-lost-reply)
+uses a test encryption provider. The [protocol](../architecture/security-protocol.md#interrupted-enrollment)
+remains a proposal. Check [history access](../architecture/decisions/008-device-identity-and-recovery.md#history-access).
 Chrome and Brave declined persistence in the [offline experiment](../architecture/security-experiment.md#offline-restart-sequence).
 
 **Tracking.** Use the [Mood Observer project](https://github.com/orgs/happticde/projects/3)

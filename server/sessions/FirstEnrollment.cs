@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using static EnrollmentKey;
 
 internal static class FirstEnrollment
 {
@@ -18,10 +19,7 @@ internal static class FirstEnrollment
             account => Commit(connection, account, request, cancellation));
     }
 
-    private static bool Hex([NotNullWhen(true)] string? value, int length) =>
-        value?.Length == length && value.All(char.IsAsciiHexDigitLower);
-
-    private static bool ValidRoot([NotNullWhen(true)] string[]? root, Guid account) =>
+    internal static bool ValidRoot([NotNullWhen(true)] string[]? root, Guid account) =>
         root is ["mood-observer", "1", "first-full", ..] && root.Length == 15 &&
         Guid.TryParseExact(root[3], "D", out var instance) && instance.ToString() == root[3] &&
         account.ToString() == root[4] && root[5..8].All(id => Hex(id, 32)) &&
@@ -35,18 +33,10 @@ internal static class FirstEnrollment
             // Import every point, including keys that do not sign this exchange.
             for (var index = 8; index < 14; index++)
             {
-                var point = Convert.FromHexString(root[index]);
-                using var key = ECDsa.Create(new ECParameters
-                {
-                    Curve = ECCurve.NamedCurves.nistP256,
-                    Q = new ECPoint { X = point[1..33], Y = point[33..] }
-                });
-                if (index == 8 && !key.VerifyData(Encoding.UTF8.GetBytes("mood-observer:activate:1:" + commitment),
-                    proof, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+                using var key = PublicKey(root[index]);
+                if (index == 8 && !Verify(key, Encoding.UTF8.GetBytes("mood-observer:activate:1:" + commitment), proof))
                     return false;
-                if (index == 12 && !key.VerifyData(body, signature, HashAlgorithmName.SHA256,
-                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
-                    return false;
+                if (index == 12 && !Verify(key, body, signature)) return false;
             }
             return true;
         }
