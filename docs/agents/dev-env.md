@@ -552,10 +552,19 @@ and `python3 tests/devices/check_content_access.py`.
 - The [direct checks](../../tests/devices/check_transfer.mjs) delay a
   parent, repeat a shorter summary and upgrade a limited view. Check
   that a previous undo still opens and gains a parent on retry.
+  Repeat an interruption across three pages. A larger list with a
+  different last operation, day or configuration must leave the
+  original gap open even when no known operation is missing.
   Try altered [envelopes](../../tests/devices/check_envelope.mjs),
   a different grant, a foreign account and an excluded recipient.
 - The [browser test](../../tests/postgres/sessions/calendar-browser.mjs)
-  creates four profiles and 129 committed breaks. Measure wall time and
+  creates four profiles. Interrupt a transfer of 65 breaks after
+  64 references and 16 edits. Restart the recipient and reopen the
+  supplier's vault. Expect 48 missing IDs and one unfinished summary.
+  Add a break and deliver both new pages twice in reverse order.
+  Check all 66 IDs exactly once, no gaps, a final list and no further
+  relay traffic on an unchanged send.
+- Continue to 129 committed breaks. Measure wall time and
   combined request and response body bytes from configuration refresh
   through the first offline save. Exclude sign-in, pairing, HTTP headers
   and browser startup. No history request may precede that save in this
@@ -563,7 +572,7 @@ and `python3 tests/devices/check_content_access.py`.
 - In the [offline screen](../../tests/offline/check.mjs), capture during
   a zone change. Unlock again. Expect the original day and an explicit
   move button. Confirm the move and reopen offline to see the corrected day.
-- Switch from Berlin to New York. Interrupt the second batch, abort a
+- Switch from Berlin to New York. Lose the first batch reply, abort a
   local write and restart with 48 missing IDs and 64 unseen references.
   Remove a fourth enrollment,
   lose an upload reply and retry. Expect the original day, operation
