@@ -1,20 +1,27 @@
 #!/bin/sh
-# A1 uses only disposable containers. The database never publishes a port.
+# The database listens only on container loopback. A2 also publishes the HTTP test host.
 set -eu
 case "${1:-18}" in
     17|18) major=${1:-18} ;;
-    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18]" >&2; exit 2 ;;
+    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--registration]" >&2; exit 2 ;;
 esac
 
 sdk=mcr.microsoft.com/dotnet/sdk:10.0-noble
-host=tests/postgres/isolation
+case "${2:-}" in
+    "") host=tests/postgres/isolation; set -- --network=none ;;
+    --registration) host=tests/postgres/registration; set -- -p 127.0.0.1::8080 ;;
+    *) echo "Unknown check" >&2; exit 2 ;;
+esac
 database=
+service=
 builder=$(docker run --rm -d --pull=never -v /out \
     -v "$PWD/$host:/repo/$host:ro" \
     -v "$PWD/server/AccountTransaction.cs:/repo/server/AccountTransaction.cs:ro" \
+    -v "$PWD/server/registration:/repo/server/registration:ro" \
     -w "/repo/$host" -e DOTNET_CLI_TELEMETRY_OPTOUT=1 "$sdk" sleep infinity)
 cleanup() {
     status=$?
+    if [ -n "$service" ]; then docker stop -t 2 "$service" >/dev/null || status=1; fi
     if [ -n "$database" ]; then docker stop -t 1 "$database" >/dev/null || status=1; fi
     docker stop -t 1 "$builder" >/dev/null || status=1
     exit "$status"
@@ -22,9 +29,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-# Only the build needs NuGet. Run the published host on isolated loopback.
+# Only the build needs NuGet.
 docker exec "$builder" dotnet publish -c Release --artifacts-path /tmp/build -o /out
-database=$(docker run --rm -d --pull=never --network=none --user postgres \
+database=$(docker run --rm -d --pull=never "$@" --user postgres \
     --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
     --entrypoint sleep "postgres:$major-alpine" infinity)
 docker exec "$database" sh -ec '
@@ -34,10 +41,25 @@ docker exec "$database" sh -ec '
     psql -X -Atc "SHOW server_version"
     createuser mood_migration
     createuser mood_runtime
-    createdb --owner=mood_migration mood_isolation_test
+    createuser mood_admin
 '
-docker exec -i "$database" psql -X -h /tmp -U mood_migration -d mood_isolation_test \
-    -q -1 -v ON_ERROR_STOP=1 -f - < server/migrations/001_account_operations.sql
+create_instance() {
+    docker exec "$database" createdb -h /tmp --owner=mood_migration "$1"
+    for migration in server/migrations/*.sql; do
+        docker exec -i "$database" psql -X -h /tmp -U mood_migration -d "$1" \
+            -q -1 -v ON_ERROR_STOP=1 -f - < "$migration"
+    done
+}
 
-docker run --rm --init --ulimit core=0 --pull=never --network="container:$database" \
-    --volumes-from "$builder:ro" -w /out "$sdk" timeout 60 dotnet Isolation.dll
+if [ "$host" = tests/postgres/isolation ]; then
+    create_instance mood_isolation_test
+    docker run --rm --init --ulimit core=0 --pull=never --network="container:$database" \
+        --volumes-from "$builder:ro" -w /out "$sdk" timeout 60 dotnet Isolation.dll
+else
+    create_instance first
+    create_instance second
+    service=$(docker run --rm -d --init --ulimit core=0 --pull=never --network="container:$database" \
+        --volumes-from "$builder:ro" -w /out "$sdk" dotnet Registration.dll)
+    address=$(docker port "$database" 8080/tcp)
+    node tests/postgres/registration/check.mjs "$database" "$service" "http://$address"
+fi
