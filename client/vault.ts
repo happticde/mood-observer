@@ -14,7 +14,7 @@ import { createWriter } from "./writer.js";
 import { foreground } from "./sync.js";
 import { transfers } from "./transfer.js";
 import type { TransferState } from "./transfer.js";
-import type { Edit } from "./offline.js";
+import type { Edit, RecoveredEdit } from "./offline.js";
 import { changeAccess } from "./device-access.js";
 import type { AccessChange } from "./device-access.js";
 import type { Transition } from "./recovery.js";
@@ -42,7 +42,10 @@ export type Grant = Readonly<{
   access: "full" | "limited"; firstDay?: string; provisional?: boolean;
 }>;
 type Device = { status: "active"; identity: ActiveIdentity } | { status: "applicant"; identity: Applicant };
-type Restore = { transition: Transition; cursor: string; completed: boolean; remaining: string[] };
+type Restore = {
+  transition: Transition; cursor: string; completed: boolean; remaining: string[];
+  count?: number; replay?: boolean;
+};
 type LocalState = TransferState & {
   rotating?: boolean; ledger?: Ledger; pairing?: PairState; tip?: string; retiring?: string[]; restore?: Restore;
   excludedKeys?: string[];
@@ -358,7 +361,36 @@ async function unlockSnapshot(origin: string, accountId: string, passphrase: str
 }
 
 export type RecoveryStore = ReturnType<typeof recoveryVault>;
-type Restored = { operation: string; key: string; intent: string; receipt: string };
+type Restored = RecoveredEdit & { key: string; receipt: string };
+
+async function openRestored(key: CryptoKey, scope: string[], operation: unknown, sealed: unknown) {
+  if (typeof operation !== "string" || !/^[0-9a-f]{32}$/.test(operation) || typeof sealed !== "string")
+    throw Error("Unknown restored revision");
+  const data = await open(key, [...scope, operation], "restored", sealed);
+  try {
+    const record: Restored = JSON.parse(new TextDecoder().decode(data));
+    if (record.operation !== operation || typeof record.intent !== "string") throw Error("Invalid restored revision");
+    const { intent, generation, limited, receipt } = record;
+    return { operation, intent, generation, limited, receipt };
+  } finally {
+    data.fill(0);
+  }
+}
+
+async function readArchive(key: CryptoKey, scope: string[], range: IDBKeyRange, limit: number) {
+  let ids: IDBRequest<IDBValidKey[]>;
+  const sealed = await transaction(false, tx => {
+    const store = tx.objectStore("recovery");
+    ids = store.getAllKeys(range, limit + 1);
+    return store.getAll(range, limit + 1);
+  });
+  if (sealed.length > limit) throw Error("Unexpected restored revision");
+  return Promise.all(sealed.map((value, i) => {
+    const id = ids.result[i];
+    if (!Array.isArray(id) || id.length !== scope.length + 1) throw Error("Invalid recovery scope");
+    return openRestored(key, scope, id.at(-1), value);
+  }));
+}
 
 // Keep uncommitted identities out of ordinary unlock and first activation.
 // The recovery store uses account keys for pending setups, full scopes for
@@ -458,7 +490,7 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
               !transition[13].split(",").includes(await hash(saved.restore.transition))))
           throw Error("Resume pending recovery");
       }
-      const restore = { transition, cursor: "", completed: false, remaining };
+      const restore = { transition, cursor: "", completed: false, remaining, count: 0 };
       const excludedKeys = transition[2] === "recover" ? (await conflict())?.excludedKeys : undefined;
       const next = await prepareDevice(origin, { status: "pending", identity, restore, excludedKeys },
         approvalKey, passphrase, argon);
@@ -507,6 +539,12 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
         throw Error("No matching recovery");
       const { scope } = row;
       let latest = row, state = saved, restore = saved.restore;
+      // Older checkpoints have neither an inventory nor signed parent checks.
+      // On explicit resume, reverify from the beginning. Keep the old sealed
+      // rows until the service returns their exact authenticated receipts.
+      if (restore.transition[2] === "recover" &&
+          (restore.count === undefined || restore.completed && restore.remaining.length))
+        restore = { ...restore, cursor: "", completed: false, count: 0, replay: true };
       return {
         get active() { return state.status === "active"; },
         get identity() { return state.identity; },
@@ -536,20 +574,31 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
           restore = progress;
         },
         async checkpoint(cursor: string, completed: boolean, records: Restored[]) {
-          if (state.status !== "active" || restore.completed) throw Error("No restore in progress");
+          if (state.status !== "active" || restore.completed || restore.count === undefined)
+            throw Error("No restore in progress");
           const remaining = restore.remaining.filter(id => !records.some(record => record.receipt === id));
-          const previous = latest, progress = { ...restore, cursor, completed, remaining };
+          const count = restore.count + records.length;
+          const previous = latest, progress = { ...restore, cursor, completed, remaining, count,
+            replay: completed ? undefined : restore.replay };
           const active = { ...state, restore: progress };
           const next = { ...previous, snapshot: await encryptSnapshot(key, scope, active) };
+          // A shortened reply cannot advance past a known row, including at the end.
+          const prior = restore.replay ? await readArchive(key, scope, IDBKeyRange.bound(
+            [...scope, restore.cursor], [...scope, completed ? "f".repeat(32) : cursor], true), records.length) : [];
+          if (prior.some(old => !records.some(row => row.operation === old.operation && row.receipt === old.receipt)))
+            throw Error("Restored revision missing or changed");
           const copies = await Promise.all(records.map(async record => {
             if (!/^[0-9a-f]{32}$/.test(record.operation) || !/^[0-9a-f]{64}$/.test(record.key))
               throw Error("Invalid restored revision");
             const id = [...scope, record.operation], data = utf8.encode(JSON.stringify(record));
             const sealed = await seal(key, id, "restored", data).finally(() => data.fill(0));
-            return { id, sealed };
+            return { id, sealed, replace: prior.some(old => old.operation === record.operation) };
           }));
           await update(previous, false, (vaults, recovery) => {
-            for (const copy of copies) recovery.add(copy.sealed, copy.id);
+            for (const copy of copies) {
+              if (copy.replace) recovery.put(copy.sealed, copy.id);
+              else recovery.add(copy.sealed, copy.id);
+            }
             vaults.put(next, id);
           });
           latest = next;
@@ -800,19 +849,29 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           grant: authorized,
           async restoredRevision(operation: string) {
             available();
-            if (device.status !== "active" || !device.restore || typeof operation !== "string" ||
+            if (device.status !== "active" || device.restore?.transition[2] !== "recover" || typeof operation !== "string" ||
                 !/^[0-9a-f]{32}$/.test(operation))
               throw Error("Unknown restored revision");
             const id = [...scope, operation];
             const sealed = await transaction(false, tx => tx.objectStore("recovery").get(id));
-            if (typeof sealed !== "string") throw Error("Unknown restored revision");
-            const data = await open(key, id, "restored", sealed);
-            try {
-              await guard();
-              return JSON.parse(new TextDecoder().decode(data)).intent as string;
-            } finally {
-              data.fill(0);
-            }
+            const { intent } = await openRestored(key, scope, operation, sealed);
+            await guard();
+            return intent;
+          },
+          async restoredEdits() {
+            available();
+            const { restore } = device;
+            if (device.status !== "active" || restore?.transition[2] !== "recover") return;
+            // A missing page or row might contain an undo. Never publish a partial prefix.
+            if (!restore.completed || restore.remaining.length || restore.count === undefined)
+              return { records: [], provisional: true };
+            const rows = await readArchive(key, scope, queue(scope), restore.count).catch(() => undefined);
+            await guard();
+            if (!rows || rows.length !== restore.count || rows.some(row => !row.generation || typeof row.limited !== "boolean"))
+              return { records: [], provisional: true };
+            const records = rows.filter(row => row.generation !== scope[4])
+              .map(({ operation, intent, generation, limited }) => ({ operation, intent, generation, limited }));
+            return { records, provisional: false };
           },
           writer,
           ...foreground({ session, hpke, identity, transfer, pair: { receiveAll, receipt, refresh: controller.refresh },

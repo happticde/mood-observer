@@ -78,7 +78,7 @@ async function changeCalendar(api, { accountId, passphrase }) {
   }
 }
 
-function controls(evaluate, target = "window") {
+export function controls(evaluate, target = "window") {
   const element = id => `${target}.document.querySelector("#${id}")`;
   const click = id => evaluate(`${element(id)}.click()`);
   const entries = () => evaluate(`Array.from(${element("entries")}.children, li => li.dataset.operation)`);

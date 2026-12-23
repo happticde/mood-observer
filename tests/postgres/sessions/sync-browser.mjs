@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { controls } from "../../offline/check.mjs";
+import { skipFirst } from "./recovery-browser.mjs";
 import { retained } from "./revision-browser.mjs";
 
 const json = JSON.stringify;
 const call = (action, ...args) => `setup.${action}(...${json(args)})`;
 const pair = (action, ...args) => `pair.${action}(...${json(args)})`;
 const matches = (actual, expected) => json([...actual].sort()) === json([...expected].sort());
+
+// Serialize one page as the previous client did. Leave the authenticated
+// encryption, service evidence and actual IndexedDB writes in place.
+async function olderCheckpoint(resume) {
+  const stringify = JSON.stringify;
+  JSON.stringify = (value, ...args) => {
+    if (value?.restore) value = { ...value, restore: { ...value.restore, count: undefined } };
+    if (value?.receipt && value.intent) value = { ...value, generation: undefined, limited: undefined };
+    return stringify(value, ...args);
+  };
+  try { return await resume(); } finally { JSON.stringify = stringify; }
+}
 
 // Keep two deliberate taps identical down to the millisecond. Restore the
 // clock before checking the next service challenge or membership change.
@@ -21,7 +36,7 @@ async function tapAt(account, calendar, time) {
   }
 }
 
-export async function checkBrowserSync({ browser, applicant, sql, attempts, rows, local, lose, enroll,
+export async function checkBrowserSync({ browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll,
     connect, queue, scan, foreign, abortWrite }) {
   function secret() {
     const value = randomBytes(24).toString("hex");
@@ -215,7 +230,89 @@ export async function checkBrowserSync({ browser, applicant, sql, attempts, rows
       reconnect(screen, offline, [...operations, acknowledged, missing], [...active, acknowledged, missing]));
   assert.equal(uploads().length, before + 1);
   assert.ok(matches(new Set(lookups()), [acknowledged, missing]));
+  console.log("Revoked queue, fresh limited enrollment, declined and repeated import of only the missing edit passed.");
+
+  // Recover on a third profile. The six committed operations include an undo
+  // by the revoked writer and one edit uploaded by its limited replacement.
+  const restored = { ...owner, passphrase: secret() };
+  const controller = `window.controller = setup.recovery(${json(account)}); void 0`;
+  const resume = `controller.resume(...${json([restored.passphrase, recovery.document])})`;
+  await recoveryScreen(async screen => {
+    await connect(screen, owner, false);
+    await screen(controller);
+    const preview = await screen(`controller.review(${json(recovery.document)})`);
+    assert.ok(preview.more && preview.revoked.includes(revoked));
+    await screen(`controller.recover(...${json([recovery.document, restored.passphrase, true])})`);
+  });
+  await recoveryScreen(async screen => {
+    await connect(screen, owner, false);
+    await screen(controller);
+    const first = await screen(`(${olderCheckpoint})(() => ${resume})`);
+    assert.ok(!first.completed && first.restored === 2);
+  });
+  await recoveryScreen(async screen => {
+    await connect(screen, owner, false);
+    await screen(controller);
+    // Verify the older page again before combining its edits with later pages.
+    await assert.rejects(screen(`(${skipFirst})(() => ${resume})`));
+    for (const completed of [false, false, true]) {
+      const batch = await screen(resume);
+      assert.ok(batch.restored === 2 && batch.completed === completed && batch.missing === 0);
+    }
+    const retry = await screen(resume);
+    assert.ok(retry.completed && retry.restored === 0);
+    await screen("session.logout()");
+  });
+
+  function checkRecovered(view) {
+    assert.ok(view.provisional && view.pending === 0 && view.active.every(entry => entry.recovered === true) &&
+      matches(view.active.map(entry => entry.operation), [...active, acknowledged, missing]),
+      "Expected four recovered breaks with the targeted undo still applied");
+  }
+  await recoveryScreen(async (screen, offline) => {
+    await offline(true);
+    await screen(call("unlock", account, restored.passphrase));
+    const view = await screen(call("localBreaks", account));
+    checkRecovered(view);
+    for (const entry of view.active)
+      assert.ok(await screen(call("restoredRevision", account, entry.operation)) === entry.intent);
+    await assert.rejects(screen(call("localBreaks", foreign)));
+    await assert.rejects(screen(call("restoredRevision", foreign, added)));
+    await assert.rejects(screen(call("undoBreak", account, added)));
+    await assert.rejects(screen(call("moveBreak", account, taps[1], "2000-01-01")));
+    assert.equal((await screen(pending)).length, 0);
+    await offline(false);
+    await connect(screen, restored);
+    for (let retry = 0; retry < 2; ++retry) {
+      const synced = await screen(sync);
+      checkRecovered(synced);
+      assert.equal(synced.operations.length, 0);
+    }
+    await screen("session.logout()");
+
+    // Load the recording screen from the fixture, then unlock and render offline.
+    const main = readFileSync("client/index.html", "utf8").match(/<main>[\s\S]*<\/main>/)[0];
+    await screen(`(async () => {
+      setup.close();
+      document.body.innerHTML = ${json(main)};
+      const { start } = await import("/capture.js");
+      start(session.origin, input => hashwasm.argon2id({ ...input, outputType: "binary" }),
+        await import("/hpke.js"), ${json(calendar)});
+    })()`);
+    await offline(true);
+    const ui = controls(screen);
+    await ui.unlock({ accountId: account, passphrase: restored.passphrase });
+    await ui.check(4, 0);
+    assert.ok(matches(await ui.entries(), [...active, acknowledged, missing]));
+    assert.ok(await screen(`!document.querySelector("#entries button") &&
+      [...document.querySelectorAll("#entries li")].every(row => row.textContent.includes("Recovered (read-only)")) &&
+      document.querySelector("#delivery").textContent.includes("Provisional")`));
+    await ui.click("lock");
+    await ui.locked();
+  });
+  assert.equal(uploads().length, before + 1);
+  committed([...operations, acknowledged, missing]);
   scan();
   sql(`DELETE FROM mood.local_accounts WHERE account_id = '${account}'`);
-  console.log("Revoked queue, fresh limited enrollment, declined and repeated import of only the missing edit passed.");
+  console.log("Recovered owner and paired breaks, targeted undo, offline read-only access and sync without uploads passed.");
 }

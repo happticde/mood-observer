@@ -6,6 +6,15 @@ const secret = () => randomBytes(24).toString("hex");
 const call = (action, ...args) => `setup.${action}(...${json(args)})`;
 const recovery = (action, ...args) => `controller.${action}(...${json(args)})`;
 
+export async function skipFirst(resume) {
+  const read = session.recoveryRead;
+  session.recoveryRead = async (...args) => {
+    const { revisions } = await read(...args);
+    return { revisions: revisions.slice(1), more: false };
+  };
+  try { return await resume(); } finally { session.recoveryRead = read; }
+}
+
 async function recoveryRows() {
   const request = indexedDB.open("mood-observer");
   const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
@@ -14,6 +23,17 @@ async function recoveryRows() {
   db.close();
   await new Promise(resolve => { store.transaction.oncomplete = resolve; });
   return keys.result.map((key, index) => [key, values.result[index]]);
+}
+
+async function replaceCopy(key, value) {
+  const request = indexedDB.open("mood-observer");
+  const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+  const tx = db.transaction("recovery", "readwrite");
+  const store = tx.objectStore("recovery");
+  if (value) store.put(value, key);
+  else store.delete(key);
+  db.close();
+  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
 }
 
 // Neither the retired writer nor its revoked peer has a valid grant left.
@@ -158,6 +178,12 @@ export async function checkBrowserRecovery({ browser, applicant, sql, signIn, at
     assert.ok(!await screen(vault(account)));
     await screen("session.recoveryState = fetchState; void 0");
     await screen(state);
+    const short = await screen(`(${skipFirst})(() => ${resume})`);
+    assert.ok(short.completed && short.missing === 1);
+    await screen(call("unlock", account, passphrase));
+    const incomplete = await screen(call("localBreaks", account));
+    assert.ok(incomplete.provisional && !incomplete.active.length);
+    await screen(state);
     const batch = await screen(resume);
     assert.ok(!batch.completed && batch.restored === 2 && batch.notice);
     checkVault(await screen(vault(account)), passphrase, recovered, "active");
@@ -166,6 +192,9 @@ export async function checkBrowserRecovery({ browser, applicant, sql, signIn, at
     await screen(state);
     assert.ok(await screen(`(${abortWrite})("add", () => ${resume})`));
     assert.ok(json(await screen(snapshot)) === saved);
+    await screen(call("unlock", account, passphrase));
+    const partial = await screen(call("localBreaks", account));
+    assert.ok(partial.provisional && !partial.active.length && !partial.pending);
     return JSON.parse(reads().at(-1).sent);
   });
   await browser(async screen => {
@@ -182,9 +211,24 @@ export async function checkBrowserRecovery({ browser, applicant, sql, signIn, at
   });
   const queued = await browser(async (screen, offline) => {
     await offline(true);
+    await assert.rejects(screen(call("unlock", account, other.passphrase)));
+    await assert.rejects(screen(call("localBreaks", account)));
     await screen(call("unlock", account, passphrase));
     for (const [operation, intent] of history) assert.ok(await screen(read(operation)) === intent);
     await assert.rejects(screen(call("restoredRevision", other.account, exposure.operation)));
+    await assert.rejects(screen(call("localBreaks", other.account)));
+    const { active, pending: count, provisional } = await screen(call("localBreaks", account));
+    assert.equal(active.length, 2, "Both recovered breaks must be discoverable offline");
+    assert.equal(provisional, false);
+    assert.equal(count, 0);
+    assert.equal(new Set(active.map(entry => entry.operation)).size, 2);
+    for (const entry of active) {
+      assert.ok(entry.recovered && history.get(entry.operation) === entry.intent &&
+        entry.day === JSON.parse(entry.intent).day);
+      await assert.rejects(screen(call("undoBreak", account, entry.operation)));
+      await assert.rejects(screen(call("moveBreak", account, entry.operation, "2026-03-31")));
+    }
+    assert.deepEqual(await screen(call("pendingRevisions", account)), []);
     await offline(false);
     await connect(screen);
     await screen(call("unlock", account, passphrase));
@@ -195,9 +239,21 @@ export async function checkBrowserRecovery({ browser, applicant, sql, signIn, at
     for (const open of [first.unwrap, exposure.unwrap])
       for (const copy of [device, recovery]) await assert.rejects(open(copy), { name: "OperationError" });
     await offline(true);
-    const pending = await screen(call("stageRevision", account, observation));
+    const pending = await screen(call("recordBreak", account, { zone: "UTC", calendar: observation }));
     const sealed = json(await screen(queue(account)));
     rows.push(sealed);
+    const list = call("localBreaks", account);
+    const copies = (await screen(stored)).filter(([scope]) => scope.length === 7 && scope[5] === recovered[7]);
+    assert.equal(copies.length, 3);
+    const [key, original] = copies[0];
+    for (const value of [null, copies[1][1], original]) {
+      await screen(`(${replaceCopy})(...${json([key, value])})`);
+      const view = await screen(list);
+      assert.ok(view.pending === 1 && view.active.some(entry => entry.operation === pending && !entry.recovered));
+      if (value === original) assert.ok(view.active.length === 3);
+      else assert.ok(view.provisional && view.active.length === 1);
+      assert.ok(json(await screen(queue(account))) === sealed);
+    }
     return { pending, sealed };
   });
   console.log("Total loss, stale evidence, lost reply, resumed batches and one new reader passed.");
@@ -233,6 +289,8 @@ export async function checkBrowserRecovery({ browser, applicant, sql, signIn, at
     assert.ok(preview.available === 0 && !preview.more && !preview.revoked.length);
     await screen(call("unlock", account, next));
     checkVault(await screen(vault(account)), next, fresh.root, "active");
+    assert.equal((await screen(call("localBreaks", account))).active.length, 0);
+    assert.equal((await screen(call("syncBreaks", account))).active.length, 0);
     await assert.rejects(screen(read(exposure.operation)));
     assert.deepEqual(await screen(call("pendingRevisions", account)), []);
     const sent = attempts("/revisions").length;

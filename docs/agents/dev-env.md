@@ -409,14 +409,25 @@ and `python3 tests/devices/check_recovery_transition.py`.
 - The [direct client check](../../tests/devices/check_recovery.mjs)
   interrupts a confirmed change before commit. Retry with explicit
   consent. Check two generations against the same saved document. Reject
-  omitted evidence, a foreign record, swapped copies and duplicate operations.
+  omitted evidence, a foreign record, swapped copies, a mismatched parent
+  and duplicate operations.
 - The [browser checks](../../tests/postgres/sessions/recovery-browser.mjs)
   withhold a removal, interrupt a read and lose a committed reply. Restart
   between batches and abort the second local write. Expect one transition,
-  three locally readable records and one new reader. Check that both old
-  readers fail to open new copies. Require new approval on a returning
+  three locally readable records and one new reader. Reopen offline and
+  find both breaks once each in the ordinary list. Verify that a missing
+  preview receipt can be retried. Remove or swap a sealed row and check
+  that the warning appears while a new pending break stays intact.
+  Check that both old readers fail to open new copies. Require new approval on a returning
   profile. Check the separate loss warning, document answers and explicit
   fresh start. Compare the old queue and the other account byte for byte.
+- The [paired browser check](../../tests/postgres/sessions/sync-browser.mjs)
+  resumes an older checkpoint and rejects a reply that skips a saved row.
+  Across three pages, six committed edits including one targeted undo
+  leave four read-only breaks. Unlock the recording screen offline, check
+  its provisional warning and lock it again. Repeated sync must upload
+  no archived operation. The [offline check](../../tests/devices/check_offline.mjs)
+  also covers a child arriving before its parent, moves and broken chains.
 - The [service checks](../../tests/postgres/sessions/recovery.mjs) sign
   stale and substituted requests independently. Retry an account job after
   recovery. Expect 401 and no write. Reject prior grants, sessions, resets
