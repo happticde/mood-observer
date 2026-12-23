@@ -268,12 +268,28 @@ operation ID in a second account. A third loopback host connects to the
 first database. Wait for two independent inserts at the same PostgreSQL
 lock. Both must return the same evidence for the second account. Check
 foreign requests, replay, expiry, logout and substituted signatures.
-The [driver](../../tests/postgres/sessions/check.mjs) restores a dump into
-another database in the disposable cluster. It excludes live sessions and
-challenges and verifies all three tables are empty after restore. Compare both
-accounts' bytes, recovery opens and runtime isolation before and after.
-Scan traffic, logs, database rows and the dump for synthetic plaintext.
+The [driver](../../tests/postgres/sessions/check.mjs) restores three snapshots
+into separate databases in the disposable cluster. Each restore compares
+all durable tables and checks that sessions and both challenge tables are
+empty. Compare both accounts' bytes, recovery opens and runtime isolation.
+Scan traffic, logs, database rows and the dumps for synthetic plaintext.
 See [coverage and limits](../architecture/security-architecture.md#one-writer-and-a-lost-reply).
+
+### Authenticated isolation after restore
+
+Each [enrollment run](#first-enrollment) starts a fourth loopback host on
+the first snapshot, taken after retirement and before content recovery.
+Expect a live session from the source to fail on the copy and a new session
+from the copy to fail on the source. A fresh password reset proof from
+the retired writer must fail.
+
+Look for “Authenticated account isolation, rollback and worker retries
+passed after database restore.” The [same probes](../../tests/postgres/sessions/isolation.mjs)
+reuse one connection as `mood_runtime` for two accounts and an unauthenticated
+request. They compare unfiltered reads and committed writes, reject foreign
+changes and retry two interrupted jobs. Only the job with a valid session
+may commit. The later recovery and conflict snapshots use direct database
+checks. All three restores reuse the cluster's existing roles.
 
 ## Limited pairing
 

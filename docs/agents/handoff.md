@@ -1,12 +1,10 @@
 # Mood Observer handoff
 
-**Next session · v0.1.0.** Check [C3](https://github.com/happticde/mood-observer/issues/17)
-and the [calendar and delivery checks](dev-env.md#calendar-and-delayed-delivery).
-Confirm review and merge before [final acceptance](https://github.com/happticde/mood-observer/issues/2).
-Can one reviewed candidate satisfy all 15 packages? Verify the complete
-change set, isolation after restore, independent security review and
-desktop and Android evidence. Record gaps against that exact candidate.
-Leave publication and closing the milestone to the owner.
+**Next session · v0.1.0.** Resume [final acceptance](https://github.com/happticde/mood-observer/issues/2).
+Can one reviewed candidate satisfy all 15 packages? Check the latest
+merged revision and repeat [authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore).
+Keep independent security review and deployed desktop and Android evidence
+linked to that revision. Leave publication and closing the milestone to the owner.
 
 **Security boundary.** Check blocks and [permanent removals](../architecture/security-architecture.md#permanent-device-removal)
 inside every transaction. Keep [conflict restrictions](../architecture/security-architecture.md#competing-device-changes)
