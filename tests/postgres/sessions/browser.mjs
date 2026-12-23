@@ -13,7 +13,7 @@ import { checkedArgon } from "../../devices/argon.mjs";
 import { enrollInBrowser } from "./first-device.mjs";
 
 // Pin only this run's public key in the disposable browser profile.
-function certificate() {
+export function certificate() {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const key = privateKey.export({ type: "pkcs8", format: "pem" });
   const pin = createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("base64");
@@ -25,7 +25,7 @@ function certificate() {
 export async function startBrowserFixture(bundle) {
   const scripts = new Map();
   for (const name of ["session", "identity", "vault", "enrollment", "revision", "writer",
-    "delivery", "exchange", "pairing", "device-access", "revocation", "recovery", "conflicts", "storage"])
+    "delivery", "exchange", "pairing", "device-access", "revocation", "recovery", "conflicts", "storage", "offline"])
     scripts.set("/" + name + ".js", stripTypeScriptTypes(readFileSync("client/" + name + ".ts", "utf8")));
   if (bundle) scripts.set("/hpke.js", readFileSync("tests/interop/web/hpke.mjs", "utf8"));
   // A retry worker has neither a vault key nor a session. Probe entry to
@@ -41,16 +41,15 @@ export async function startBrowserFixture(bundle) {
         postMessage(entered ? "failed after dispatch" : "restricted");
       }
     };`);
-  if (bundle) scripts.set("/derive.js", checkedArgon(bundle) + `
-    onmessage = async ({ data }) => postMessage(await hashwasm.argon2id({ ...data, outputType: "binary" }));
-    postMessage("ready");`);
+  if (bundle) scripts.set("/argon.js", checkedArgon(bundle));
   const { key, cert, pin } = certificate();
   const publisher = createServer({ key, cert }, (req, res) => {
-    res.setHeader("Content-Security-Policy", req.url === "/derive.js"
-      ? "default-src 'none'; script-src 'wasm-unsafe-eval'"
-      : "default-src 'none'; script-src 'self'; connect-src " + api + "; frame-ancestors 'none'; base-uri 'none'");
+    const wasm = bundle ? " 'wasm-unsafe-eval'" : "";
+    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'" + wasm +
+      "; connect-src " + api + "; frame-ancestors 'none'; base-uri 'none'");
     if (req.url === "/") {
-      res.writeHead(200, { "Content-Type": "text/html" }).end('<script type="module" src="/client.js"></script>');
+      res.writeHead(200, { "Content-Type": "text/html" }).end(
+        (bundle ? '<script src="/argon.js"></script>' : '') + '<script type="module" src="/client.js"></script>');
     } else if (scripts.has(req.url)) {
       res.writeHead(200, { "Content-Type": "text/javascript" }).end(scripts.get(req.url));
     } else res.writeHead(404).end();
@@ -71,18 +70,7 @@ export async function startBrowserFixture(bundle) {
     import { createEnrollment } from "./enrollment.js";
     window.session = createSession(${JSON.stringify(api)});
     if (${Boolean(bundle)}) {
-      const worker = new Worker("/derive.js");
-      await new Promise(resolve => { worker.onmessage = resolve; });
-      let available = Promise.resolve();
-      const argon = input => {
-        const job = available.then(() => new Promise((resolve, reject) => {
-          worker.onmessage = ({ data }) => resolve(data);
-          worker.onerror = () => reject(Error("Derivation failed"));
-          worker.postMessage(input);
-        }));
-        available = job.then(() => {}, () => {});
-        return job;
-      };
+      const argon = input => hashwasm.argon2id({ ...input, outputType: "binary" });
       window.setup = createEnrollment(session, argon, await import("./hpke.js"));
     }
     window.fixture = createSession;`);

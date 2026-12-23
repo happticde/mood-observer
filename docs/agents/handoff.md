@@ -1,12 +1,13 @@
 # Mood Observer handoff
 
-**Next session · F-018.** Check [B9](https://github.com/happticde/mood-observer/issues/14)
-and the [conflict tests](dev-env.md#competing-device-changes).
-Confirm review and merge before [C1](https://github.com/happticde/mood-observer/issues/15).
-Can the [static client](../architecture/overview.md#what-must-work-when-the-server-is-unavailable)
-start offline with both servers disconnected, unlock, record and undo
-on desktop and Android? Check interrupted saves, quota failures, eviction,
-account switches and stale workers. Keep vault keys out of workers.
+**Next session · F-018.** Check [C1](https://github.com/happticde/mood-observer/issues/15)
+and the [offline tests](dev-env.md#offline-recording-and-restart).
+Confirm review and merge before [C2](https://github.com/happticde/mood-observer/issues/16).
+Can [alternating devices](../architecture/overview.md#one-offline-break-two-devices)
+converge without background sync? Lose an acknowledgment, retry twice
+and preserve independent taps and targeted undo. After re-enrollment,
+verify [confirmed import](../product/user-journeys.md#find-a-revoked-phone)
+only adds authorized missing operations once.
 
 **Security boundary.** Check blocks and [permanent removals](../architecture/security-architecture.md#permanent-device-removal)
 inside every transaction. Keep [conflict restrictions](../architecture/security-architecture.md#competing-device-changes)
