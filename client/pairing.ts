@@ -188,7 +188,7 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       return request;
     }),
     offer: action(async (candidate: string[], settings: Configuration) => {
-      check(!!peer && (!state || (!state.active && Number(state.request[9]) <= Date.now())));
+      check(!!peer && (!state || (!state.active && !state.configuration && Number(state.request[9]) <= Date.now())));
       const request = [...candidate], configuration = structuredClone(settings);
       await verifyRequest(root, request);
       unexpired(request);

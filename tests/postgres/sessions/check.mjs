@@ -94,7 +94,7 @@ async function start(name, port) {
 }
 
 const rows = ["local_accounts", "sessions", "first_enrollments", "revisions", "revision_challenges",
-  "pairings", "pairing_copies"]
+  "pairings", "pairing_copies", "device_access"]
   .map(table => "COPY mood." + table + " TO STDOUT;").join("\n");
 
 function inspect(...additional) {
@@ -121,29 +121,43 @@ function restore() {
   inspect(dump, sql(rows, "mood_migration", "restored"));
 }
 
-// Hold both independent writers at the insert until PostgreSQL confirms the overlap.
-async function race(first, second) {
+// Wait for the first service to queue before dispatching to the second.
+// Verify both are still blocked in PostgreSQL before releasing either.
+async function orderedRace(first, second, lock, waiting) {
   const blocker = spawn("docker", ["exec", "-i", database, "psql", "-XqAt", "-h", "/tmp",
     "-v", "ON_ERROR_STOP=1", "-U", "mood_migration", "-d", "first"], { timeout: 25000 });
   const closed = once(blocker, "close");
   try {
-    blocker.stdin.write("BEGIN; LOCK TABLE mood.revisions IN SHARE MODE; SELECT 1;\n");
+    blocker.stdin.write("BEGIN; " + lock + "; SELECT 1;\n");
     await once(blocker.stdout, "data", { signal: AbortSignal.timeout(5000) });
-    const uploads = Promise.allSettled([first(), second()]);
-    for (let attempt = 0; attempt < 50; attempt++) {
-      if (sql(`SELECT count(*) FROM pg_locks WHERE relation = 'mood.revisions'::regclass
-            AND mode = 'RowExclusiveLock' AND NOT granted`) === "2") {
-        blocker.stdin.end("COMMIT;\n");
-        assert.equal((await closed)[0], 0);
-        for (const result of await uploads) if (result.status === "rejected") throw result.reason;
-        return;
+    const requests = [];
+    for (const run of [first, second]) {
+      requests.push(Promise.allSettled([run()]));
+      for (let attempt = 0; sql(waiting) !== String(requests.length); ++attempt) {
+        if (attempt === 50) throw Error("Service did not queue at the expected database lock");
+        await delay(50);
       }
-      await delay(50);
     }
-    throw Error("Both revision inserts must be waiting on the same table");
+    blocker.stdin.end("COMMIT;\n");
+    assert.equal((await closed)[0], 0);
+    for (const [result] of await Promise.all(requests)) if (result.status === "rejected") throw result.reason;
   } finally {
     blocker.stdin.end();
   }
+}
+
+function race(first, second) {
+  return orderedRace(first, second, "LOCK TABLE mood.revisions IN SHARE MODE",
+    `SELECT count(*) FROM pg_locks WHERE relation = 'mood.revisions'::regclass
+      AND mode = 'RowExclusiveLock' AND NOT granted`);
+}
+
+function raceBlocks(first, second, account) {
+  assert.ok(/^[a-f0-9-]{36}$/.test(account));
+  return orderedRace(first, second,
+    `SELECT FROM mood.device_access WHERE account_id = '${account}' FOR UPDATE`,
+    `SELECT count(*) FROM pg_locks WHERE relation = 'mood.device_access'::regclass
+      AND mode = 'RowShareLock' AND cardinality(pg_blocking_pids(pid)) > 0`);
 }
 
 try {
@@ -157,9 +171,11 @@ try {
   sql("SELECT mood.set_registration(false)", "mood_admin");
   assert.equal(sql("SELECT is_open FROM mood.registration_policy", "mood_admin"), "f");
   if (unlockBundle) {
+    // Keep browser sign-ins separate from the direct service probes' login budget.
+    await restart();
     await checkEnrollment({ request, sql, pending, activated, handle: await login(bob), other });
     const concurrent = await start("concurrent", 8082);
-    await checkRevisions({ request, other, concurrent, race, sql, pending, activated, remember, restore,
+    await checkRevisions({ request, other, concurrent, race, raceBlocks, sql, pending, activated, remember, restore,
       login: () => login(bob) });
     // Browser restarts leave issued handles behind. Isolate the subsequent session and rate limit checks.
     sql("DELETE FROM mood.sessions");

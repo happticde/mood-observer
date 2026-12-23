@@ -80,6 +80,10 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   await check(grant, serviceKey, evidence);
   await check(grant, serviceKey, evidence);
 
+  // A lost approval reply must not allow a new exchange to strand this reader.
+  const third = await comparison(root, approver, remember);
+  sql(`UPDATE mood.pairings SET expires_at = clock_timestamp() WHERE account_id = '${root[4]}'`);
+  await check(third.request, third.serviceKey);
   const fullRequest = await signed(approval, [...prefix("pair-full-request"), hash(grant), nonce()]);
   await check(fullRequest, target);
   const settings = [...prefix("pair-config"), hash(grant), ...config];
@@ -125,25 +129,70 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   await check(record.with(9, foreign), target);
   await check(record, target, [revision.record]);
   console.log("Pairing expiry, substitution, role and scope checks, recovery reauthentication and replay passed.");
+
+  // Keep the wire requests here so the block tests can retry genuine signed operations.
+  return {
+    original, fresh,
+    writer: { id: root[7], key: approver },
+    peer: { id: candidate[8], key: approval },
+    limited: { id: third.request[8], key: third.approval },
+    async blockedReader() {
+      await check(candidate, target);
+      await check(prefix("pair-read"), target);
+      await check(record, target);
+      await check(fullRequest, target);
+      await check(delivered, authority, 400, fresh);
+      // Changing only the identifier cannot make the same keys new.
+      await check(await prove(body.with(8, nonce(16))), target);
+    },
+    async blockedWriter() {
+      const retry = await request("/enrollment", original, identity.enrollment);
+      assert.equal(retry.status, 400);
+      assert.ok(await retry.text() === "");
+      await check(source, serviceKey);
+      await check(prefix("pair-inspect"), serviceKey);
+      await check(prefix("pair-read"), target, evidence);
+      await check(third.request, third.serviceKey, [third.request]);
+      await check(third.grant, serviceKey);
+    },
+    async approve() {
+      await check(third.grant, serviceKey, [third.request, third.grant]);
+    },
+    async configure() {
+      const settings = await signed(recordKey, [...third.prefix("pair-config"), hash(third.grant), ...third.config]);
+      await check(settings, serviceKey, [third.request, third.grant, settings]);
+      await check([...third.prefix("pair-record"), record[9]], third.serviceKey);
+      await check(prefix("pair-read"), target, evidence);
+    },
+  };
 }
 
 export function checkPairingRows(sql, name) {
-  const accounts = sql("SELECT account_id FROM mood.pairings ORDER BY account_id", "mood_migration", name).split("\n");
+  const accounts = sql("SELECT DISTINCT account_id FROM mood.pairings ORDER BY account_id", "mood_migration", name)
+    .split("\n");
   assert.ok(accounts.length === 2 && accounts.every(id => /^[a-f0-9-]{36}$/.test(id)));
   const [a, b] = accounts;
-  const read = "SELECT account_id FROM mood.pairings; SELECT DISTINCT account_id FROM mood.pairing_copies;";
+  const read = `SELECT DISTINCT account_id FROM mood.pairings;
+    SELECT DISTINCT account_id FROM mood.pairing_copies;
+    SELECT account_id FROM mood.device_access;`;
   const visible = sql(`${read}
     BEGIN; SET LOCAL app.account_id = '${a}'; ${read}
     DO $$ BEGIN
+      UPDATE mood.device_access SET blocked = '{}' WHERE account_id = '${b}';
+      IF FOUND THEN RAISE EXCEPTION 'Foreign block update succeeded'; END IF;
       UPDATE mood.pairings SET request = request WHERE account_id = '${b}';
       IF FOUND THEN RAISE EXCEPTION 'Foreign pairing update succeeded'; END IF;
-      INSERT INTO mood.pairing_copies SELECT '${b}', grant_digest, receipt, copy FROM mood.pairing_copies;
+      INSERT INTO mood.pairing_copies (account_id, device_id, grant_digest, receipt, copy)
+        SELECT '${b}', device_id, grant_digest, receipt, copy FROM mood.pairing_copies;
       RAISE EXCEPTION 'Foreign copy insert succeeded';
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END $$;
     ROLLBACK; ${read}
     BEGIN; SET LOCAL app.account_id = '${b}'; ${read} COMMIT; ${read}`, "mood_runtime", name);
-  assert.ok(visible === [a, a, b, b].join("\n"), "Unfiltered pairing reads crossed account boundaries");
-  return hash(sql(`SELECT to_jsonb(p) FROM mood.pairings p ORDER BY account_id;
-    SELECT to_jsonb(c) FROM mood.pairing_copies c ORDER BY account_id, grant_digest, receipt`, "mood_migration", name));
+  assert.ok(visible === [a, a, a, b, b, b].join("\n"), "Unfiltered device reads crossed account boundaries");
+  assert.equal(sql("SELECT sum(cardinality(blocked)) FROM mood.device_access", "mood_migration", name), "1");
+  return hash(sql(`SELECT to_jsonb(d) FROM mood.device_access d ORDER BY account_id;
+    SELECT to_jsonb(p) FROM mood.pairings p ORDER BY account_id, device_id;
+    SELECT to_jsonb(c) FROM mood.pairing_copies c ORDER BY account_id, device_id, grant_digest, receipt`,
+    "mood_migration", name));
 }

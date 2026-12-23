@@ -7,6 +7,8 @@ import type { Hpke } from "./revision.js";
 import type { ActiveIdentity, Identity } from "./identity.js";
 import type { createSession } from "./session.js";
 import { createWriter } from "./writer.js";
+import { changeAccess } from "./device-access.js";
+import type { AccessChange } from "./device-access.js";
 
 // The trusted static client supplies a local Argon2id worker. No fallback or network derivation.
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -250,6 +252,12 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
         });
         return {
           accountId, controller,
+          async approveAccess(action: AccessChange, target: string, secret: string) {
+            const actor = device.status === "active" ? grant.enrollment : controller.grant().enrollment;
+            return changeAccess(session, accountId, action, target, current, {
+              actor, root: identity.enrollment.root, unlock: () => approvalKey(secret),
+            });
+          },
           async renew(secret: string) {
             await controller.canReplace();
             await approvalKey(secret);

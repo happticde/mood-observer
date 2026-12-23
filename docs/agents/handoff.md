@@ -1,12 +1,14 @@
 # Mood Observer handoff
 
-**Next session · F-017.** Check [B4](https://github.com/happticde/mood-observer/issues/9)
-and the [pairing evidence](dev-env.md#limited-pairing).
-Confirm review and merge before [B5](https://github.com/happticde/mood-observer/issues/10).
-How can concurrent blocks protect both the last authorized device and
-the [last full-history device](../architecture/decisions/007-device-revocation.md#who-can-change-device-access)?
+**Next session · F-017.** Check [B5](https://github.com/happticde/mood-observer/issues/10)
+and the [device block tests](dev-env.md#device-blocks).
+Confirm review and merge before [B6](https://github.com/happticde/mood-observer/issues/11).
+How can [both password reset paths](../architecture/decisions/006-local-account-recovery.md#forgotten-passwords)
+invalidate sessions while preserving offline work? Replace the test
+challenge with a reset transaction that needs no live session.
 
-**Security boundary.** Route every personal write through the
+**Security boundary.** Check the [service block](../architecture/security-architecture.md#temporary-device-blocks)
+inside every transaction. Keep local work under the
 [verified grant](../architecture/security-architecture.md#limited-pairing-and-a-separate-upgrade).
 The [first writer](../architecture/security-architecture.md#one-writer-and-a-lost-reply)
 uses a test encryption provider. The [protocol](../architecture/security-protocol.md#interrupted-enrollment)

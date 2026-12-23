@@ -16,7 +16,7 @@ internal static class PairingProof
         return Verify(key, Encode(body), Convert.FromHexString(signature));
     }
 
-    private static bool FreshPoint(string point, string[] root, string[]? previous)
+    private static bool FreshPoint(string point, string[] root, string[]? previous = null)
     {
         if (!Hex(point, 130) || !point.StartsWith("04", StringComparison.Ordinal) ||
             root.Contains(point) || previous?.Contains(point) == true) return false;
@@ -24,11 +24,11 @@ internal static class PairingProof
         return true;
     }
 
-    private static bool ValidKeys(string[] fields, string[] root, string[]? previous)
+    private static bool ValidKeys(string[] fields, string[] root)
     {
         if (fields.Length != 18 || fields[9].Length != 13 || !fields[9].All(char.IsAsciiDigit) ||
             !Hex(fields[14], 64) || fields[10..14].Distinct().Count() != 4 ||
-            !fields[10..14].All(point => FreshPoint(point, root, previous))) return false;
+            !fields[10..14].All(point => FreshPoint(point, root))) return false;
 
         string[] roles = ["service", "record", "approval"];
         for (var i = 0; i < roles.Length; i++)
@@ -36,27 +36,24 @@ internal static class PairingProof
         return true;
     }
 
-    internal static bool Valid(Guid account, byte[] body, string[] fields, string challenge, string proof,
-        Pairing.State? state)
+    internal static bool Valid(string[] root, string[] fields, string challenge, string proof,
+        Pairing.State? state, bool writerBlocked)
     {
-        var root = JsonSerializer.Deserialize<string[]>(body);
-        if (!FirstEnrollment.ValidRoot(root, account) ||
-            fields.Length < 9 || fields[0] != "mood-observer" || fields[1] != "1" || fields.Any(f => f is null) ||
+        if (fields.Length < 9 || fields[0] != "mood-observer" || fields[1] != "1" || fields.Any(f => f is null) ||
             !fields.AsSpan(3, 4).SequenceEqual(root.AsSpan(3, 4)) || fields[7] != Digest(root) ||
             !Hex(fields[8], 32) || fields[8] == root[7]) return false;
 
         string[] Prefix(string purpose) => ["mood-observer", "1", purpose, .. fields[3..9]];
         string[] authorization = [.. Prefix("pair-service"), challenge, Digest(fields)];
-        bool Service(string point) => Signed(point, authorization, proof);
+        // Recovery and recipient service keys remain independent of the first writer.
+        bool Service(string point) => (!writerBlocked || point != root[8]) && Signed(point, authorization, proof);
         bool Signature(string point) => Signed(point, fields[..^1], fields[^1]);
         var action = fields[2];
         if (action == "pair-request")
         {
-            var previous = state?.Request;
-            if (previous is not null && fields.SequenceEqual(previous))
-                return state is not { Expired: true, Approval: null } && Service(previous[10]);
-            return (state is null || state is { Expired: true, Approval: null } && fields[8] != state.Request[8]) &&
-                ValidKeys(fields, root, previous) && Service(fields[10]);
+            if (state is null) return ValidKeys(fields, root) && Service(fields[10]);
+            return state.Request.SequenceEqual(fields) && state is not { Expired: true, Approval: null }
+                && Service(state.Request[10]);
         }
 
         if (state is null || fields[8] != state.Request[8]) return false;

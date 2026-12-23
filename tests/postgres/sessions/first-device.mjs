@@ -94,7 +94,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   function forward(req, res) {
     const { method, url, headers } = req;
     if (!["/registration-scope", "/register", "/login", "/session", "/enrollment", "/logout",
-        "/revision-challenge", "/revisions", "/pairing-root", "/pairing"].includes(url) ||
+        "/revision-challenge", "/revisions", "/pairing-root", "/pairing", "/devices", "/device-access"].includes(url) ||
         headers.cookie || headers.referer || headers.origin !== origin) {
       unsafe = true;
       return res.writeHead(400).end();

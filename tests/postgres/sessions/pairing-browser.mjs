@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { privateJwk, unhex } from "../../../client/identity.ts";
 import * as hpke from "../../interop/web/hpke.mjs";
+import { retained } from "./revision-browser.mjs";
 
 const json = JSON.stringify;
 const secret = () => randomBytes(24).toString("hex");
@@ -43,10 +44,10 @@ export async function checkBrowserPairing({ browser, applicant, account, passphr
     additional.push({ revision: { record, device, recovery }, intent });
     return operation;
   }
-  let target, morning, yesterday, receipt, earlier;
+  let target, morning, yesterday, receipt, earlier, invitation;
   await browser(async peer => {
     await connect(peer, passphrase);
-    const invitation = await peer(call("invitation"));
+    invitation = await peer(call("invitation"));
     const date = new Intl.DateTimeFormat("sv-SE", { timeZone: zone });
     morning = await stage(peer, date.format(Date.now()), "08:00 ");
     yesterday = await stage(peer, date.format(Date.now() - 86400000), "16:00 ");
@@ -229,8 +230,82 @@ export async function checkBrowserPairing({ browser, applicant, account, passphr
     const row = await second(`(${readRow})()`);
     inspectApplicant(row, localKey);
     rows.push(json(row));
+    await checkBlocks(second);
   });
   console.log("Independent comparison, expiry, lost replies, exact configuration, limited day and " +
     (recovery ? "recovery" : "peer") + " upgrade passed.");
   return additional;
+
+  async function checkBlocks(second) {
+    // Account control remains available with the vault locked. Reconcile a lost reply by reading status.
+    const writer = invitation.root[7];
+    const change = (...args) => `setup.changeDeviceAccess(...${json([account, ...args])})`;
+    await second("setup.lock()");
+    lose("/device-access");
+    await assert.rejects(second(change("block", writer)));
+    const { entries } = await second(`session.devices(${id})`);
+    assert.ok(entries.length === 2 && entries.every(entry => entry.full) &&
+      entries.some(entry => entry.id === writer && entry.blocked) &&
+      entries.some(entry => entry.id === target && !entry.blocked));
+    await assert.rejects(second(change("block", target)));
+    await load(second, localKey);
+    const sent = attempts("/device-access").length;
+    await assert.rejects(second(change("unblock", writer, passphrase)));
+    assert.equal(attempts("/device-access").length, sent);
+    if (recovery) {
+      const { contentKey, root, fingerprint } = recovery;
+      const document = { root, fingerprint, contentKey };
+      const blocked = await second(change("block", target, localKey));
+      assert.ok(blocked.entries.every(entry => entry.blocked));
+      await assert.rejects(second(call("refresh")));
+      await assert.rejects(second(change("unblock", target, localKey)));
+      await second("setup.lock()");
+      await assert.rejects(second(change("unblock", target, {
+        enrollment: invitation, document: { ...document, contentKey: recovery.accountCode },
+      })));
+      await second(change("unblock", target, { enrollment: invitation, document }));
+      await load(second, localKey);
+    }
+
+    const intent = secret();
+    local.push(intent);
+    const pending = `setup.pendingRevisions(${id})`;
+    const before = sql("SELECT count(*) FROM mood.revisions");
+    let operation, commit, queued;
+    await browser(async (peer, offline) => {
+      await offline(true);
+      await load(peer, passphrase);
+      operation = await peer(`setup.stageRevision(${id}, ${json(intent)})`);
+      commit = `setup.commitRevision(${id}, ${json(operation)})`;
+      queued = json(await peer(`(${retained})()`));
+      rows.push(queued);
+      await offline(false);
+      await connect(peer, passphrase);
+      await assert.rejects(peer(call("refresh")));
+      await assert.rejects(peer(commit));
+      assert.equal(attempts("/revisions").at(-1).status, 400);
+    });
+    await browser(async (peer, offline) => {
+      await offline(true);
+      await load(peer, passphrase);
+      assert.ok((await peer(pending)).includes(operation));
+      assert.ok(json(await peer(`(${retained})()`)) === queued);
+      await offline(false);
+      await connect(peer, passphrase);
+      await assert.rejects(peer(commit));
+      assert.equal(sql("SELECT count(*) FROM mood.revisions"), before);
+      await second(change("unblock", writer, localKey));
+      await peer(commit);
+      assert.ok(!(await peer(pending)).includes(operation));
+      const uploads = attempts("/revisions").slice(-3);
+      assert.deepEqual(uploads.map(item => item.status), [400, 400, 200]);
+      const bodies = uploads.map(({ sent }) => {
+        const { record, device, recovery } = JSON.parse(sent);
+        return { record, device, recovery };
+      });
+      assert.ok(bodies.every(body => json(body) === json(bodies[0])));
+      additional.push({ revision: bodies[0], intent });
+    });
+    console.log("Blocked sync, retained offline edits, restart and authenticated return passed.");
+  }
 }

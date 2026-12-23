@@ -16,7 +16,7 @@ internal static class FirstEnrollment
     {
         await using var connection = await database.OpenConnectionAsync(cancellation);
         return await Session.RunAsync(connection, http.Headers.Authorization.ToString(),
-            account => Commit(connection, account, request, cancellation));
+            (account, session) => Commit(connection, account, session, request, cancellation));
     }
 
     internal static bool ValidRoot([NotNullWhen(true)] string[]? root, Guid account) =>
@@ -46,7 +46,7 @@ internal static class FirstEnrollment
         }
     }
 
-    private static async Task<IResult> Commit(DbConnection connection, Guid account, Request request,
+    private static async Task<IResult> Commit(DbConnection connection, Guid account, byte[] session, Request request,
         CancellationToken cancellation)
     {
         if (!ValidRoot(request.Root, account) || !Hex(request.Signature, 128) || !Hex(request.Proof, 128) ||
@@ -74,12 +74,16 @@ internal static class FirstEnrollment
         Session.Bind(insert, account, body, signature, package, proof);
         if (await insert.ExecuteNonQueryAsync(cancellation) == 0)
         {
+            if (!await DeviceAccess.Lock(connection, account, exclusive: false, cancellation) ||
+                await DeviceAccess.Blocked(connection, account, request.Root[7], cancellation))
+                return Results.BadRequest();
             // A separate statement sees a concurrent winner after the insert waited.
             await using var retry = connection.CreateCommand();
             retry.CommandText = """
-                SELECT receipt = sha256($2 || $3 || $4 || $5) FROM mood.first_enrollments WHERE account_id = $1
+                SELECT receipt = sha256($2 || $3 || $4 || $5) FROM mood.first_enrollments
+                WHERE account_id = $1 AND mood.session_account($6) = account_id
                 """;
-            Session.Bind(retry, account, body, signature, package, proof);
+            Session.Bind(retry, account, body, signature, package, proof, session);
             if (await retry.ExecuteScalarAsync(cancellation) is not true) return Results.BadRequest();
         }
         return Results.Ok(new { commitment });

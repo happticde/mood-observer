@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { sign, verifyActiveIdentity } from "../../../client/identity.ts";
 import { openDevice, openRecovery, prepareRevision, proveRevision, recoveryAuthorization } from "../../devices/revision-client.mjs";
 import { checkPairing, checkPairingRows } from "./pairing.mjs";
+import { checkBlocks } from "./blocks.mjs";
 import * as hpke from "../../interop/web/hpke.mjs";
 
 const json = JSON.stringify;
@@ -53,7 +54,8 @@ async function checkDatabase(sql, name, writers) {
   assert.equal(privileges, "f|f|f");
 }
 
-export async function checkRevisions({ request, other, concurrent, race, sql, pending, activated, remember, restore, login }) {
+export async function checkRevisions({ request, other, concurrent, race, raceBlocks, sql, pending, activated,
+    remember, restore, login }) {
   const { identity } = pending;
   const operation = activated.revision.record[9];
   const intent = randomBytes(32).toString("hex"), changed = randomBytes(32).toString("hex");
@@ -136,7 +138,32 @@ export async function checkRevisions({ request, other, concurrent, race, sql, pe
     ...activated.additional.map(entry => ({ ...activated, ...entry }))];
   await checkDatabase(sql, "first", writers);
   const authority = await recoveryAuthorization(pending.document, pending.enrollment);
-  await checkPairing({ request, other, sql, pending: { ...pending, authority, revision }, activated, remember, login });
+  const pairing = await checkPairing({ request, other, sql, pending: { ...pending, authority, revision },
+    activated, remember, login });
+  async function interruptWorker(block) {
+    const queued = await prepareRevision(hpke, identity, randomBytes(16).toString("hex"), intent);
+    const body = await signed(second, queued);
+    await Promise.all([
+      request("/probe/revision-worker", second, body).then(async response => {
+        assert.equal(response.status, 400);
+        assert.ok(await response.text() === "");
+      }),
+      (async () => {
+        assert.equal((await request("/probe/paused", second)).status, 204);
+        try {
+          assert.equal(Number(count()), initial + 1);
+          await block();
+        } finally {
+          assert.equal((await request("/probe/resume", second, {})).status, 204);
+        }
+      })(),
+    ]);
+    assert.equal(Number(count()), initial + 1);
+    console.log("Blocked revision worker rejected after rollback without a committed row.");
+  }
+  await checkBlocks({ request, concurrent, raceBlocks, sql, login, remember, activated,
+    root: pending.enrollment.root, authority, pairing, interruptWorker,
+    retry: async status => submit(second, await signed(second), status, concurrent.request) });
   const paired = checkPairingRows(sql, "first");
   await signed(second);
   restore();

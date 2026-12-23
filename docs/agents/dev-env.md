@@ -304,6 +304,32 @@ comparisons, recovery and foreign writes. Compare pairing rows, copies
 and runtime isolation before and after the [restore](#encrypted-revisions).
 See [coverage and limits](../architecture/security-architecture.md#limited-pairing-and-a-separate-upgrade).
 
+## Device blocks
+
+Run the three [enrollment checks](#first-enrollment) and the
+[recovery variant](#limited-pairing). The same synthetic accounts exercise
+[temporary blocks](../architecture/security-architecture.md#temporary-device-blocks).
+
+- The [driver](../../tests/postgres/sessions/check.mjs) locks one account.
+  Wait for PostgreSQL to confirm that two services have queued in order.
+  The [block checks](../../tests/postgres/sessions/blocks.mjs) reverse that
+  order and repeat with a third, limited reader. Expect one successful
+  account-only block in each race. Exercise the last full-history device
+  and the last remaining limited reader separately.
+- Reject stale, substituted, foreign and self-return proofs. Check all
+  devices blocked, recovery and return with a limited peer. The
+  [reset probe](../../tests/postgres/sessions/Program.cs) checks a signed
+  device proof without changing a password. Block a writer between
+  [worker attempts](../../tests/postgres/sessions/revisions.mjs) and expect
+  no new row. Check the unaffected account and compare the block, grants
+  and copies after restoring the dump.
+- In the [browser profiles](../../tests/postgres/sessions/pairing-browser.mjs),
+  lose a block response and query the list. Stage offline, retry while
+  blocked and restart. Expect identical encrypted bytes in the queue.
+  After peer approval the next retry commits once. The recovery variant
+  also blocks both devices and restores the first with the saved document
+  and encrypted backup.
+
 ## PostgreSQL isolation experiment
 
 With Docker running and a local `postgres:18-alpine` or `postgres:17-alpine`
