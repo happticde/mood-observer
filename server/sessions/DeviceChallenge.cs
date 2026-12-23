@@ -25,7 +25,7 @@ internal static class DeviceChallenge
                 INSERT INTO mood.revision_challenges (account_id, session_scope, digest, expires_at, unblock_target)
                 SELECT account_id, sha256($2), $3, clock_timestamp() + interval '1 minute', $4
                 FROM mood.device_access WHERE account_id = $1 AND mood.session_account($2) = account_id
-                    AND ($4 = '' OR $4 = ANY(blocked))
+                    AND ($4 = '' OR ($4 = ANY(blocked) AND NOT $4 = ANY(revoked)))
                 ON CONFLICT (account_id, session_scope) DO UPDATE
                     SET digest = excluded.digest, expires_at = excluded.expires_at, unblock_target = excluded.unblock_target
                 """;

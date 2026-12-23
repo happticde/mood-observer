@@ -133,17 +133,25 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   // Keep the wire requests here so the block tests can retry genuine signed operations.
   return {
     original, fresh,
-    writer: { id: root[7], key: approver },
-    peer: { id: candidate[8], key: approval },
-    limited: { id: third.request[8], key: third.approval },
-    async blockedReader() {
-      await check(candidate, target);
-      await check(prefix("pair-read"), target);
-      await check(record, target);
-      await check(fullRequest, target);
-      await check(delivered, authority, 400, fresh);
+    grants: [[candidate, grant, fullRequest, full], [third.request, third.grant]]
+      .sort(([a], [b]) => a[8].localeCompare(b[8])),
+    writer: { id: root[7], key: approver, serviceKey },
+    peer: { id: candidate[8], key: approval, serviceKey: target },
+    limited: { id: third.request[8], key: third.approval, serviceKey: third.serviceKey },
+    async revokedWriter(handle) {
+      assert.equal((await request("/enrollment", handle, identity.enrollment)).status, 400);
+      await check(third.prefix("pair-inspect"), serviceKey, 400, handle);
+      await check([...third.prefix("pair-source"), revision.record[9]], serviceKey, 400, handle);
+      await check(third.grant, serviceKey, 400, handle);
+    },
+    async blockedReader(handle = fresh) {
+      await check(candidate, target, 400, handle);
+      await check(prefix("pair-read"), target, 400, handle);
+      await check(record, target, 400, handle);
+      await check(fullRequest, target, 400, handle);
+      await check(delivered, authority, 400, handle);
       // Changing only the identifier cannot make the same keys new.
-      await check(await prove(body.with(8, nonce(16))), target);
+      await check(await prove(body.with(8, nonce(16))), target, 400, handle);
     },
     async blockedWriter() {
       const retry = await request("/enrollment", original, identity.enrollment);
@@ -174,12 +182,21 @@ export function checkPairingRows(sql, name) {
   const [a, b] = accounts;
   const read = `SELECT DISTINCT account_id FROM mood.pairings;
     SELECT DISTINCT account_id FROM mood.pairing_copies;
-    SELECT account_id FROM mood.device_access;`;
+    SELECT account_id FROM mood.device_access;
+    DO $$ BEGIN
+      BEGIN
+        UPDATE mood.device_access SET revocations = '{}' WHERE cardinality(revocations) > 0;
+      EXCEPTION WHEN raise_exception THEN RETURN;
+      END;
+      IF FOUND THEN RAISE EXCEPTION 'Runtime erased a revocation'; END IF;
+    END $$;`;
   const visible = sql(`${read}
     BEGIN; SET LOCAL app.account_id = '${a}'; ${read}
     DO $$ BEGIN
       UPDATE mood.device_access SET blocked = '{}' WHERE account_id = '${b}';
       IF FOUND THEN RAISE EXCEPTION 'Foreign block update succeeded'; END IF;
+      UPDATE mood.device_access SET revocations = '{}', confirmations = '{}' WHERE account_id = '${b}';
+      IF FOUND THEN RAISE EXCEPTION 'Foreign revocation update succeeded'; END IF;
       UPDATE mood.pairings SET request = request WHERE account_id = '${b}';
       IF FOUND THEN RAISE EXCEPTION 'Foreign pairing update succeeded'; END IF;
       INSERT INTO mood.pairing_copies (account_id, device_id, grant_digest, receipt, copy)
@@ -191,6 +208,10 @@ export function checkPairingRows(sql, name) {
     BEGIN; SET LOCAL app.account_id = '${b}'; ${read} COMMIT; ${read}`, "mood_runtime", name);
   assert.ok(visible === [a, a, a, b, b, b].join("\n"), "Unfiltered device reads crossed account boundaries");
   assert.equal(sql("SELECT sum(cardinality(blocked)) FROM mood.device_access", "mood_migration", name), "1");
+  assert.equal(sql(`SELECT has_column_privilege('mood_runtime', 'mood.device_access', 'revoked', 'UPDATE'),
+    has_table_privilege('mood_runtime', 'mood.device_access', 'INSERT,DELETE,TRUNCATE'),
+    has_any_column_privilege('mood_admin', 'mood.device_access', 'SELECT,INSERT,UPDATE')`,
+    "mood_migration", name), "f|f|f");
   return hash(sql(`SELECT to_jsonb(d) FROM mood.device_access d ORDER BY account_id;
     SELECT to_jsonb(p) FROM mood.pairings p ORDER BY account_id, device_id;
     SELECT to_jsonb(c) FROM mood.pairing_copies c ORDER BY account_id, device_id, grant_digest, receipt`,

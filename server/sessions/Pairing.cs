@@ -46,12 +46,13 @@ internal static class Pairing
             var root = body is null ? null : JsonSerializer.Deserialize<string[]>(body);
             if (!FirstEnrollment.ValidRoot(root, account)) return Results.BadRequest();
             // Only the writer's own reads are independent of the target's block.
-            if (fields[2] is not ("pair-inspect" or "pair-source") &&
-                await DeviceAccess.Blocked(connection, account, target, cancellation)) return Results.BadRequest();
-            var writerBlocked = await DeviceAccess.Blocked(connection, account, root[7], cancellation);
+            var recipient = await DeviceAccess.Check(connection, account, target, cancellation);
+            if (recipient.Revoked || recipient.Blocked && fields[2] is not ("pair-inspect" or "pair-source"))
+                return Results.BadRequest();
+            var writer = await DeviceAccess.Check(connection, account, root[7], cancellation);
             try
             {
-                if (!PairingProof.Valid(root, fields, request.Challenge, request.Proof, state, writerBlocked))
+                if (!PairingProof.Valid(root, fields, request.Challenge, request.Proof, state, writer.Unavailable))
                     return Results.BadRequest();
             }
             catch (CryptographicException)

@@ -27,7 +27,8 @@ function today(zone: string) {
 // State is authenticated inside the vault. Keep exact signed attempts across lost replies.
 export function pairing(identity: ActiveIdentity | Applicant, session: Session, hpke: Hpke,
     current: () => void, approveKey: (passphrase: string) => Promise<CryptoKey>,
-    initial: PairState | undefined, persist: (state: PairState) => Promise<void>) {
+    initial: PairState | undefined, persist: (state: PairState) => Promise<void>,
+    sync: (fields: string[], request?: string[]) => Promise<string[]>, guard: (tips: string[]) => Promise<void>) {
   const { enrollment } = identity;
   const { root } = enrollment;
   const applicant = "request" in identity ? identity : undefined;
@@ -71,13 +72,16 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
   }
 
   async function send(fields: string[], authority?: CryptoKey) {
+    const tips = await sync(fields, state?.request);
     const key = authority ?? await matchKey(identity.serviceKey, applicant ? applicant.request[10] : root[8]);
     current();
     const challenge = await session.challenge(account);
     const proof = await sign(key, encode([...prefix(fields, "pair-service"), challenge, await hash(fields)]));
+    await guard(tips);
     current();
     const rows = await session.pair(account, fields, challenge, proof);
     current();
+    if (fields[2] === "pair-source" || fields[2] === "pair-record") check(tips.includes(rows[0]?.[8]));
     return rows;
   }
 

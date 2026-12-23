@@ -27,27 +27,39 @@ internal static class DeviceAccess
         return await command.ExecuteScalarAsync(cancellation) is 1;
     }
 
-    internal static async Task<bool> Blocked(DbConnection connection, Guid account, string device,
+    internal sealed record Status(bool Blocked, bool Revoked, string? Tip)
+    {
+        internal bool Unavailable => Blocked || Revoked;
+    }
+
+    internal static async Task<Status> Check(DbConnection connection, Guid account, string device,
         CancellationToken cancellation)
     {
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT $2 = ANY(blocked) FROM mood.device_access WHERE account_id = $1";
+        command.CommandText = """
+            SELECT $2 = ANY(blocked), $2 = ANY(revoked), encode(sha256(revocations[cardinality(revocations)]), 'hex')
+            FROM mood.device_access WHERE account_id = $1
+            """;
         Session.Bind(command, account, device);
-        return await command.ExecuteScalarAsync(cancellation) is not false;
+        await using var row = await command.ExecuteReaderAsync(cancellation);
+        if (!await row.ReadAsync(cancellation)) throw new InvalidOperationException("Missing device access");
+        return new Status(row.GetBoolean(0), row.GetBoolean(1), row.IsDBNull(2) ? null : row.GetString(2));
     }
 
-    private sealed record Device(string Id, string ApprovalKey, bool Full, bool Blocked, DateTime EnrolledAt);
-    private sealed record Membership(string[] Scope, string RecoveryKey, List<Device> Devices)
+    internal sealed record Device(string Id, string ServiceKey, string ApprovalKey, bool Full,
+        bool Blocked, bool Revoked, DateTime EnrolledAt);
+    internal sealed record Membership(string[] Scope, string RecoveryKey, List<Device> Devices)
     {
         internal IResult List()
         {
-            var entries = Devices.OrderBy(d => d.Id, StringComparer.Ordinal).Select(d => new { d.Id, d.Full, d.Blocked });
+            var entries = Devices.OrderBy(d => d.Id, StringComparer.Ordinal).Select(d => d.Revoked
+                ? (object)new { d.Id, d.Full, d.Blocked, d.Revoked } : new { d.Id, d.Full, d.Blocked });
             return Results.Ok(new { devices = new { Scope, entries } });
         }
 
         internal Device? Target(string[] fields) =>
             fields[0] == "mood-observer" && fields[1] == "1" && fields.AsSpan(3, 5).SequenceEqual(Scope)
-                ? Devices.Find(d => d.Id == fields[8]) : null;
+                ? Devices.Find(d => !d.Revoked && d.Id == fields[8]) : null;
 
         internal bool CanChange(Device target, string[] fields, string challenge, string proof)
         {
@@ -57,20 +69,20 @@ internal static class DeviceAccess
             if (actor == "account")
             {
                 if (!block || proof != "") return false;
-                var others = Devices.Where(d => !d.Blocked && d.Id != target.Id);
+                var others = Devices.Where(d => !d.Revoked && !d.Blocked && d.Id != target.Id);
                 return others.Any() && (!target.Full || others.Any(d => d.Full));
             }
 
             if (actor == "recovery") return Signed(RecoveryKey, [.. fields, challenge], proof);
             // Only the target may confirm its own last-device block. Only a
             // different, still unblocked enrollment may approve its return.
-            var signer = Devices.Find(d => !d.Blocked && d.Id == actor);
+            var signer = Devices.Find(d => !d.Revoked && !d.Blocked && d.Id == actor);
             return signer is not null && block == (actor == target.Id) &&
                 Signed(signer.ApprovalKey, [.. fields, challenge], proof);
         }
     }
 
-    private static bool Signed(string point, string[] message, string proof)
+    internal static bool Signed(string point, string[] message, string proof)
     {
         if (!Hex(proof, 128)) return false;
         using var key = PublicKey(point);
@@ -79,11 +91,11 @@ internal static class DeviceAccess
 
     // Only the signed root and configured grants confer membership. A pending
     // offer or an approval awaiting delivery cannot protect against lockout.
-    private static async Task<Membership> Read(DbConnection connection, Guid account, CancellationToken cancellation)
+    internal static async Task<Membership> Read(DbConnection connection, Guid account, CancellationToken cancellation)
     {
         await using var read = connection.CreateCommand();
         read.CommandText = """
-            SELECT e.root, a.blocked, a.enrolled_at, p.request, p.full_grant IS NOT NULL, p.approved_at
+            SELECT e.root, a.blocked, a.enrolled_at, p.request, p.full_grant IS NOT NULL, p.approved_at, a.revoked
             FROM mood.device_access a JOIN mood.first_enrollments e USING (account_id)
             LEFT JOIN mood.pairings p ON p.account_id = a.account_id AND p.configuration IS NOT NULL
             WHERE a.account_id = $1
@@ -96,13 +108,16 @@ internal static class DeviceAccess
         if (!FirstEnrollment.ValidRoot(root, account)) throw new InvalidOperationException("Invalid first grant");
         string[] scope = [.. root[3..7], Convert.ToHexStringLower(SHA256.HashData(body))];
         var blocked = row.GetFieldValue<string[]>(1).ToHashSet(StringComparer.Ordinal);
-        List<Device> devices = [new(root[7], root[10], true, blocked.Contains(root[7]), row.GetDateTime(2))];
+        var revoked = row.GetFieldValue<string[]>(6).ToHashSet(StringComparer.Ordinal);
+        List<Device> devices = [new(root[7], root[8], root[10], true,
+            blocked.Contains(root[7]), revoked.Contains(root[7]), row.GetDateTime(2))];
         do
         {
             if (row.IsDBNull(3)) break;
             var peer = JsonSerializer.Deserialize<string[]>((byte[])row[3])
                 ?? throw new InvalidOperationException("Missing peer keys");
-            devices.Add(new Device(peer[8], peer[12], row.GetBoolean(4), blocked.Contains(peer[8]), row.GetDateTime(5)));
+            devices.Add(new Device(peer[8], peer[10], peer[12], row.GetBoolean(4),
+                blocked.Contains(peer[8]), revoked.Contains(peer[8]), row.GetDateTime(5)));
         } while (await row.ReadAsync(cancellation));
         return new Membership(scope, root[12], devices);
     }

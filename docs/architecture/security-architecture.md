@@ -316,8 +316,9 @@ recovery copy locally with the matching document and encrypted package.
 The writer endpoint returns neither. This checks access to available bytes.
 It cannot establish that the service kept every revision. The test publisher
 supplies the experimental HPKE adapter. A [maintained browser provider](protection-review.md#what-the-implementations-verified)
-and wire format review remain open. Revocation, online recovery after
-total loss, edit resolution and synchronization require later work.
+and wire format review remain open. [Revocation](#permanent-device-removal)
+advances the signed state for this writer. Online recovery after total
+loss, edit resolution and synchronization require later work.
 
 ### Limited pairing and a separate upgrade
 
@@ -541,7 +542,71 @@ a lost response read the list again before attempting another change.
 The [tests](../agents/dev-env.md#device-blocks) cover blocked reads,
 deliveries, approvals, writes and device reset proofs. A temporary
 block preserves grants, keys and encrypted local work. An operator can
-bypass it. [Permanent revocation](implementation-plan.md#b7) remains separate.
+bypass it. A [permanent removal](#permanent-device-removal) also changes
+future key distribution.
+
+### Permanent device removal
+
+[B7](implementation-plan.md#b7) implements [ADR-007](decisions/007-device-revocation.md)
+for one writer and a linear sequence of signed removals. A signed-in
+browser reads `POST /revocations` with an empty object. It receives
+public requests, approvals and completed upgrades for configured peers,
+the ordered changes and confirmations of the latest change. This reveals
+device relationships, public keys, roles and timing. Configuration
+ciphertext, key copies and recovery secrets stay out of the response.
+
+The [client](../../client/revocation.ts) checks the signatures against
+the trusted root. Each removal names the instance, account, history,
+generation, root digest, target, signer, preceding digest, start time
+and digest of a fresh session challenge. The first predecessor is the
+root digest. Each subsequent digest covers the complete signed array.
+Time is for display only. Another full-history device can revoke a
+full-history reader. Either kind of device can revoke a limited reader.
+Require a fresh local unlock of the approval key or use the saved content
+key and matching recovery package to sign locally.
+
+The [service](../../server/sessions/Revocations.cs) rechecks authority
+and the predecessor under the account lock. A stale request must refresh
+before submitting a new proof. The [migration](../../server/migrations/010_device_revocation.sql)
+preserves old grants and copies, enforces append-only removals and drops
+the removed device's reset challenge. No unblock can reinstate it.
+The next change clears confirmations. The browser persists verified
+changes in its encrypted vault before confirming with its service key.
+Recovery with a locked vault can add a public digest to that vault's
+metadata. It only restricts future sync. Show the latest signed start
+time, removed devices and each remaining device's pending or confirmed
+status. A missing confirmation says nothing about connectivity.
+
+Before each upload, key delivery or pairing retry, check the available
+history against the local digest. Reject rollback or an invalid chain.
+For each pending operation prepared under an earlier state, the
+[writer](../../client/writer.ts) opens the exact intent and replaces
+the attempt locally with fresh encryption before dispatch. Preserve
+the operation ID and assigned day. Check the vault and attempt again
+before sending. Accept a matching earlier receipt after a lost reply.
+The [pairing controller](../../client/pairing.ts) excludes removed
+recipients even when presented with authentic older grants.
+
+Remote revocation leaves encrypted work on the missing device. For
+voluntary removal, review the queue and explicitly consent to losing
+unsent edits. Sign in again within five minutes and after enrollment.
+Unlock the local approval key again. Removing the last authorized or
+last full-history device also requires a warning and a local recovery
+signature. The [vault](../../client/vault.ts) freezes the reviewed queue
+with the signed intent. The service commits retirement and sign-out
+together. After interruption, sign in again and resume. Match the exact
+signed retirement or retry with fresh proof. If remote revocation won,
+keep the edits available locally. After confirmed sign-out, delete only
+this enrollment's vault and queue in one transaction. Other accounts
+stay intact. Physical erasure of old copies cannot be guaranteed.
+
+The [tests](../agents/dev-env.md#permanent-device-removal) demonstrate
+the [withholding risk](decisions/007-device-revocation.md#accepted-risk-of-a-withheld-revocation).
+An unaware device can continue to expose edits indefinitely. A lost
+or rolled-back local vault also loses its evidence. The first enrollment
+remains the only writer. Total loss, competing signed histories and
+confirmed import after fresh enrollment belong to [B8](implementation-plan.md#b8),
+[B9](implementation-plan.md#b9) and [C2](implementation-plan.md#c2).
 
 ## Password reset
 

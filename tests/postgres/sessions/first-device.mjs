@@ -8,6 +8,7 @@ import { inBrowser } from "../../interop/chrome.mjs";
 import { checkBrowserRevision } from "./revision-browser.mjs";
 import { checkBrowserPairing } from "./pairing-browser.mjs";
 import { checkBrowserResets } from "./reset-browser.mjs";
+import { checkBrowserRevocation } from "./revocation-browser.mjs";
 
 const json = JSON.stringify;
 const bytes = value => Buffer.from(value, "hex");
@@ -42,10 +43,16 @@ function inspect(row, passphrase, root, status, remember) {
   return clear;
 }
 
-async function readRow() {
+async function readRow(accountId) {
   const request = indexedDB.open("mood-observer");
   const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
   const store = db.transaction("vaults").objectStore("vaults");
+  if (accountId) {
+    const row = store.get([session.origin, accountId]);
+    db.close();
+    await new Promise(resolve => { store.transaction.oncomplete = resolve; });
+    return row.result;
+  }
   const rows = store.getAll(), keys = store.getAllKeys();
   db.close();
   await new Promise(resolve => { store.transaction.oncomplete = resolve; });
@@ -83,7 +90,8 @@ async function abortWrite(method, operation) {
   }
 }
 
-export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, login, bob, remember, restart, separate }) {
+export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, login, bob, remember,
+    restart, separate, inspect: inspectRows }) {
   const code = sql("SELECT code FROM mood.issue_invitation()", "mood_admin");
   const username = "FirstDevice";
   let password = "Aa1!" + randomBytes(24).toString("hex");
@@ -97,7 +105,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     const { method, url, headers } = req;
     if (!["/registration-scope", "/register", "/login", "/session", "/enrollment", "/logout",
         "/revision-challenge", "/revisions", "/pairing-root", "/pairing", "/devices", "/device-access",
-        "/reset-code", "/reset-challenge", "/reset-device", "/recovery-code"].includes(url) ||
+        "/reset-code", "/reset-challenge", "/reset-device", "/recovery-code", "/revocations"].includes(url) ||
         (url.startsWith("/reset-") && headers.authorization) ||
         headers.cookie || headers.referer || headers.origin !== origin) {
       unsafe = true;
@@ -114,7 +122,8 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
         if (response.headers["cache-control"] !== "no-store" || response.headers["set-cookie"]) unsafe = true;
         traffic.push({ url, sent, received, status: response.statusCode });
         if (url === "/login" && response.statusCode === 200) secrets.push(JSON.parse(received).handle);
-        if (url === drop || (drop && url === "/pairing" && JSON.parse(sent).fields[2] === drop)) {
+        if (url === drop || (drop && ["/pairing", "/revocations"].includes(url) &&
+            JSON.parse(sent).fields?.[2] === drop)) {
           drop = undefined;
           return res.writeHead(503, { "Access-Control-Allow-Origin": origin }).end();
         }
@@ -133,6 +142,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   }
   const profile = mkdtempSync(join(tmpdir(), "mood-enrollment-"));
   const second = mkdtempSync(join(tmpdir(), "mood-applicant-"));
+  const control = mkdtempSync(join(tmpdir(), "mood-recovery-"));
   const browser = (test, directory = profile) => inBrowser(directory, origin, false, test, {
     pin, requireWorker: false, observe: message => { diagnostics += message; },
   });
@@ -330,6 +340,17 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
       for (const action of [prepare, activate, unlock, save]) await assert.rejects(evaluate(action));
     });
     assert.equal(count(), "1");
+    await restart();
+    await checkBrowserRevocation({
+      browser, applicant: test => browser(test, second), recoveryScreen: test => browser(test, control),
+      sql, signIn, attempts, rows, local, secrets,
+      readRow, inspect, abortWrite, lose: purpose => { drop = purpose; },
+      scan() {
+        for (const value of [...secrets, ...local]) remember(value);
+        inspectRows();
+      },
+    });
+    assert.equal(count(), "1");
     // Only the redemption request may contain the account code, including its setup answer.
     const inspected = json(traffic.map(item => item.url !== "/reset-code" ? item :
       { ...item, sent: item.sent.replace(`"code":"${savedDocument.accountCode}"`, "") }));
@@ -348,5 +369,6 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     proxy.off("request", forward);
     rmSync(profile, { recursive: true, force: true });
     rmSync(second, { recursive: true, force: true });
+    rmSync(control, { recursive: true, force: true });
   }
 }

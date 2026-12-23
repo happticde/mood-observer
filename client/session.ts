@@ -29,7 +29,7 @@ export function createSession(origin: string) {
   }
   type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment" |
     "/revision-challenge" | "/revisions" | "/pairing" | "/pairing-root" | "/devices" | "/device-access" |
-    "/reset-challenge" | "/reset-code" | "/reset-device" | "/recovery-code";
+    "/reset-challenge" | "/reset-code" | "/reset-device" | "/recovery-code" | "/revocations";
 
   function requireAccount(accountId: string) {
     if (!session || session.locked || session.accountId !== accountId) throw Error("Sign in first");
@@ -188,6 +188,19 @@ export function createSession(origin: string) {
       return (await request("/revisions", { ...revision, challenge, proof }))?.receipt;
     },
     devices,
+    async revocations(accountId: string,
+        change?: { fields: string[]; challenge: string; proof: string; recoveryProof?: string }) {
+      requireAccount(accountId);
+      const data = await request("/revocations", change ?? {});
+      requireAccount(accountId);
+      return data?.state;
+    },
+    async finishRetirement(accountId: string, signedOut: boolean) {
+      requireAccount(accountId);
+      if (!signedOut) await request("/logout");
+      session = undefined;
+      lock(accountId);
+    },
     async changeAccess(accountId: string, fields: string[], challenge: string, proof: string) {
       requireAccount(accountId);
       const data = await request("/device-access", { fields, challenge, proof });

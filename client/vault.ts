@@ -1,9 +1,10 @@
 import { hex, matchKey, sign, unhex, verifyActiveIdentity, verifyIdentity } from "./identity.js";
-import { encode, hash, newApplicant, verifyApplicant } from "./exchange.js";
+import { encode, hash, newApplicant, same, verifyApplicant } from "./exchange.js";
 import type { Applicant, Enrollment } from "./exchange.js";
 import { pairing } from "./pairing.js";
 import type { PairState } from "./pairing.js";
-import type { Hpke } from "./revision.js";
+import type { Hpke, RecoveryDocument } from "./revision.js";
+import { revocations } from "./revocation.js";
 import type { ActiveIdentity, Identity } from "./identity.js";
 import type { createSession } from "./session.js";
 import { createWriter } from "./writer.js";
@@ -22,6 +23,7 @@ type Row = {
   salt: string;
   wrapped: string;
   snapshot: string;
+  recoveryTip?: string;
 };
 type Approval = { salt: string; sealed: string };
 export type Grant = Readonly<{
@@ -29,7 +31,8 @@ export type Grant = Readonly<{
   access: "full" | "limited"; firstDay?: string; provisional?: boolean;
 }>;
 type Device = { status: "active"; identity: ActiveIdentity } | { status: "applicant"; identity: Applicant };
-type Snapshot = ({ status: "pending"; identity: Identity } | Device) & { approval: Approval; pairing?: PairState };
+type LocalState = { pairing?: PairState; tip?: string; retiring?: string[] };
+type Snapshot = ({ status: "pending"; identity: Identity } | Device) & LocalState & { approval: Approval };
 
 const utf8 = new TextEncoder();
 const random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
@@ -92,16 +95,42 @@ function transaction<T>(write: boolean, start: (tx: IDBTransaction) => IDBReques
   });
 }
 
+const queue = (scope: string[]) => IDBKeyRange.bound([...scope, "0".repeat(32)], [...scope, "f".repeat(32)]);
+const unchanged = (row: Row | undefined, previous: Row) =>
+  row?.snapshot === previous.snapshot && row.recoveryTip === previous.recoveryTip;
+
 // Never overwrite another tab's setup or recreate a vault deleted during an online attempt.
-function transact(origin: string, accountId: string, next?: Row, previous?: Row): Promise<Row | undefined> {
+function transact(origin: string, accountId: string, next?: Row, previous?: Row,
+    pending?: string[]): Promise<Row | undefined> {
   return transaction(!!next, tx => {
     const store = tx.objectStore("vaults"), key = [origin, accountId];
     const read = store.get(key);
     read.onsuccess = () => {
       if (!next) return;
       if (!previous) store.add(next, key);
-      else if (read.result?.snapshot === previous.snapshot) store.put(next, key);
-      else tx.abort();
+      else if (!unchanged(read.result, previous)) tx.abort();
+      else if (!pending) store.put(next, key);
+      else {
+        // Freeze exactly the encrypted attempts present at consent, including replacements.
+        const check = tx.objectStore("attempts").getAll(queue(previous.scope));
+        check.onsuccess = () => {
+          if (check.result.length !== pending.length || check.result.some((v, i) => v !== pending[i])) tx.abort();
+          else store.put(next, key);
+        };
+      }
+    };
+    return read;
+  });
+}
+
+async function erase(row: Row) {
+  await transaction(true, tx => {
+    const vaults = tx.objectStore("vaults"), id = [row.scope[0], row.scope[2]];
+    const read = vaults.get(id);
+    read.onsuccess = () => {
+      if (!unchanged(read.result, row)) return tx.abort();
+      tx.objectStore("attempts").delete(queue(row.scope));
+      vaults.delete(id);
     };
     return read;
   });
@@ -119,7 +148,7 @@ function attempts(row: Row, key: CryptoKey) {
       read.onsuccess = () => {
         try {
           current();
-          if (vault.result?.snapshot !== row.snapshot) return tx.abort();
+          if (!unchanged(vault.result, row)) return tx.abort();
           change?.(store, id, read.result);
         } catch {
           tx.abort();
@@ -130,8 +159,7 @@ function attempts(row: Row, key: CryptoKey) {
   }
   return {
     async pending() {
-      const range = IDBKeyRange.bound([...row.scope, "0".repeat(32)], [...row.scope, "f".repeat(32)]);
-      const keys = await transaction(false, tx => tx.objectStore("attempts").getAllKeys(range));
+      const keys = await transaction(false, tx => tx.objectStore("attempts").getAllKeys(queue(row.scope)));
       return keys.map(id => {
         const operation = Array.isArray(id) && id.length === row.scope.length + 1 && id.at(-1);
         if (typeof operation !== "string" || !/^[0-9a-f]{32}$/.test(operation)) throw Error("Invalid operation");
@@ -143,11 +171,22 @@ function attempts(row: Row, key: CryptoKey) {
       await access(operation, current, (store, id) => store.add(sealed, id));
     },
     async load(operation: string, current: () => void) {
-      const sealed = await access(operation, current);
+      let sealed = await access(operation, current);
       if (typeof sealed !== "string" || sealed.length > 280000) throw Error("Missing or invalid attempt");
       const data = await open(key, [...row.scope, operation], "attempt", sealed);
       return {
         data: new TextDecoder().decode(data),
+        async replace(data: string) {
+          const next = await seal(key, [...row.scope, operation], "attempt", utf8.encode(data));
+          await access(operation, current, (store, id, previous) => {
+            if (previous !== sealed) return store.transaction.abort();
+            store.put(next, id);
+          });
+          sealed = next;
+        },
+        async check() {
+          if (await access(operation, current) !== sealed) throw Error("Attempt changed");
+        },
         discard: () => access(operation, current, (store, id, previous) => {
           // A delayed reply must never delete a replacement with the same operation ID.
           if (previous !== sealed) return store.transaction.abort();
@@ -162,6 +201,16 @@ export async function hasVault(origin: string, accountId: string) {
   return !!await transact(origin, accountId);
 }
 
+// Recovery may run while the vault is locked. Record only the public digest as an
+// additional requirement for sync. It cannot replace the pin in the encrypted snapshot.
+export async function rememberRecovery(origin: string, root: string[], tips: string[]) {
+  const row = await transact(origin, root[4]);
+  if (!row || !same(row.scope.slice(0, 5), [origin, ...root.slice(3, 7)])) return;
+  if (row.recoveryTip && !tips.includes(row.recoveryTip)) throw Error("Missing a verified removal");
+  if (tips.length > 1 && row.recoveryTip !== tips.at(-1))
+    await transact(origin, root[4], { ...row, recoveryTip: tips.at(-1) }, row);
+}
+
 export async function storePending(origin: string, identity: Identity, approvalKey: string,
     passphrase: string, argon: Argon2id, checkCurrent: () => void) {
   await verifyIdentity(identity);
@@ -169,12 +218,12 @@ export async function storePending(origin: string, identity: Identity, approvalK
 }
 
 export async function storeApplicant(origin: string, enrollment: Enrollment,
-    passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row) {
+    passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row, tip?: string) {
   const { identity, approvalKey } = await newApplicant(enrollment);
-  await storeDevice(origin, { status: "applicant", identity }, approvalKey, passphrase, argon, checkCurrent, previous);
+  await storeDevice(origin, { status: "applicant", identity, tip }, approvalKey, passphrase, argon, checkCurrent, previous);
 }
 
-async function storeDevice(origin: string, device: Device | { status: "pending"; identity: Identity },
+async function storeDevice(origin: string, device: (Device & { tip?: string }) | { status: "pending"; identity: Identity },
     approvalKey: string, passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row) {
   if (passphrase.length < 15 || passphrase.length > 1024 || /[\ud800-\udfff]/u.test(passphrase))
     throw Error("Choose a long local passphrase");
@@ -194,7 +243,9 @@ async function storeDevice(origin: string, device: Device | { status: "pending";
   const pending: Snapshot = { ...device, approval };
   const snapshot = await seal(key, scope, "snapshot", utf8.encode(JSON.stringify(pending)));
   checkCurrent();
-  await transact(origin, scope[2], { version: 1, scope, salt, wrapped, snapshot }, previous);
+  const row: Row = { version: 1, scope, salt, wrapped, snapshot };
+  if (previous?.recoveryTip) row.recoveryTip = previous.recoveryTip;
+  await transact(origin, scope[2], row, previous);
   checkCurrent();
 }
 
@@ -223,10 +274,11 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
   if (scope.some((value, i) => value !== expected[i])) throw Error("Invalid vault binding");
   const grant: Grant = Object.freeze({ instanceId: scope[1], accountId, history: scope[3],
     generation: scope[4], enrollment: scope[5], access: "full" });
-  function unlocked(device: Device & { approval: Approval; pairing?: PairState }, initial: Row) {
+  function unlocked(device: Device & LocalState & { approval: Approval }, initial: Row) {
     let latest = initial;
     return {
       status: "active" as const,
+      retiring: !!device.retiring,
       connect(session: ReturnType<typeof createSession>, hpke: Hpke, current: () => void) {
         if (session.origin !== origin) throw Error("Wrong service");
         const { identity, approval } = device;
@@ -241,18 +293,67 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
             scalar.fill(0);
           }
         }
-        const controller = pairing(identity, session, hpke, current, approvalKey, device.pairing, async state => {
-          const bytes = utf8.encode(JSON.stringify({ ...device, pairing: state }));
-          const snapshot = await seal(key, scope, "snapshot", bytes).finally(() => bytes.fill(0));
-          if (snapshot.length > 300000) throw Error("Pairing state too large");
-          const next = { ...latest, snapshot };
+        function available() {
           current();
-          await transact(origin, accountId, next, latest);
+          if (device.retiring) throw Error("Finish removing this device");
+        }
+        async function guard(tips?: string[]) {
+          const row = await transact(origin, accountId);
+          current();
+          if (!unchanged(row, latest) || (tips && device.tip && device.tip !== tips.at(-1)))
+            throw Error("Unlock the updated vault");
+        }
+        async function persist(change: LocalState, pending?: string[]) {
+          const previous = latest;
+          const bytes = utf8.encode(JSON.stringify({ ...device, ...change }));
+          const snapshot = await seal(key, scope, "snapshot", bytes).finally(() => bytes.fill(0));
+          if (snapshot.length > 300000) throw Error("Vault state too large");
+          const next = { ...previous, snapshot };
+          current();
+          await transact(origin, accountId, next, previous, pending);
+          Object.assign(device, change);
           latest = next;
-        });
-        const authorized = () => device.status === "active" ? grant : controller.grant();
+        }
+        const changes = revocations(identity, session, approvalKey, guard, () => device.tip,
+          tip => persist({ tip }), latest.recoveryTip);
+        const controller = pairing(identity, session, hpke, available, approvalKey, device.pairing,
+          pairing => persist({ pairing }), changes.sync, guard);
+        const authorized = () => {
+          available();
+          return device.status === "active" ? grant : controller.grant();
+        };
+        let preview: string[] | undefined;
         return {
-          accountId, controller,
+          accountId, controller, changes, available,
+          async retirement() {
+            authorized();
+            const needsRecovery = await changes.retirement();
+            // Read the displayed operations and their encrypted bytes in one transaction.
+            const pending: string[] = [];
+            preview = await transaction(false, tx => {
+              const store = tx.objectStore("attempts"), keys = store.getAllKeys(queue(scope));
+              keys.onsuccess = () => {
+                for (const id of keys.result) {
+                  if (!Array.isArray(id) || typeof id.at(-1) !== "string") return tx.abort();
+                  pending.push(id.at(-1) as string);
+                }
+              };
+              return store.getAll(queue(scope));
+            });
+            available();
+            return { pending, needsRecovery, warning: needsRecovery
+              ? "Removing this device can leave you without access to history. Verify your saved content key."
+              : "Removing this device deletes its local keys and any unsent edits." };
+          },
+          async retire(secret: string, document: RecoveryDocument | undefined, discard: boolean) {
+            const intent = device.retiring, consent = preview;
+            if (!intent) {
+              authorized();
+              if (!consent || (consent.length && discard !== true)) throw Error("Review and confirm unsent edits");
+            }
+            await changes.retire(secret, document, intent, row => persist({ retiring: row }, intent ? undefined : consent));
+            await erase(latest);
+          },
           async resetPassword(secret: string, password: string) {
             const actor = authorized().enrollment;
             const { root } = identity.enrollment;
@@ -276,12 +377,13 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           async renew(secret: string) {
             await controller.canReplace();
             await approvalKey(secret);
-            await storeApplicant(origin, identity.enrollment, secret, argon, current, latest);
+            await storeApplicant(origin, identity.enrollment, secret, argon, current, latest, device.tip);
           },
           grant: authorized,
           writer() {
+            available();
             if (device.status !== "active") throw Error("First writer required");
-            return createWriter(device.identity, attempts(latest, key));
+            return createWriter(device.identity, attempts(latest, key), device.tip);
           },
         };
       },

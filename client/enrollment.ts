@@ -4,10 +4,12 @@ import type { Hpke, RecoveryDocument } from "./revision.js";
 import { changeAccess } from "./device-access.js";
 import type { AccessChange } from "./device-access.js";
 import type { createSession } from "./session.js";
-import { hasVault, storeApplicant, storePending, unlockVault } from "./vault.js";
+import { hasVault, rememberRecovery, storeApplicant, storePending, unlockVault } from "./vault.js";
 import type { Argon2id, Grant } from "./vault.js";
 import type { Enrollment } from "./exchange.js";
 import { hash } from "./exchange.js";
+import { revokeWithRecovery } from "./revocation.js";
+import type { Recovery } from "./revocation.js";
 
 type Unlocked = Extract<Awaited<ReturnType<typeof unlockVault>>, { status: "active" }>;
 
@@ -44,6 +46,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
   function authorized(accountId: string) {
     if (!active || active.accountId !== accountId || !session.allowsLocal(accountId))
       throw Error("Recording locked");
+    active.available();
     const start = epoch;
     return { ...active, check: () => current(start, accountId) };
   }
@@ -118,6 +121,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const vault = await unlockVault(origin, accountId, passphrase, argon);
       current(start, accountId);
       if (vault.status !== "active") throw Error("Finish activation online");
+      if (vault.retiring) throw Error("Resume device removal");
       active = vault.connect(session, hpke, () => current(start, accountId));
     },
     async resetWithDevice(accountId: string, passphrase: string, password: string) {
@@ -138,6 +142,31 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     },
     pairing(accountId: string) {
       return authorized(accountId).controller;
+    },
+    revocations(accountId: string) {
+      return authorized(accountId).changes.review();
+    },
+    async revoke(accountId: string, target: string, proof: string | Recovery) {
+      if (typeof proof === "string" || active?.accountId === accountId)
+        return authorized(accountId).changes.remove(target, structuredClone(proof));
+      const start = epoch;
+      return revokeWithRecovery(session, accountId, target, structuredClone(proof),
+        () => current(start, accountId), (root, tips) => rememberRecovery(origin, root, tips));
+    },
+    retirement(accountId: string) {
+      return authorized(accountId).retirement();
+    },
+    retire(accountId: string, secret: string, options: { discard: boolean; document?: RecoveryDocument }) {
+      return authorized(accountId).retire(secret, structuredClone(options.document), options.discard);
+    },
+    async resumeRetirement(accountId: string, secret: string, document?: RecoveryDocument) {
+      lockTabs(accountId);
+      const start = epoch;
+      const vault = await unlockVault(origin, accountId, secret, argon);
+      current(start, accountId);
+      if (vault.status !== "active" || !vault.retiring) throw Error("No device removal to resume");
+      const device = vault.connect(session, hpke, () => current(start, accountId));
+      await device.retire(secret, structuredClone(document), false);
     },
     async changeDeviceAccess(accountId: string, action: AccessChange, target: string,
         proof?: string | { enrollment: Enrollment; document: RecoveryDocument }) {
@@ -169,8 +198,10 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       return operations;
     },
     async commitRevision(accountId: string, operation: string) {
-      const { writer, check } = authorized(accountId);
-      return writer().commit(hpke, session, operation, check);
+      const { writer, changes, check } = authorized(accountId);
+      const tips = await changes.sync();
+      check();
+      return writer().commit(hpke, session, operation, check, tips);
     },
   };
 }

@@ -356,6 +356,31 @@ Run the three [enrollment checks](#first-enrollment) and the
   traffic, local storage, database rows and logs for unexpected secrets.
   See [service limits](../architecture/security-architecture.md#password-reset).
 
+## Permanent device removal
+
+Run `node tests/devices/check_revision.mjs`, `node tests/devices/check_delivery.mjs`,
+the three [enrollment checks](#first-enrollment) and the [recovery variant](#limited-pairing).
+Use only synthetic accounts. See [B7 scope and limits](../architecture/security-architecture.md#permanent-device-removal).
+
+- The direct checks verify signed grants, each changed field, historical
+  receipts, an invalid successor and stale confirmations.
+- The [browser checks](../../tests/postgres/sessions/revocation-browser.mjs)
+  hide a change and give the old reader a usable copy. Interrupt the
+  durable update before confirming. Reopen offline and replay the old
+  state. Expect no upload. Interrupt replacement of the queued attempt
+  and lose the next reply. Check one operation, fresh ciphertext and
+  rejection of every new copy by the old reader.
+- Review the queue and try to retire after adding another edit. Verify a
+  new review, explicit consent and the saved content key are required.
+  Interrupt dispatch, sign-out and local deletion. Check the other
+  account's encrypted queue byte for byte. When remote removal wins,
+  preserve local work across restart and reject device password reset.
+- The [service checks](../../tests/postgres/sessions/revocations.mjs)
+  serialize two removals during a worker retry. Reject a stale parent,
+  a preexisting return proof and a limited device revoking a full reader.
+  Check confirmation scope, both last-device rules, session invalidation
+  and the revoked writer. Compare access, grants and copies after restore.
+
 ## PostgreSQL isolation experiment
 
 With Docker running and a local `postgres:18-alpine` or `postgres:17-alpine`

@@ -36,9 +36,10 @@ async function checkEphemeral(root: string[], point: string) {
   await subtle.importKey("raw", unhex(point), { name: "ECDH", namedCurve: "P-256" }, false, []);
 }
 
-// In the first full grant the signed root is the only membership tip.
-async function headers(root: string[]) {
-  const scope = [...root.slice(3, 8), await digest(encode(root))];
+// Historical receipts keep their signed tip. Dispatch separately requires the latest verified one.
+async function headers(root: string[], tip?: string) {
+  check(tip === undefined || (typeof tip === "string" && /^[0-9a-f]{64}$/.test(tip)));
+  const scope = [...root.slice(3, 8), tip ?? await digest(encode(root))];
   const prefix = (purpose: string) => ["mood-observer", "1", purpose, ...scope];
   return {
     record: (operation: string, attempt: string) => [...prefix("revision"), operation, attempt, ""],
@@ -49,11 +50,11 @@ async function headers(root: string[]) {
 }
 
 export async function prepareRevision(hpke: Hpke, identity: ActiveIdentity, operation: string,
-    intent: string): Promise<Revision> {
+    intent: string, tip?: string): Promise<Revision> {
   check(validId(operation) && typeof intent === "string" && intent.length > 0 && intent.length <= 65536 &&
     !/[\ud800-\udfff]/u.test(intent));
   const { recordKey } = await verifyActiveIdentity(identity);
-  const header = await headers(identity.enrollment.root);
+  const header = await headers(identity.enrollment.root, tip);
   const record = [...header.record(operation, hex(random(16))), hex(random(12))];
   const raw = random(32), clear = utf8.encode(intent);
   try {
@@ -85,7 +86,7 @@ export async function prepareRevision(hpke: Hpke, identity: ActiveIdentity, oper
 export async function proveRevision(identity: ActiveIdentity, revision: Revision, challenge: string) {
   check(typeof challenge === "string" && /^[0-9a-f]{64}$/.test(challenge));
   const { serviceKey } = await verifyActiveIdentity(identity);
-  const header = await headers(identity.enrollment.root);
+  const header = await headers(identity.enrollment.root, revision.record[8]);
   const request = await digest(encode([revision.record, revision.device, revision.recovery]));
   return sign(serviceKey, encode(header.commit(challenge, request)));
 }
@@ -105,7 +106,7 @@ export async function verifyRecord(root: string[], writer: CryptoKey, operation:
     typeof record[12] === "string" && /^[0-9a-f]{24}$/.test(record[12]) && typeof record[13] === "string" &&
     record[13].length >= 34 && record[13].length <= 2 * (65536 + 16) &&
     record[13].length % 2 === 0 && !/[^0-9a-f]/.test(record[13]));
-  const header = await headers(root);
+  const header = await headers(root, record[8]);
   const receipt = await digest(await verifySigned(writer, record, header.record(operation, record[10])));
 
   async function verifyCopy(fields: string[], purpose: Purpose) {
