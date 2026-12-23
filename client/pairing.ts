@@ -31,7 +31,8 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
     current: () => void, approveKey: (passphrase: string) => Promise<CryptoKey>,
     initial: PairState | undefined, persist: (state: PairState) => Promise<void>,
     sync: (fields: string[], request?: string[]) => Promise<Verified>, guard: (tips: string[]) => Promise<void>,
-    boundary: (approval: string[]) => Promise<string | undefined>) {
+    boundary: (approval: string[]) => Promise<string | undefined>,
+    calendar: () => Pick<Configuration, "zone" | "calendar"> | undefined) {
   const { enrollment } = identity;
   const { root } = enrollment;
   const applicant = "request" in identity ? identity : undefined;
@@ -154,12 +155,11 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
     return { revision: { record, device }, author: chain && { chain, firstDay: await boundary(chain[1]) } };
   }
 
-  async function deliver(source: string | Revision, document?: RecoveryDocument,
-      snapshot?: Awaited<ReturnType<typeof refresh>>) {
+  async function deliver(source: string | Revision, document?: RecoveryDocument) {
     const operation = typeof source === "string" ? source : source.record[9];
     const pending = known().pendingCopy;
     if (pending && pending.operation !== operation) throw Error("Resume pending delivery first");
-    const { request, grant, active, copies } = snapshot ?? await refresh();
+    const { request, grant, active, copies } = await refresh();
     const delivery = { enrollment, request, grant, firstDay: active.firstDay };
     const authority = document && await recoveryAuthorization(document, enrollment);
     const { revision, author } = typeof source === "string" ? await sourceRevision(request, operation)
@@ -202,15 +202,6 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       for (const copy of saved.copies) edits.push(await receive(saved, copy));
       return edits;
     }),
-    share: action(async (operations: string[]) => {
-      check(!!peer);
-      if (!state?.configuration || !operations.length) return;
-      if (state.pendingCopy) await deliver(state.pendingCopy.operation);
-      // Reuse the verified copy list for this pass. Each key release still
-      // checks the live grant, revocations and the local vault before sending.
-      const snapshot = await refresh();
-      for (const operation of operations) await deliver(operation, undefined, snapshot);
-    }),
     receipt: action(async (operation: string) => {
       check(!!applicant && !!known().active);
       const { rows } = await send([...prefix(known().request, "pair-receipt"), operation]);
@@ -245,8 +236,11 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       return request;
     }),
     offer: action(async (candidate: string[], settings: Configuration) => {
-      check(!!peer && (!state || (!state.active && !state.configuration && Number(state.request[9]) <= Date.now())));
+      check(!!peer && (!state || (state.active && !state.pendingCopy && !state.pendingUpgrade) ||
+        (!state.active && !state.configuration && Number(state.request[9]) <= Date.now())));
       const request = [...candidate], configuration = structuredClone(settings);
+      const current = calendar();
+      if (current) Object.assign(configuration, { zone: current.zone, calendar: current.calendar });
       await verifyRequest(root, request);
       unexpired(request);
       const { rows } = await send(prefix(request, "pair-inspect"));
@@ -290,6 +284,8 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
     approve: action(async (passphrase: string) => {
       const { request, snapshot, offer, expected, answer, approval } = known();
       check(!!peer && !!snapshot && !!answer);
+      const current = calendar();
+      check(!current || current.calendar === snapshot.configuration.calendar && current.zone === snapshot.configuration.zone);
       const committed = await read();
       if (committed.approval) {
         check(!!approval);

@@ -4,6 +4,7 @@ import { recipient } from "./pairing-browser.mjs";
 import { checkBrowserRecovery } from "./recovery-browser.mjs";
 import { checkBrowserConflicts } from "./conflicts-browser.mjs";
 import { checkBrowserSync } from "./sync-browser.mjs";
+import { checkBrowserCalendar } from "./calendar-browser.mjs";
 import { retained } from "./revision-browser.mjs";
 
 const json = JSON.stringify;
@@ -324,6 +325,9 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
   await restart();
   await checkBrowserSync({ browser, applicant, sql, attempts, rows, local, lose, enroll, connect, queue, abortWrite,
     scan, foreign: other.account });
+  await restart();
+  await checkBrowserCalendar({ browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll,
+    connect, vault, inspect, scan, abortWrite });
   scan();
   // Restore the two-account service fixture after inspecting all disposable rows.
   sql(`DELETE FROM mood.local_accounts WHERE account_id IN ('${account}', '${other.account}')`);

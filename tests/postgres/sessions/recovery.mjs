@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { matchKey, sign } from "../../../client/identity.ts";
-import { recoverWriter, recoveryAuthorization, proveRevision } from "../../devices/revision-client.mjs";
+import { prepareRevision, recoverWriter, recoveryAuthorization, proveRevision } from "../../devices/revision-client.mjs";
+import * as hpke from "../../interop/web/hpke.mjs";
 import { deviceReset, rejectReset } from "./resets.mjs";
 import { checkConflicts } from "./conflicts.mjs";
 
@@ -123,6 +124,11 @@ export async function checkRecovery({ request, login, sql, remember, restore, pe
     [...profile, "sync", ...next.slice(3, 8), hash(next), syncChallenge]);
   const synced = await send("/sync", { challenge: syncChallenge, proof: syncProof }, 200, current);
   assert.ok(isDeepStrictEqual(synced, { revisions: [] }));
+  const previous = await prepareRevision(hpke, active, randomBytes(16).toString("hex"),
+    pairing.stored.intent, undefined, undefined, pairing.stored.revision.record[9]);
+  const freshChallenge = await nonce(current);
+  await send("/revisions", { ...previous, challenge: freshChallenge,
+    proof: await proveRevision(active, previous, freshChallenge) }, 409, current);
   const oldChallenge = await nonce(current);
   await send("/revisions", { ...revision, challenge: oldChallenge,
     proof: await proveRevision(pending.identity, revision, oldChallenge) }, 400, current);
@@ -142,6 +148,8 @@ export async function checkRecovery({ request, login, sql, remember, restore, pe
     SELECT to_jsonb(d) FROM mood.device_access d ORDER BY account_id`, "mood_migration", name));
   assert.ok(original === history("recovered") && durable("first") === durable("recovered"));
   for (const name of ["first", "recovered"]) {
+    assert.equal(sql(`SELECT count(*) FROM mood.delivery_messages WHERE account_id = '${account}'`,
+      "mood_migration", name), "0");
     const visible = sql(`SELECT account_id FROM mood.history_transitions;
       BEGIN; SET LOCAL app.account_id = '${other}'; SELECT account_id FROM mood.history_transitions; COMMIT;
       BEGIN; SET LOCAL app.account_id = '${account}'; SELECT account_id FROM mood.history_transitions; COMMIT;

@@ -30,7 +30,7 @@ export function createSession(origin: string) {
   type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment" |
     "/revision-challenge" | "/revisions" | "/sync" | "/pairing" | "/pairing-root" | "/devices" | "/device-access" |
     "/reset-challenge" | "/reset-code" | "/reset-device" | "/recovery-code" | "/revocations" |
-    "/recovery-state" | "/recovery-read" | "/recovery-commit";
+    "/recovery-state" | "/recovery-read" | "/recovery-commit" | "/relay";
 
   function requireAccount(accountId: string) {
     if (!session || session.locked || session.accountId !== accountId) throw Error("Sign in first");
@@ -194,6 +194,15 @@ export function createSession(origin: string) {
       requireAccount(accountId);
       if (!Array.isArray(data?.revisions)) throw Error("Invalid sync response");
       return data.revisions;
+    },
+    async relay(accountId: string, fields: string[], challenge: string, proof: string): Promise<string[][]> {
+      requireAccount(accountId);
+      const result = (await request("/relay", { fields, challenge, proof }))?.result;
+      requireAccount(accountId);
+      if (!Array.isArray(result) || result.length > (fields[2] === "inbox" ? 16 : 0) ||
+          !result.every(row => Array.isArray(row) && row.length === 17 &&
+            row.every(value => typeof value === "string"))) throw Error("Invalid relay response");
+      return result;
     },
     devices,
     async recoveryState(accountId: string) {

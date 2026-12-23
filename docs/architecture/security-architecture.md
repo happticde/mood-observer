@@ -380,7 +380,8 @@ screen comparison. The caller supplies the current configuration and
 source operation IDs. This slice handles synthetic creations, one pending
 delivery at a time and one paired reader per browser controller.
 [C2](#alternating-writers-and-confirmed-import) adds the return path for
-records from that device. Bulk delivery and configuration changes remain open.
+records from that device. [C3](#calendar-and-delayed-delivery) adds
+batched delivery and versioned zone changes.
 The [protocol](security-protocol.md#interrupted-enrollment) remains a proposal.
 
 ### A new phone at noon
@@ -830,10 +831,11 @@ After pairing, either browser can record offline. The signed-in, unlocked
 page calls [`syncBreaks`](../../client/sync.ts) in the foreground. Each
 client can finish its turn while the other browser is closed.
 
-- **First device to paired device.** Upload pending creations before undo
-  markers. Use the [verified pairing](#limited-pairing-and-a-separate-upgrade)
-  to deliver a key for each eligible revision. Check the current grant and
-  removals again before dispatch. Resume an interrupted copy first.
+- **First device to paired device.** Upload parents before their changes.
+  Use the [verified pairing](#limited-pairing-and-a-separate-upgrade)
+  for individual copies and the [encrypted relay](#calendar-and-delayed-delivery)
+  for foreground catch-up. Check the current grant and removals again
+  before dispatch.
 - **Paired device to first device.** A paired writer signs its own
   enrollment ID and the digest of the approval or upgrade used for the edit.
   For these creations the digest occupies the field left empty by the first
@@ -869,14 +871,77 @@ with their original IDs. Commit the new local records and pending attempts
 together. Repeating confirmation skips identical records already present.
 
 The [checks](../agents/dev-env.md#alternating-writers-and-confirmed-import)
-exercise the browser controller and a disposable service. This slice uses
-the experimental encryption provider and a single configured pairing at
-a time. It reads a full set of available copies. A relay can withhold data.
-General transfers across multiple surviving peers, calendar changes and
-provisional gaps belong to [C3](implementation-plan.md#c3). The recovery
+exercise the browser controller and a disposable service. The recovery
 archive authenticates a paired author's grant and removal history. It
 lacks the original device's local day binding for an independent date
 check. Repeat on Android and review these limits before release.
+
+## Calendar and delayed delivery
+
+[C3](implementation-plan.md#c3) exercises [the offline journey](../product/user-journeys.md#record-offline-during-a-time-zone-change)
+with synthetic breaks. The first device can change the account zone.
+It sends the new zone, version and random calendar reference inside a
+signed, encrypted summary. Other devices apply a later verified version
+to future captures. They retain the original approval day. Capture takes
+the displayed calendar before entering the local write queue. A concurrent
+update cannot silently change the day. The [recording page](../../client/capture.ts)
+offers an explicit move when permitted.
+
+### A change to an existing break
+
+Each move or undo has its own operation ID. The signed attempt appends
+the expected parent's 16-byte ID to its random 16 bytes. The encrypted
+intent names the same parent. The [service](../../server/sessions/Revisions.cs)
+checks the account, history and generation. A [unique index](../../server/migrations/014_revision_parents.sql)
+allows one successor. A stale write gets a conflict without another
+writer's receipt. Earlier undo records keep their encrypted target.
+Retrying a pending earlier undo binds that target to a fresh attempt.
+The service cannot infer parents for previously committed undos.
+
+The [local log](../../client/offline.ts) checks ancestry and the source
+day before applying a change. Check the writer's original grant on both
+days. Hold a stale local sibling for review. A full reader applies
+[both visibility rules](#calendar-and-write-authority) for the recipient.
+An arrival includes just the new day, calendar reference and operation.
+A withdrawal refers to the last visible version on its visible day.
+Neither exposes the hidden day or its key. A full upgrade requires the
+matching complete move before closing the gap. A previously shared copy
+cannot be recalled.
+
+### Interrupted transfer
+
+The first device keeps the approval days in its encrypted vault across
+successive comparisons. It can pass these bindings to a verified full
+reader. That reader can supply missing history while the first device
+is offline. A limited reader can ask for specific missing operations.
+The supplier independently checks the current grant and filters its
+committed records. It never uses the request as authority.
+
+The [controller](../../client/transfer.ts) sends up to 64 references
+per summary page and 16 edits per batch. For this prototype it re-encrypts
+eligible views for the specific grant. The full reader attests to the
+contents with its record signature. [Individual key delivery](#limited-pairing-and-a-separate-upgrade)
+remains separate and refuses moves. Each [envelope](../../client/envelope.ts)
+uses a fresh content key, an addressed key copy and a signed membership
+reference. [POST /relay](../../server/sessions/Relay.cs) checks a fresh
+session challenge, generation, device availability and current recipient
+grant. The [inbox](../../server/migrations/015_delivery_relay.sql) is
+scoped by account, device and grant. The service sees these identifiers,
+parent links on mutations, timing, sizes and positions.
+
+The recipient combines known requirements across summaries. It commits
+the verified calendar, records, waiting children, missing IDs and position
+together. A shorter summary or an empty inbox cannot close a known gap.
+The provisional label covers the entire break list. Daily scoring belongs
+to v0.2.0.
+
+The [checks](../agents/dev-env.md#calendar-and-delayed-delivery) exercise
+foreground browser controllers with an experimental encryption provider.
+Only a full reader with the approval binding can attest to a hidden move.
+Recipients rely on that attestation. A relay can withhold evidence.
+Changed histories can repeat earlier batches. The local log is read in
+full and pending references must fit the encrypted vault. Inbox retention,
+larger histories, Android and independent security review remain open.
 
 ## Recovery and continuity
 

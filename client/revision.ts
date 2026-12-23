@@ -68,7 +68,7 @@ async function localAuthor(identity: Author) {
 
 // The vault has verified the whole exchange. Bind each attempt to its signed
 // grant so a later upgrade cannot widen the rights on a committed write.
-async function grantDigest(root: string[], request?: string[], grant?: string[]) {
+export async function grantDigest(root: string[], request?: string[], grant?: string[]) {
   if (!request) {
     check(grant === undefined);
     return "";
@@ -84,14 +84,17 @@ async function grantDigest(root: string[], request?: string[], grant?: string[])
 }
 
 export async function prepareRevision(hpke: Hpke, identity: Author, operation: string,
-    intent: string, tip?: string, grant?: string[]): Promise<Revision> {
+    intent: string, tip?: string, grant?: string[], parent?: string): Promise<Revision> {
   check(validId(operation) && typeof intent === "string" && intent.length > 0 && intent.length <= 65536 &&
     !/[\ud800-\udfff]/u.test(intent));
   const { recordKey, request } = await localAuthor(identity);
   const { root } = identity.enrollment;
   const header = await headers(root, tip, request);
   const reference = await grantDigest(root, request, grant);
-  const record = [...header.record(operation, hex(random(16)), reference), hex(random(12))];
+  // The optional second half is the opaque operation this edit replaces.
+  // Both halves are authenticated by the record signature and the payload.
+  check(parent === undefined || validId(parent) && parent !== operation);
+  const record = [...header.record(operation, hex(random(16)) + (parent ?? ""), reference), hex(random(12))];
   const raw = random(32), clear = utf8.encode(intent);
   try {
     check(clear.length <= 65536);
@@ -146,7 +149,9 @@ async function verifySigned(writer: CryptoKey, fields: string[], expected: strin
 
 export async function verifyRecord(root: string[], writer: CryptoKey, operation: string, record: string[],
     request?: string[]) {
-  check(validId(operation) && Array.isArray(record) && record.length === 15 && validId(record[10]) &&
+  check(validId(operation) && Array.isArray(record) && record.length === 15 &&
+    typeof record[10] === "string" && /^[0-9a-f]{32}([0-9a-f]{32})?$/.test(record[10]) &&
+    record[10].slice(32) !== operation &&
     typeof record[12] === "string" && /^[0-9a-f]{24}$/.test(record[12]) && typeof record[13] === "string" &&
     record[13].length >= 34 && record[13].length <= 2 * (65536 + 16) &&
     record[13].length % 2 === 0 && !/[^0-9a-f]/.test(record[13]));

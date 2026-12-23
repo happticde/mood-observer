@@ -27,7 +27,8 @@ button:hover { background: #d7e6f4; }
 button:disabled { opacity: .6; cursor: wait; }
 :focus-visible { outline: 3px solid #903b74; outline-offset: 3px; }
 ul { padding: 0; font-variant-numeric: tabular-nums; }
-li { padding: .5rem 0; border-top: 1px solid var(--rule); }
+li { padding: .5rem 0; border-top: 1px solid var(--rule); flex-wrap: wrap; }
+#delivery:empty { display: none; }
 p, footer { font-size: .93rem; color: #41576b; }
 #message { margin: 1.5rem 0 .6rem; color: var(--accent); font-weight: 600; }
 #message[role=alert] { color: #98324f; }

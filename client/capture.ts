@@ -58,6 +58,7 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
     account = undefined;
     entries.replaceChildren();
     pending.textContent = "";
+    element("delivery").textContent = "";
     capture.hidden = true;
     form.reset();
     form.hidden = submit.disabled = record.disabled = false;
@@ -83,19 +84,29 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
   void storage();
 
   async function render(id: string, start: number) {
-    const { active, pending: count } = await setup.localBreaks(id);
+    const { active, pending: count, provisional, conflicts } = await setup.localBreaks(id);
     if (start !== generation) return;
     pending.textContent = String(count);
+    element("delivery").textContent = [
+      provisional ? "Provisional list. Some history may still be missing." : "",
+      conflicts.length ? "An entry changed elsewhere. A pending edit needs review." : "",
+    ].filter(Boolean).join(" ");
     element("empty").hidden = active.length !== 0;
-    entries.replaceChildren(...active.map(({ at, day, zone, operation }) => {
+    entries.replaceChildren(...active.map(({ at, day, zone, operation, correction, restricted }) => {
       const row = document.createElement("li"), button = document.createElement("button");
       row.dataset.operation = operation;
-      const time = new Date(at).toLocaleTimeString(undefined, { timeZone: zone });
-      row.textContent = day + " · " + time;
+      const time = at && new Date(at).toLocaleTimeString(undefined, { timeZone: zone });
+      row.textContent = time ? day + " · " + time : day;
       button.textContent = "Undo";
-      button.setAttribute("aria-label", "Undo break on " + day + " at " + time);
+      button.setAttribute("aria-label", "Undo break on " + day + (time ? " at " + time : ""));
       button.onclick = () => { if (start === generation) void save(operation); };
       row.append(button);
+      if (correction) {
+        const move = document.createElement("button");
+        move.textContent = "Move to " + correction;
+        move.onclick = () => { if (start === generation) void save(operation, correction); };
+        row.append(move);
+      } else if (restricted) row.append("Request earlier history before moving this break.");
       return row;
     }));
   }
@@ -126,7 +137,7 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
     }
   };
 
-  async function save(target?: string) {
+  async function save(target?: string, correction?: string) {
     checkIdle();
     if (!account || record.disabled) return;
     const start = generation, id = account;
@@ -134,11 +145,12 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
     show("Saving…");
     let committed = false;
     try {
-      if (target) await setup.undoBreak(id, target);
+      if (target && correction) await setup.moveBreak(id, target, correction);
+      else if (target) await setup.undoBreak(id, target);
       else await setup.recordBreak(id, calendar);
       committed = true;
       await render(id, start);
-      if (start === generation) show(target ? "Undone locally · Pending sync" : "Saved locally · Pending sync");
+      if (start === generation) show(target && !correction ? "Undone locally · Pending sync" : "Saved locally · Pending sync");
     } catch (error) {
       if (start !== generation) return;
       if (committed) {
@@ -146,6 +158,8 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
         show("Saved locally. Unlock again to reload the list.", true);
       } else if (error instanceof DOMException && error.name === "QuotaExceededError") {
         show("Storage full. Free space without clearing this site and try again.", true);
+      } else if (error instanceof Error && error.message === "Outside the verified history grant") {
+        show("This day is outside your access. Request earlier history before recording.", true);
       } else show("Save failed. Check local storage and try again.", true);
     } finally {
       if (start === generation) record.disabled = false;

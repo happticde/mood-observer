@@ -55,6 +55,29 @@ async function interrupt(reason) {
   }
 }
 
+// Start an offline capture and a zone change on the same unlocked device.
+// The tap keeps the day that was displayed when the user made it.
+async function changeCalendar(api, { accountId, passphrase }) {
+  const [{ createEnrollment }, { createSession }, hpke] = await Promise.all(
+    ["/enrollment.js", "/session.js", "/hpke.js"].map(path => import(location.origin + path)));
+  const argon = input => hashwasm.argon2id({ ...input, outputType: "binary" });
+  const setup = createEnrollment(createSession(api), argon, hpke);
+  const Clock = Date;
+  try {
+    await setup.unlock(accountId, passphrase);
+    window.Date = class extends Clock {
+      constructor(...args) { super(...(args.length ? args : ["2026-03-31T22:30:00Z"])); }
+    };
+    const saved = setup.recordBreak(accountId, { zone: "Europe/Berlin", calendar: "zone-1" });
+    window.Date = Clock;
+    await Promise.all([saved, setup.changeZone(accountId, "America/New_York")]);
+    return await saved;
+  } finally {
+    window.Date = Clock;
+    setup.close();
+  }
+}
+
 function controls(evaluate, target = "window") {
   const element = id => `${target}.document.querySelector("#${id}")`;
   const click = id => evaluate(`${element(id)}.click()`);
@@ -237,6 +260,21 @@ export async function checkOffline({ profile, origin, api, accounts, assets, ver
     await ui.click("lock");
     await ui.locked();
     assert.ok(json(await inspect(evaluate, 3, 1)) === json(both));
+    const captured = await evaluate(`(${changeCalendar})(...${json([api, a])})`);
+    await ui.unlock(a);
+    await ui.check(2, 4);
+    const selector = `#entries li[data-operation="${captured}"]`;
+    assert.ok(await evaluate(`document.querySelector('${selector}').textContent.startsWith("2026-04-01") &&
+      document.querySelector('${selector} button:last-child').textContent === "Move to 2026-03-31"`));
+    await evaluate(`document.querySelector('${selector} button:last-child').click()`);
+    await ui.check(2, 5);
+    await ui.click("lock");
+    await ui.unlock(a);
+    assert.ok(!(await ui.entries()).includes(captured) &&
+      await evaluate('document.querySelector("#entries").textContent.includes("2026-03-31")'));
+    await ui.click("lock");
+    await inspect(evaluate, 5, 1);
+    console.log("Concurrent zone change, explicit day correction and offline reopen passed.");
     await page("Storage.clearDataForOrigin", { origin, storageTypes: "indexeddb" });
     await ui.unlock(a, "Unlock failed");
     console.log("Offline restarts, targeted undo, failed saves, tab isolation, static cache and eviction passed.");

@@ -19,7 +19,7 @@ async function checkDatabase(sql, name, writers) {
   const rows = sql(`SELECT account_id, encode(history_id, 'hex'), encode(operation_id, 'hex'), encode(r.receipt, 'hex'),
       convert_from(record, 'UTF8'), convert_from(device, 'UTF8'), convert_from(recovery, 'UTF8'),
       convert_from(root, 'UTF8'), encode(signature, 'hex'), encode(package, 'hex'), encode(proof, 'hex'),
-      convert_from(recipient, 'UTF8')
+      convert_from(recipient, 'UTF8'), encode(parent_id, 'hex')
     FROM mood.revisions r JOIN mood.first_enrollments USING (account_id)`, "mood_migration", name).split("\n");
   assert.equal(rows.length, writers.length);
   for (const { revision, enrollment, document, intent, grant } of writers) {
@@ -27,7 +27,8 @@ async function checkDatabase(sql, name, writers) {
     const operation = revision.record[9];
     const row = rows.find(value => value.startsWith([root[4], root[5], operation, ""].join("|")));
     const expected = [root[4], root[5], operation, receipt(revision)[0], json(revision.record),
-      json(revision.device), json(revision.recovery), json(root), signature, sealed, proof, json(revision.recipient)];
+      json(revision.device), json(revision.recovery), json(root), signature, sealed, proof, json(revision.recipient),
+      revision.record[10].slice(32)];
     assert.ok(row === expected.join("|"), "Unexpected committed revision or enrollment");
     const [record, device, recovery, savedRoot, savedSignature, savedPackage, savedProof] = row.split("|").slice(4);
     const source = { root: JSON.parse(savedRoot), signature: savedSignature, package: savedPackage, proof: savedProof };
@@ -79,12 +80,15 @@ export async function checkRevisions({ request, other, concurrent, race, raceBlo
     return { ...body, challenge, proof: await proveRevision(signer, body, challenge) };
   }
 
-  async function submit(handle, body, status, send = request, expected = revision) {
-    const response = await send("/revisions", handle, body);
+  async function checkReceipt(response, status, expected) {
     assert.equal(response.status, status);
     const text = await response.text();
     assert.ok(text === (status === 200 ? json({ receipt: receipt(expected) }) : ""), "Unexpected receipt");
     if (status === 200) return JSON.parse(text).receipt;
+  }
+
+  async function submit(handle, body, status, send = request, expected = revision) {
+    return checkReceipt(await send("/revisions", handle, body), status, expected);
   }
 
   const initial = activated.additional.length + 1;
@@ -127,6 +131,10 @@ export async function checkRevisions({ request, other, concurrent, race, raceBlo
     { device: await resign(device.with(11, recovery[11])) },
     { recovery: await resign(recovery.with(11, "04" + "0".repeat(128))) },
   ]) await submit(first, await signed(first, { ...revision, ...change }), 400);
+  // Only the other account owns this operation so far.
+  const amend = (parent, id = randomBytes(16).toString("hex")) =>
+    prepareRevision(hpke, identity, id, changed, undefined, undefined, parent);
+  await submit(first, await signed(first, await amend(operation)), 409);
   assert.equal(Number(count()), initial);
 
   const attempt = await signed(first), duplicate = await signed(second);
@@ -134,11 +142,38 @@ export async function checkRevisions({ request, other, concurrent, race, raceBlo
   await submit(first, attempt, 400);
   const original = await submit(first, await signed(first, replacement), 200);
   assert.ok(await openDevice(hpke, identity, operation, original) === intent, "Replaced committed intent");
+  assert.equal(Number(count()), initial + 1);
+
+  // Two valid edits observed the same parent. Either service can win.
+  const results = [];
+  async function contender(handle, send) {
+    const edit = await amend(operation);
+    const body = await signed(handle, edit);
+    return async () => {
+      const response = await send("/revisions", handle, body);
+      results.push({ edit, response });
+    };
+  }
+  await race(await contender(first, request), await contender(second, concurrent.request));
+  results.sort((a, b) => a.response.status - b.response.status);
+  const [winner, stale] = results;
+  await checkReceipt(winner.response, 200, winner.edit);
+  await checkReceipt(stale.response, 409);
+  await submit(first, await signed(first, stale.edit), 409);
+  const successor = await amend(winner.edit.record[9]);
+  await submit(second, await signed(second, successor), 200, request, successor);
+  const wrongParent = await amend(operation, successor.record[9]);
+  await submit(second, await signed(second, wrongParent), 409);
+  await submit(first, await signed(first, winner.edit), 200, request, winner.edit);
+  await submit(second, await signed(second), 200);
+  assert.equal(Number(count()), initial + 3);
+  console.log("Foreign parent, concurrent changes, stale retry and replay after a successor passed.");
+
   const loggedOut = await signed(first);
   assert.equal((await request("/logout", first, {})).status, 204);
   await submit(first, loggedOut, 401);
-  assert.equal(Number(count()), initial + 1);
   const writers = [activated, { ...pending, revision, intent },
+    ...[winner.edit, successor].map(revision => ({ ...pending, revision, intent: changed })),
     ...activated.additional.map(entry => ({ ...activated, ...entry }))];
   await checkDatabase(sql, "first", writers);
   const authority = await recoveryAuthorization(pending.document, pending.enrollment);

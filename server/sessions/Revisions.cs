@@ -109,7 +109,8 @@ internal static class Revisions
         var grant = peer is null ? "" : Digest(Encode(peer.FullGrant ?? peer.Approval));
         string[] scope = [.. root[3..7], peer?.Request[8] ?? root[7], tip];
         if (record is not ["mood-observer", "1", "revision", ..] || !record.AsSpan(3, 6).SequenceEqual(scope) ||
-            !Hex(record[9], 32) || !Hex(record[10], 32) || record[11] != grant || !Hex(record[12], 24) ||
+            !Hex(record[9], 32) || !(Hex(record[10], 32) || Hex(record[10], 64)) || record[10][32..] == record[9] ||
+            record[11] != grant || !Hex(record[12], 24) ||
             record[13] is not { Length: >= 34 and <= 131104 } ciphertext || ciphertext.Length % 2 != 0 ||
             !ciphertext.All(char.IsAsciiHexDigitLower) || !Hex(record[14], 128)) return null;
 
@@ -152,13 +153,24 @@ internal static class Revisions
     {
         var history = Convert.FromHexString(record[5]);
         var operation = Convert.FromHexString(record[9]);
+        // The signed attempt may append an opaque expected parent. Do not
+        // let a new generation advance an archived chain in the same history.
+        var parent = record[10][32..];
         await using var insert = connection.CreateCommand();
         insert.CommandText = """
-            INSERT INTO mood.revisions (account_id, history_id, operation_id, record, device, recovery, receipt, recipient)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING
+            INSERT INTO mood.revisions
+                (account_id, history_id, operation_id, record, device, recovery, receipt, recipient, parent_id)
+            SELECT $1, $2, $3, $4, $5, $6, $7, $8::bytea, $9::bytea
+            WHERE $9::bytea IS NULL OR EXISTS (
+                SELECT FROM mood.revisions
+                WHERE account_id = $1 AND history_id = $2 AND operation_id = $9
+                    AND convert_from(record, 'UTF8')::json ->> 6 = $10
+            )
+            ON CONFLICT DO NOTHING
             """;
         Session.Bind(insert, account, history, operation, Encode(record), Encode(device), Encode(recovery), digest,
-            recipient is null ? DBNull.Value : Encode(recipient));
+            recipient is null ? DBNull.Value : Encode(recipient),
+            parent.Length == 0 ? DBNull.Value : Convert.FromHexString(parent), record[6]);
         await insert.ExecuteNonQueryAsync(cancellation);
 
         // A separate statement sees a concurrent winner. Return its signed evidence
@@ -170,11 +182,16 @@ internal static class Revisions
             """;
         Session.Bind(read, account, history, operation);
         await using var row = await read.ExecuteReaderAsync(cancellation);
-        if (!await row.ReadAsync(cancellation)) throw new InvalidOperationException("Missing revision receipt");
+        // The parent was missing or another child won. Return no other operation's evidence.
+        if (!await row.ReadAsync(cancellation)) return Results.Conflict();
         var stored = JsonSerializer.Deserialize<JsonElement>((byte[])row[1]);
         // An operation survives re-enrollment. Do not send a prior writer's
         // key copy to the new writer when their operation IDs collide.
-        if (stored[6].GetString() != record[6] || stored[7].GetString() != record[7]) return Results.Conflict();
+        // A pre-migration undo has no public parent. Only its original
+        // writer can open the receipt and compare the encrypted target.
+        var storedParent = stored[10].GetString()![32..];
+        if (stored[6].GetString() != record[6] || stored[7].GetString() != record[7] ||
+            storedParent.Length > 0 && storedParent != parent) return Results.Conflict();
         object[] receipt = [Convert.ToHexStringLower((byte[])row[0]), stored,
             JsonSerializer.Deserialize<JsonElement>((byte[])row[2])];
         return Results.Ok(new { receipt });
