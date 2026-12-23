@@ -1,3 +1,5 @@
+import { coverage, covers, grantDigest, merge, observe, parseCoverage, review, serialize } from "./conflicts.js";
+import type { Coverage, Evidence, Ledger } from "./conflicts.js";
 import { digest, matchKey, sign, unhex } from "./identity.js";
 import type { ActiveIdentity } from "./identity.js";
 import { encode, hash, same, verifies, verifyGrant } from "./exchange.js";
@@ -54,22 +56,38 @@ export async function verifyChanges(root: string[], value: unknown, pinned?: str
 
   let tip = scope[4], extending = !pinned || pinned === tip;
   const tips = [tip];
+  let exclusions: Coverage = { tips: [], revoked: [], suspended: [] };
   for (const row of changes) {
-    checkHeader(row, scope, tip, 15);
-    const fields = row.slice(0, 13);
-    const target = members.find(m => m.id === row[8]);
-    const actor = members.find(m => m.id === row[9]);
-    requireProof(!!target && target.status !== "revoked");
-    if (row[2] === "retire") {
-      requireProof(actor === target && await verifies(target.approval, fields, row[13]));
-      if (row[14] || last(members, target)) requireProof(await verifies(root[12], fields, row[14]));
+    if (row?.[2] === "resolve") {
+      requireProof(Array.isArray(row) && row.length === 15 && row.every(f => typeof f === "string") &&
+        same(row.slice(0, 8), ["mood-observer", "1", "resolve", ...scope]) &&
+        /^[0-9a-f]{64}$/.test(row[8]) && row[10] === tip);
+      const next = parseCoverage(row.slice(11, 14));
+      const removed = [...next.revoked, ...next.suspended];
+      const actor = members.find(m => m.id === row[9] && m.status !== "revoked");
+      requireProof(!!actor && !removed.includes(actor.id) && covers(next, exclusions) &&
+        (actor.full || !members.some(m => m.full && m.status !== "revoked" && removed.includes(m.id))) &&
+        await verifies(actor.approval, row.slice(0, -1), row[14]));
+      for (const member of members) if (removed.includes(member.id)) member.status = "revoked";
+      exclusions = { ...next, tips: [] };
     } else {
-      requireProof(row[2] === "revoke" && row[14] === "" && actor !== target);
-      if (row[9] === "recovery") requireProof(await verifies(root[12], fields, row[13]));
-      else requireProof(!!actor && actor.status !== "revoked" && (!target.full || actor.full) &&
-        await verifies(actor.approval, fields, row[13]));
+      checkHeader(row, scope, tip, 15);
+      const fields = row.slice(0, 13);
+      const target = members.find(m => m.id === row[8]);
+      const actor = members.find(m => m.id === row[9]);
+      requireProof(!!target && target.status !== "revoked");
+      if (row[2] === "retire") {
+        requireProof(actor === target && await verifies(target.approval, fields, row[13]));
+        if (row[14] || last(members, target)) requireProof(await verifies(root[12], fields, row[14]));
+      } else {
+        requireProof(row[2] === "revoke" && row[14] === "" && actor !== target);
+        if (row[9] === "recovery") requireProof(await verifies(root[12], fields, row[13]));
+        else requireProof(!!actor && actor.status !== "revoked" && (!target.full || actor.full) &&
+          await verifies(actor.approval, fields, row[13]));
+      }
+      target.status = "revoked";
+      exclusions.revoked.push(target.id);
     }
-    target.status = "revoked";
     tip = await hash(row);
     tips.push(tip);
     // Keep an authentic prefix even if the relay appends a malformed successor.
@@ -77,7 +95,7 @@ export async function verifyChanges(root: string[], value: unknown, pinned?: str
     else extending = tip === pinned;
   }
   requireProof(extending);
-  return { scope, tip, tips, members, grants, changes, confirmations };
+  return { scope, tip, tips, members, grants, changes, confirmations, exclusions };
 }
 
 // Pin removals before processing optional acknowledgments. A bad confirmation
@@ -95,7 +113,7 @@ export async function verifyConfirmations(state: Verified) {
 }
 
 function display({ tip, members, changes }: Verified) {
-  return { tip, started: changes.at(-1)?.[11], entries: members.map(({ id, full, status }) => ({ id, full, status })) };
+  return { tip, started: changes.filter(row => row[2] !== "resolve").at(-1)?.[11], entries: members.map(({ id, full, status }) => ({ id, full, status })) };
 }
 
 async function prepare(session: Session, state: Verified, action: "revoke" | "retire" | "confirm",
@@ -143,22 +161,61 @@ export async function revokeWithRecovery(session: Session, account: string, targ
 
 export function revocations(identity: ActiveIdentity | Applicant, session: Session,
     approval: (secret: string) => Promise<CryptoKey>, guard: () => Promise<void>,
-    pinned: () => string | undefined, pin: (tip: string) => Promise<void>, recoveryTip?: string) {
+    pinned: () => string | undefined, pin: (tip: string | undefined, ledger: Ledger) => Promise<void>,
+    recoveryTip?: string, initial?: Ledger,
+    interrupted: () => Promise<Ledger | undefined> = async () => undefined) {
   const { enrollment } = identity;
   const { root } = enrollment;
   const account = root[4], local = "request" in identity ? identity.request[8] : root[7];
+  let ledger = initial;
+  const restricted = () => review(ledger).restricted;
 
-  async function apply(data: unknown) {
-    let previous = pinned();
-    const state = await verifyChanges(root, data, previous, async tip => {
-      await guard();
-      requireProof(pinned() === previous);
-      await pin(tip);
-      previous = tip;
-    });
+  async function remember(next: Ledger, tip = pinned()) {
+    if (ledger?.seen.length === next.seen.length && pinned() === tip) return;
+    if (next.seen.length > 1 || tip !== pinned()) await pin(tip, next);
+    ledger = next;
+  }
+
+  async function restore() {
     await guard();
-    requireProof(pinned() === previous && (!recoveryTip || state.tips.includes(recoveryTip)));
-    return verifyConfirmations(state);
+    const checkpoint = await interrupted();
+    if (checkpoint) await remember(checkpoint);
+  }
+
+  async function accept(state: Verified) {
+    const next = await merge(ledger, state, root);
+    const previous = pinned();
+    const consistent = next.tips.length === 1 && next.tips[0] === state.tip;
+    // A pin can be an ancestor of a covered sibling. A single verified
+    // head subsumes the entire locally verified path to that sibling.
+    const known = (tip?: string) => !tip || state.tips.includes(tip) || next.covered.includes(tip) ||
+      (consistent && !!ledger?.seen.includes(tip));
+    const valid = known(previous) && known(recoveryTip);
+    if (!restricted() || !consistent || valid)
+      await remember(next, consistent && state.changes.length && valid ? state.tip : previous);
+    requireProof((consistent && valid) || (!consistent && restricted()));
+  }
+
+  function apply(data: unknown) {
+    return serialize(session.origin, account, async () => {
+      await restore();
+      // Retain a verified prefix even if the last row is malformed.
+      let verified = 0, state: Verified;
+      try {
+        state = await verifyChanges(root, data, undefined, async () => { ++verified; });
+      } catch (error) {
+        const { grants, changes } = data as State;
+        if (verified) await accept(await verifyChanges(root, { grants, changes: changes.slice(0, verified) }));
+        throw error;
+      }
+      await accept(state);
+      await guard();
+      return verifyConfirmations(state);
+    });
+  }
+
+  function permitted() {
+    if (restricted()) throw Error(review(ledger).notice);
   }
 
   async function read() {
@@ -169,7 +226,7 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
 
   async function confirm(state: Verified) {
     const own = state.members.find(m => m.id === local);
-    if (own?.status !== "pending") return state;
+    if (restricted() || own?.status !== "pending") return state;
     const key = await matchKey(identity.serviceKey, own.service);
     const request = await prepare(session, state, "confirm", local, local, key);
     await guard();
@@ -180,9 +237,50 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
 
   return {
     review: async () => display(await confirm(await read())),
+    conflict: () => serialize(session.origin, account, async () => {
+      await restore();
+      return review(ledger);
+    }),
+    observe(input: Evidence) {
+      const evidence = structuredClone(input);
+      return serialize(session.origin, account, async () => {
+        await restore();
+        const next = await observe(root, ledger, evidence);
+        // Only a live service read can confirm a successor.
+        requireProof(!evidence.changes.some(row => row[2] === "resolve") || next.tips.length > 1 ||
+          next.tips[0] === pinned());
+        await remember(next);
+        return review(ledger);
+      });
+    },
+    async resolve(input: Coverage, secret: string) {
+      const reviewed = coverage(input);
+      const state = await read();
+      const prior = ledger;
+      requireProof(!!prior && restricted() && !prior.recovery && same(reviewed, coverage(prior)) &&
+        !prior.revoked.includes(local) && !prior.suspended.includes(local));
+      const key = await approval(secret);
+      const body = ["mood-observer", "1", "resolve", ...state.scope, await grantDigest(state.grants),
+        local, state.tip, ...reviewed];
+      const fields = [...body, await sign(key, encode(body))];
+      // Check the actor, grant scope and every removal before dispatch.
+      await verifyChanges(root, { ...state, changes: [...state.changes, fields] });
+      const challenge = await session.challenge(account);
+      const proof = await sign(key, encode(["mood-observer", "1", "resolve-commit", await hash(fields), challenge]));
+      const result = await serialize(session.origin, account, async () => {
+        await guard();
+        requireProof(prior === ledger);
+        return session.revocations(account, { fields, challenge, proof });
+      });
+      const current = await apply(result);
+      requireProof(current.changes.some(row => same(row, fields)));
+      await confirm(current);
+      return review(ledger);
+    },
     async remove(target: string, proof: string | Recovery) {
       if (target === local) throw Error("Use device removal on this browser");
       const state = await read();
+      permitted();
       const recovery = typeof proof !== "string";
       if (recovery) requireProof(same(proof.enrollment.root, root));
       const key = recovery ? await recoveryAuthorization(proof.document, enrollment) : await approval(proof);
@@ -191,7 +289,11 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
     },
     async sync(fields?: string[], request?: string[]) {
       const state = await confirm(await read());
+      permitted();
       const target = fields?.[8];
+      const excluded = [...state.exclusions.revoked, ...state.exclusions.suspended];
+      requireProof(!excluded.includes(local) && (!target || !excluded.includes(target)) &&
+        !request?.slice(10, 14).some(point => ledger?.excludedKeys.includes(point)));
       if (state.members.some(m => (m.id === local || m.id === target) && m.status === "revoked"))
         throw Error("Device revoked. Sync stopped. Unsent edits stay on this device.");
       if (fields?.[2] === "pair-copy") {
@@ -207,6 +309,7 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
     },
     async retirement() {
       const { members } = await read();
+      permitted();
       const own = members.find(m => m.id === local);
       requireProof(!!own && own.status !== "revoked");
       return last(members, own);
@@ -214,6 +317,7 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
     async retire(secret: string, document: RecoveryDocument | undefined, intent: string[] | undefined,
         remember: (row?: string[]) => Promise<void>) {
       const state = await read();
+      permitted();
       const own = state.members.find(m => m.id === local);
       requireProof(!!own);
       const key = await approval(secret);

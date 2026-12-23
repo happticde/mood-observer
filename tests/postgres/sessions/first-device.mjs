@@ -14,7 +14,7 @@ const json = JSON.stringify;
 const bytes = value => Buffer.from(value, "hex");
 
 // Independently inspect the encrypted row with Node. Never print the decrypted snapshot.
-function inspect(row, passphrase, root, status, remember) {
+function inspect(row, passphrase, root, status, remember, inspectApproval) {
   function derive(salt) {
     return argon2Sync("argon2id", { message: Buffer.from(passphrase), nonce: bytes(salt),
       memory: 65536, passes: 3, parallelism: 4, tagLength: 32 });
@@ -40,6 +40,7 @@ function inspect(row, passphrase, root, status, remember) {
   assert.ok(!clear.includes(scalar.toString("hex")));
   for (const secret of [key.toString("hex"), scalar.toString("hex"), identity.recordKey,
     identity.serviceKey, identity.recipientKey]) remember(secret);
+  inspectApproval?.(scalar.toString("hex"), point);
   return clear;
 }
 

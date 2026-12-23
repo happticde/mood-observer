@@ -11,7 +11,7 @@ internal static class Revocations
     internal sealed record Request(string[]? Fields, string? Challenge, string? Proof, string? RecoveryProof,
         string? Fingerprint);
 
-    [RequestSizeLimit(2048)]
+    [RequestSizeLimit(32 * 1024)]
     public static async Task<IResult> Exchange(Request request, HttpRequest http, DbDataSource database,
         CancellationToken cancellation)
     {
@@ -56,6 +56,15 @@ internal static class Revocations
     private static async Task<bool> Apply(DbConnection connection, Guid account, byte[] session, Request request,
         CancellationToken cancellation)
     {
+        if (request.Fields is { Length: 15 } resolution && resolution[2] == "resolve")
+        {
+            if (request.RecoveryProof is not null || !Hex(request.Challenge, 64) || !Hex(request.Proof, 128) ||
+                await DeviceChallenge.Consume(connection, account, session, request.Challenge, cancellation) is null ||
+                !DeviceResolution.Authorized(resolution, request.Challenge, request.Proof,
+                    await DeviceAccess.Read(connection, account, cancellation),
+                    await Read(connection, account, cancellation))) return false;
+            return await Append(connection, account, resolution, cancellation);
+        }
         if (request.Fields is not { Length: 13 } fields || fields[2] is not ("revoke" or "retire" or "confirm") ||
             !Hex(fields[8], 32) || !Hex(request.Challenge, 64) || !Hex(request.Proof, 128) ||
             fields[11] is not { Length: 13 } started || !started.All(char.IsAsciiDigit) ||
@@ -111,7 +120,12 @@ internal static class Revocations
             if (key is null || !DeviceAccess.Signed(key, fields, proof)) return false;
         }
 
-        string[] change = [.. fields, proof, recovery ?? ""];
+        return await Append(connection, account, [.. fields, proof, recovery ?? ""], cancellation);
+    }
+
+    private static async Task<bool> Append(DbConnection connection, Guid account, string[] change,
+        CancellationToken cancellation)
+    {
         await using var append = connection.CreateCommand();
         append.CommandText = """
             UPDATE mood.device_access SET revocations = array_append(revocations, $2) WHERE account_id = $1

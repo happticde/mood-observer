@@ -408,6 +408,35 @@ and `python3 tests/devices/check_recovery_transition.py`.
 
 See [B8 coverage and limits](../architecture/security-architecture.md#content-recovery-and-fresh-start).
 
+## Competing device changes
+
+Run the three [enrollment checks](#first-enrollment) and the
+[recovery variant](#limited-pairing) with synthetic data. Run
+`node tests/devices/check_conflicts.mjs` and the direct checks in
+[content recovery](#content-recovery-and-fresh-start).
+
+- The [direct checks](../../tests/devices/check_conflicts.mjs) deliver a
+  signed approval, its dependent grant and independent removals in both
+  orders. Reject a changed target, incomplete ancestry and valid signatures
+  omitting a tip, removal or suspension. Replay covered evidence and add
+  a late sibling. The [recovery check](../../tests/devices/check_recovery.mjs)
+  includes a competing recovery that already committed.
+- The [browser checks](../../tests/postgres/sessions/conflicts-browser.mjs)
+  interrupt a key copy, an upload and a local conflict write. Queue a
+  worker behind verification. Restart, edit offline and retry from
+  another tab. Expect no pairing or revision dispatch for A while B
+  uploads. Lose a committed resolution reply. Check both encrypted
+  attempts before the first resumed upload and verify the old reader
+  cannot use either copy. Repeat with mutual removals and two recoveries.
+  Only a third, confirmed identity can resume. Retain the old queue.
+- The [service checks](../../tests/postgres/sessions/conflicts.mjs) pause a
+  revision worker after rollback. Commit a common successor and reject
+  stale retries, challenges, abandoned comparisons and excluded readers.
+  Verify a fresh request and rotated write. Restore a third dump and
+  check exclusion visibility with the runtime role in both databases.
+
+See [B9 coverage and limits](../architecture/security-architecture.md#competing-device-changes).
+
 ## PostgreSQL isolation experiment
 
 With Docker running and a local `postgres:18-alpine` or `postgres:17-alpine`

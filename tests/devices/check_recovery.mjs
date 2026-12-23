@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createIdentity, verifyActiveIdentity } from "../../client/identity.ts";
-import { exchange, recovery, prepareRevision, openRecovery } from "./revision-client.mjs";
+import { conflicts, exchange, recoveryAuthorization, recoverWriter, recovery, prepareRevision, openRecovery } from "./revision-client.mjs";
 import * as hpke from "../interop/web/hpke.mjs";
 
 const { nonce, same } = exchange;
@@ -29,6 +29,8 @@ const session = {
   },
 };
 const store = {
+  conflict: async () => undefined,
+  submit: (_, send) => send(),
   checkPins: async () => {},
   async stage(_, identity, approval, transition, check, remaining) {
     check();
@@ -109,3 +111,35 @@ revisions = [original];
 const result = await controller().resume(passphrase, document);
 assert.ok(result.missing === 1 && result.restored === 1 && result.notice.includes("missing since preview"));
 console.log("Pre-commit retry, authenticated generations, missing evidence and foreign batches passed.");
+
+
+// One signed proposal already won on the service before the other arrived.
+// Retain both, reject activation of the first, then confirm a third identity.
+material = committed;
+revisions = [original];
+const authority = await recoveryAuthorization(document, enrollment);
+const rival = (await recoverWriter(document, enrollment)).identity.enrollment;
+const competing = await exchange.signed(authority, committed.transition.slice(0, -1)
+  .with(10, nonce(16)).with(11, await exchange.hash(rival.root)));
+const branch = (transition, enrollment) => ({ ...empty(), branch: [{ transition, enrollment }] });
+const ledger = await conflicts.observe(document.root, undefined, branch(competing, rival));
+const known = await conflicts.observe(document.root, ledger, branch(committed.transition, committed.enrollment));
+store.conflict = async () => ({ ...known, generation: document.root[6] });
+const repair = controller();
+const preview = await repair.review(document);
+assert.deepEqual(preview.conflict.tips, known.tips);
+const wrong = { ...known, tips: [...known.tips, nonce()].sort() };
+store.conflict = async () => ({ ...wrong, generation: document.root[6] });
+await assert.rejects(repair.recover(document, passphrase, true));
+store.conflict = async () => ({ ...known, generation: document.root[6] });
+await repair.review(document);
+const resolution = await repair.recover(document, passphrase, true);
+assert.ok(same(resolution.transition.slice(13, 16), conflicts.coverage(known)));
+assert.ok(!known.suspended.includes(material.enrollment.root[7]));
+store.conflict = async () => ({ ...wrong, generation: document.root[6] });
+await assert.rejects(controller().resume(passphrase, document));
+assert.ok(!saved.active);
+store.conflict = async () => ({ ...known, generation: document.root[6] });
+await controller().resume(passphrase, document);
+assert.ok(saved.active && saved.completed);
+console.log("An already committed recovery remains restricted until a fresh enrollment covers both proposals.");

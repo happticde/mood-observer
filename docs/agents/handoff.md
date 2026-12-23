@@ -1,15 +1,16 @@
 # Mood Observer handoff
 
-**Next session · F-017.** Check [B8](https://github.com/happticde/mood-observer/issues/13)
-and the [recovery tests](dev-env.md#content-recovery-and-fresh-start).
-Confirm review and merge before [B9](https://github.com/happticde/mood-observer/issues/14).
-How can [competing signed changes](../architecture/security-protocol.md#concurrent-device-changes)
-pause uploads, approvals and key delivery across tabs, restarts and workers?
-Preserve local editing and every known revocation until a verified
-successor covers all tips. Recheck recipients and pending work before resuming.
+**Next session · F-018.** Check [B9](https://github.com/happticde/mood-observer/issues/14)
+and the [conflict tests](dev-env.md#competing-device-changes).
+Confirm review and merge before [C1](https://github.com/happticde/mood-observer/issues/15).
+Can the [static client](../architecture/overview.md#what-must-work-when-the-server-is-unavailable)
+start offline with both servers disconnected, unlock, record and undo
+on desktop and Android? Check interrupted saves, quota failures, eviction,
+account switches and stale workers. Keep vault keys out of workers.
 
 **Security boundary.** Check blocks and [permanent removals](../architecture/security-architecture.md#permanent-device-removal)
-inside every transaction. Keep local work under the
+inside every transaction. Keep [conflict restrictions](../architecture/security-architecture.md#competing-device-changes)
+across restarts and check local work against the
 [verified grant](../architecture/security-architecture.md#limited-pairing-and-a-separate-upgrade).
 The [first writer](../architecture/security-architecture.md#one-writer-and-a-lost-reply)
 uses a test encryption provider. The [protocol](../architecture/security-protocol.md#interrupted-enrollment)

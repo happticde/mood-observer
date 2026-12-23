@@ -11,7 +11,7 @@ internal static class Pairing
     internal sealed record Request(string[]? Fields, string? Challenge, string? Proof);
 
     internal sealed record State(string[] Request, string[]? Approval, string[]? Configuration,
-        string[]? FullRequest, string[]? FullGrant, bool Expired, bool Reauthenticated);
+        string[]? FullRequest, string[]? FullGrant, bool Expired, bool Reauthenticated, bool Abandoned);
 
     // Reject a misdirected invitation before creating local keys. The two
     // screens still authenticate this root independently of the service.
@@ -44,7 +44,7 @@ internal static class Pairing
             var state = await Load(connection, account, session, target, cancellation);
             var body = await DeviceChallenge.Consume(connection, account, session, request.Challenge, cancellation);
             var root = body is null ? null : JsonSerializer.Deserialize<string[]>(body);
-            if (!FirstEnrollment.ValidRoot(root, account)) return Results.BadRequest();
+            if (!FirstEnrollment.ValidRoot(root, account) || state?.Abandoned == true) return Results.BadRequest();
             // Only the writer's own reads are independent of the target's block.
             var recipient = await DeviceAccess.Check(connection, account, target, cancellation);
             if (recipient.Revoked || recipient.Blocked && fields[2] is not ("pair-inspect" or "pair-source"))
@@ -105,7 +105,7 @@ internal static class Pairing
         await using var read = connection.CreateCommand();
         read.CommandText = """
             SELECT request, approval, configuration, full_request, full_grant,
-                expires_at <= clock_timestamp(), mood.reauthenticated($2, approved_at)
+                expires_at <= clock_timestamp(), mood.reauthenticated($2, approved_at), abandoned
             FROM mood.pairings WHERE account_id = $1 AND device_id = $3
             """;
         Session.Bind(read, account, session, target);
@@ -113,7 +113,7 @@ internal static class Pairing
         if (!await row.ReadAsync(cancellation)) return null;
         string[]? Optional(int index) => row.IsDBNull(index) ? null : Decode(row[index]);
         return new State(Decode(row[0]), Optional(1), Optional(2), Optional(3), Optional(4),
-            row.GetBoolean(5), row.GetBoolean(6));
+            row.GetBoolean(5), row.GetBoolean(6), row.GetBoolean(7));
     }
 
     private static async Task<bool> Begin(DbConnection connection, Guid account, string[] fields,
@@ -146,7 +146,7 @@ internal static class Pairing
         insert.CommandText = """
             INSERT INTO mood.pairings (account_id, request, expires_at, device_id)
             SELECT $1, $2, $3, $4 WHERE $3 > clock_timestamp() AND $3 <= clock_timestamp() + interval '15 minutes'
-            ON CONFLICT (account_id) WHERE configuration IS NULL DO UPDATE
+            ON CONFLICT (account_id) WHERE configuration IS NULL AND NOT abandoned DO UPDATE
                 SET request = excluded.request, expires_at = excluded.expires_at, device_id = excluded.device_id
             WHERE mood.pairings.approval IS NULL AND mood.pairings.expires_at <= clock_timestamp()
             """;

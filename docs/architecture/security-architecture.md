@@ -723,8 +723,68 @@ update. A lost local checkpoint removes its rollback protection. Old
 copies remain readable with their original keys. The service relies on
 the trusted client for consent and document checks. A recent account
 login can replace the active history but cannot open the earlier one
-without recovery material. Conflict resolution, importing retained edits
-and a general backup format remain separate work.
+without recovery material. Importing retained edits and a general backup
+format remain separate work.
+
+## Competing device changes
+
+[B9](implementation-plan.md#b9) applies the [conflict rules](decisions/007-device-revocation.md#conflicting-device-changes)
+to the current single-writer client. The [enrollment controller](../../client/enrollment.ts)
+accepts a signed path through `observeConflict`. After local unlock,
+`conflict` lists the branch tips, revoked devices and suspended proposals
+for this account, explains the pause and offers the next recovery step.
+A tip identifies the last verified change on one branch. Local edits
+remain available under the previous grant. The full log and notices
+belong to F-023.
+
+The [client](../../client/conflicts.ts) verifies the signed root scope,
+configured grants, signer and predecessor at each step. A competing
+limited grant names the applicant request and parent. A dependent grant
+must follow its signer's grant. These proposals can suspend distribution
+but cannot complete a pairing. Recovery proposals use the signed
+[recovery transition](#content-recovery-and-fresh-start). Replaying a
+known change cannot replace a sibling. A new sibling can reopen a
+resolved conflict.
+
+The [vault](../../client/vault.ts) retains evidence digests and exclusions
+inside the encrypted snapshot. During a conflict it also exposes public
+tips, device identifiers and excluded public keys to the local recovery
+path. An encrypted checkpoint blocks dispatch if installing the restricted
+snapshot fails. A Web Lock per service origin and account orders evidence
+updates with dispatch across tabs and workers. Each send rechecks
+IndexedDB. Discard prepared deliveries and unfinished approvals. Keep the
+encrypted queue and the existing local grant.
+
+- **Surviving peer.** Review the complete sets and unlock the approval
+  key again. The peer signs the current service parent, grant digest,
+  sorted branch tips, removals and suspensions. A separate signature
+  binds the request to a fresh challenge. The [service](../../server/sessions/DeviceResolution.cs)
+  rechecks the signer, committed parent, grants and exclusions under the
+  account lock. A limited peer cannot remove a full reader.
+  [Migration 012](../../server/migrations/012_device_resolution.sql)
+  advances the tip, clears stale confirmations and challenges, and
+  abandons unfinished comparisons. Recheck the committed chain even
+  after losing the reply. A fresh pairing needs a new identity.
+- **No survivor or competing recoveries.** Sign in again and use the
+  saved content key to confirm a new recovery covering every known tip
+  and exclusion. Even a proposal that already committed cannot settle
+  the conflict. Neither candidate supplies the replacement identity.
+  Keep the old encrypted queue separate for [confirmed import](implementation-plan.md#c2).
+
+Before the first resumed send the [writer](../../client/writer.ts) opens
+each queued attempt, checks its operation and source, and replaces stale
+encryption for the verified tip. An interruption leaves dispatch paused.
+Only the committed chain can supply receipts. Check the recipient and
+grant again before sending a key copy.
+
+The [tests](../agents/dev-env.md#competing-device-changes) inject signed
+siblings into independent profiles. The service commits one chain and
+checks the exclusions it knows. It cannot independently establish the
+completeness of another browser's evidence. Losing site data loses the
+local pins. The [withholding risk](decisions/007-device-revocation.md#accepted-risk-of-a-withheld-revocation)
+and the limits on previously disclosed keys still apply. The test worker
+checks admission to dispatch without access to vault keys. The service
+worker retries an actual transaction. No background unlock is required.
 
 ## Recovery and continuity
 
@@ -801,8 +861,9 @@ edits as a separate risk from successful local encryption and unlock.
 The [device trust experiment](device-trust-experiment.md#signed-conflicts)
 exercised signed conflicts after pairing and recovery. The browsers
 enforced restrictions after restart. The service committed one linear
-history. Still verify resolution across clients, concurrent tabs and
-workers using the deployed transaction boundaries.
+history. The [resolution tests](#competing-device-changes) extend this
+to tabs, a worker and database transactions. Repeat on the deployed
+client and on Android before release.
 
 Run the [local security checks](../agents/dev-env.md#security-protocol-experiments)
 alongside the [device checks](../agents/dev-env.md#device-availability-experiment).

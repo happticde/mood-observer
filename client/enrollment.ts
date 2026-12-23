@@ -1,3 +1,4 @@
+import type { Coverage, Evidence } from "./conflicts.js";
 import { createIdentity } from "./identity.js";
 import { recoveryAuthorization } from "./revision.js";
 import type { Hpke, RecoveryDocument } from "./revision.js";
@@ -160,6 +161,15 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     },
     restoredRevision(accountId: string, operation: string) {
       return authorized(accountId).restoredRevision(operation);
+    },
+    observeConflict(accountId: string, evidence: Evidence) {
+      return authorized(accountId).changes.observe(evidence);
+    },
+    conflict(accountId: string) {
+      return authorized(accountId).changes.conflict();
+    },
+    resolveConflict(accountId: string, reviewed: Coverage, passphrase: string) {
+      return authorized(accountId).changes.resolve(structuredClone(reviewed), passphrase);
     },
     revocations(accountId: string) {
       return authorized(accountId).changes.review();
