@@ -1,0 +1,45 @@
+# Feature catalog
+
+Part of the [approved product scope](product-spec.md). Identifiers stay stable when
+targets change. Each row describes a user benefit and an observable check.
+Dates and delivery commitments remain open. See the [roadmap](roadmap.md).
+
+## Foundation and first daily use
+
+| ID | Capability | Target | Acceptance example | Depends on |
+| --- | --- | --- | --- | --- |
+| F-016 | Private accounts on a self-hosted instance | v0.1.0 | Local accounts work by default without an external provider. A second account cannot read, change or receive the first account's records through interactive or background operations. Verify the [database isolation tests](../architecture/decisions/002-server-database.md#acceptance-evidence-for-v010). | None |
+| F-017 | End-to-end encryption and recovery | v0.1.0 | Operator access to storage, backups and logs reveals no content. A revoked device cannot read content encrypted with the replacement key. Test [withheld revocation and rollback](../architecture/decisions/007-device-revocation.md#accepted-risk-of-a-withheld-revocation), [recovery after total loss](user-journeys.md#recover-after-losing-all-trusted-device-state) and an explicitly confirmed fresh start separately. | F-016 |
+| F-018 | Offline recording and device sync | v0.1.0 | Record offline, reconnect twice and close the app. Open the other device later. It receives each uploaded event once. Repeat in reverse without overlapping sessions and [across a zone change](user-journeys.md#record-offline-during-a-time-zone-change). | F-017 |
+| F-023 | Personal security log and notices | Unscheduled | Review a [device conflict](user-journeys.md#review-a-device-conflict). Important changes appear on reachable authorized devices for the affected account. Entries and notices contain no observations or secrets. | F-016, F-017 |
+| F-001 | Personal indicators | v0.2.0 | Create and edit a color and mode. Past observations retain their original meaning. | F-017 |
+| F-002 | Quick capture and correction | v0.2.0 | Record seven breaks independently, undo one and see six. A daily selection toggles instead. Verify the [speed target](product-spec.md) on phone and desktop. | F-001, F-018 |
+| F-003 | Explainable daily signal | v0.2.0 | Match every row of the [daily rules](domain-model.md#daily-signal) and name the determining indicators. Recompute a [provisional result](user-journeys.md#request-access-to-earlier-observations) when the missing entry arrives. | F-002 |
+| F-015 | Optional self-check | v0.2.0 | Before revealing the daily result, accept a first impression or skip. Compare both perspectives without changing the result. Disabling the prompt leaves quick capture intact. | F-003 |
+
+## Later increments
+
+| ID | Capability | Proposed target | Acceptance example | Depends on |
+| --- | --- | --- | --- | --- |
+| F-004 | Monthly and yearly views | v0.3.0 | Show all three periods independently. A green day can coexist with longer-term strain. | F-005 |
+| F-005 | Load and recovery | v0.3.0 | Distinguish concentrated strain from separated red days and account for repeated breaks under the [domain rules](domain-model.md). | F-003 |
+| F-006 | History | v0.3.0 | Inspect the dates, gaps and reasons behind a trend. | F-003 |
+| F-007 | Missing entry warnings | v0.4.0 | Clearly distinguish a missing entry warning from observed red. | F-003 |
+| F-008 | Personal recommendations | v0.4.0 | Confirming a linked action records one event. Dismissal carries no penalty. | F-002, F-003 |
+| F-019 | Optional reminders | v0.4.0 | Respect per-category choices, quiet hours, snooze and device coordination. Keep personal content out of push payloads. | F-018, F-008 |
+| F-020 | Zen mode | v0.5.0 | Switch manually by default. Allow an optional threshold, retain critical notices and keep all functions reachable. | F-003 |
+| F-021 | Mobile capture outside the app | Later, Android first | Record a configured break offline from a widget or quick action. Two intentional taps count twice. Retrying one action counts once. Verify [individual lock-screen permissions](user-journeys.md#choose-lock-screen-actions) on each supported entry point, including interactive reminders when F-019 is available. | F-002 |
+| F-022 | Optional OpenID Connect sign-in | Unscheduled | An operator can enable external sign-in. Verify [identity separation and device approval](../architecture/decisions/004-account-sign-in.md#planned-verification) with synthetic accounts. | F-016, F-017 |
+| F-009 | Alternative assessment methods | Later | Recalculate the same history under a named version while preserving earlier results and the red safety rule. | F-005, F-006 |
+| F-010 | Trusted people | v1.x | Invite and revoke a person without implicitly sharing any history. | F-017 |
+| F-012 | Selective access | v1.x | Grant observation submission separately from reading selected content. Revocation prevents future access to new content. | F-010 |
+| F-011 | External observations | v1.x | Show the contributor and keep their input distinct from the user's record. | F-012 |
+| F-013 | Conflicting perspectives | v1.x | Display a prominent unresolved discrepancy in both standard and Zen modes. | F-011, F-020 |
+| F-014 | Explore action patterns | Optional | Show recorded actions alongside later changes without claiming causation. | F-006, F-008 |
+
+## Checks across features
+
+Use synthetic accounts and records for verification. Check offline behavior,
+cross-account isolation, encrypted synchronization and accessible interaction
+whenever affected. A result must be understandable without color. Keep advanced
+options out of the default recording path.

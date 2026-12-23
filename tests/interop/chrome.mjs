@@ -1,0 +1,86 @@
+// Control only the child process launched with this experiment's temporary profile.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+
+const chrome = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+export async function inBrowser(profile, origin, offline, test, { requireWorker = true } = {}) {
+  const child = spawn(chrome, [
+    "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`,
+    "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+    "--disable-sync", "--disable-extensions", "--disable-component-update", "about:blank",
+  ], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  const closed = once(child, "close");
+  let diagnostics = "";
+  child.stderr.on("data", data => { diagnostics = (diagnostics + data).slice(-600); });
+  let sequence = 0, buffer = "";
+  const pending = new Map();
+  child.stdio[4].setEncoding("utf8").on("data", chunk => {
+    buffer += chunk;
+    const messages = buffer.split("\0");
+    buffer = messages.pop();
+    for (const raw of messages) {
+      const { id, result, error } = JSON.parse(raw);
+      if (pending.has(id)) pending.get(id)(error, result);
+    }
+  });
+  child.on("close", () => {
+    for (const done of pending.values()) done({ message: "Chrome exited" });
+  });
+  function call(method, params = {}, sessionId) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timer = setTimeout(() => done({ message: "timeout" }), 15000);
+      function done(error, result) {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (error) reject(Error(`${method}: ${error.message}`));
+        else resolve(result);
+      }
+      pending.set(id, done);
+      child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
+    });
+  }
+  try {
+    const { targetId } = await call("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
+    const page = (method, params) => call(method, params, sessionId);
+    const setOffline = value => page("Network.emulateNetworkConditions", {
+      offline: value, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+    });
+    const evaluate = async expression => {
+      const { result, exceptionDetails } = await page("Runtime.evaluate", {
+        expression, awaitPromise: true, returnByValue: true,
+      });
+      if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      return result.value;
+    };
+    await page("Network.enable");
+    await page("Network.setCookieControls", { enableThirdPartyCookieRestriction: true });
+    await setOffline(offline);
+    const navigation = await page("Page.navigate", { url: origin + "/" });
+    if (navigation.errorText) throw Error(navigation.errorText);
+    for (let i = 0; i < 100; ++i) {
+      if (await evaluate(`!!window.fixture && (!${requireWorker} || !!navigator.serviceWorker.controller)`)) {
+        return await test(evaluate, setOffline);
+      }
+      await delay(100);
+    }
+    throw Error("Browser fixture did not become ready");
+  } catch (error) {
+    if (child.exitCode !== null) console.error(diagnostics);
+    throw error;
+  } finally {
+    if (child.exitCode === null && !child.signalCode) {
+      const stop = setTimeout(() => child.kill("SIGKILL"), 7000);
+      try {
+        await call("Browser.close").catch(() => {});
+        await closed;
+      } finally {
+        clearTimeout(stop);
+      }
+    }
+    if (child.signalCode || child.exitCode !== 0) throw Error("Chrome did not shut down cleanly");
+  }
+}

@@ -1,0 +1,408 @@
+# Security architecture for asynchronous devices
+
+**Engineering proposal.** The [accepted architecture decisions](overview.md#client-strategy)
+and [product decisions](../product/product-decisions.md) govern. This
+proposal covers F-016 through F-018 for v0.1.0 and the browser workflows
+for v0.2.0. External sign-in (F-022) and the personal security log (F-023)
+remain unscheduled. No protocol, library or release has been approved here.
+
+Use end-to-end encryption for personal content, including self-checks,
+actions and any saved results. Encrypt each revision on the writing device.
+Give each eligible enrollment a protected copy of that revision's key.
+Any authorized peer that can read the revision can supply a missing copy
+later. Keep a separate copy for user-controlled recovery. The server can
+relay these copies while the writer is offline. It cannot add a reader.
+
+## Planning boundary
+
+Start [v0.1.0 planning](implementation-plan.md) with the accepted client,
+service, account and device rules. The first implementation can test an
+authenticated account boundary without storing personal content. Keep
+registration closed to real users during these checks. Review the
+publisher boundary, session design, local unlock and protocol profile
+before relying on them for encrypted sync. The experiments use disposable
+implementations and synthetic data.
+
+[D-039 through D-041](../product/product-decisions.md#clarification-after-product-validation)
+fix the outcomes for [offline date assignment](#calendar-and-write-authority),
+[incomplete delivery](#a-new-phone-at-noon) and [loss of trusted state](#recovery-and-continuity).
+The [prototype protocol](security-protocol.md) specifies how to test the
+proposed mechanisms separately from those decisions.
+
+## Trust and deployment
+
+The [static SvelteKit client](decisions/001-clients.md) runs in an ordinary
+desktop tab or on Android. Use an independently controlled client origin,
+including its build, hosting, updates and service worker. Let the user
+choose and verify the encrypted connection to their instance. Treat all
+responses as data. Bundle scripts locally, restrict executable sources with
+a Content Security Policy, reject embedded pages and keep third-party
+scripts, analytics and remote templates out of the unlocked client.
+
+An operator able to replace that code can read unlocked data. A second
+hostname under the same administrator offers no protection against this
+[browser threat](https://www.w3.org/TR/2017/REC-WebCryptoAPI-20170126/#security-considerations).
+Self-host the service independently of the trusted client publisher. A
+user serving their own client must also trust that deployment. Do not
+offer a combined deployment as protection from its publisher.
+
+| Boundary | Responsibility and limit |
+| --- | --- |
+| Trusted unlocked client | Authenticate device changes, enforce history grants, encrypt and calculate locally. A compromised client can disclose what it can open. It cannot recall copies already disclosed. |
+| [ASP.NET Core service](decisions/003-backend-framework.md) | Handle accounts, registration, sessions, device access checks and encrypted relay. A hostile operator can bypass service policy, inspect metadata, fork views, suppress deliveries or deny access. |
+| [PostgreSQL](decisions/002-server-database.md) | Enforce row-level security against application mistakes. Derive account context from authentication in every transaction. Recheck resource, session and device permissions on every retry and worker operation. A privileged operator can bypass database controls. |
+
+Use the instance, immutable internal account and a random identifier for
+this encrypted history together as the scope. A fresh start gets a new
+history identifier. Include the scope in signed operations, local storage
+partitions, grants, recipient copies, backups and deduplication. Never use
+a username, address or an identifier supplied in a request as authority.
+
+## Account and local unlock
+
+Keep the [invitation transaction and console roles](decisions/005-instance-registration.md)
+on every registration route. Use local ASP.NET Core Identity without email.
+For single-factor passwords propose a 15-character minimum, support at
+least 64 characters and password managers, reject common or compromised
+choices locally at the service and throttle attempts. Use a maintained
+salted password hasher. Follow [NIST password guidance](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
+Keep server data protection keys persistent and separate from content.
+
+| State | What it permits | What survives a restart |
+| --- | --- | --- |
+| Online sign-in | Account operations within the session's permissions. Require the additional proofs in [ADR-007](decisions/007-device-revocation.md#who-can-change-device-access) for device changes. | A short-lived, revocable opaque session handle lives only in page memory. Sign in again to sync after closing the page. |
+| Local unlock | Use this enrollment's protected local data indefinitely offline. | An encrypted vault and cached application shell. Enter a separate local passphrase after restart. |
+| Fresh local authentication | Confirm one sensitive action, including a device-based password reset. | No reusable authorization. Unlock a separately protected signing key for this action and discard the unlocked key afterwards. |
+
+Send the session handle only in the authorization header to the selected
+secure origin. Reject redirects. Allow explicit trusted client origins
+through [cross-origin resource sharing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#third-party_cookies).
+Avoid ambient cookies, third-party cookie dependencies and persistent
+[session tokens](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+Store a verifier, expiry and account session generation at the service.
+Check them on every operation. Rotate on reauthentication. Invalidate on
+logout and invalidate all sessions and sign-in tokens on either reset path.
+Require a new sign-in and device check before resuming uploads.
+
+Protect a random local vault key with a passphrase independent of the
+account password. Benchmark [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html#section-4)
+with a random salt and versioned, bounded parameters on both targets.
+Use separate protection for the fresh proof key. A copied vault permits
+offline guessing, so a short code alone is inadequate. A device signature
+proves key possession. The trusted client enforces the fresh prompt.
+A compromised client could bypass that prompt.
+
+Commit encrypted records and queue entries atomically in IndexedDB before
+confirming a tap. Cache only the versioned static shell. Keep plaintext,
+passphrases, usable keys and recovery secrets out of persistent browser
+storage. Lock on explicit request, inactivity or account switch, clear
+in-memory access across tabs and stop sends without losing queued edits.
+Serialize writes and security transitions per scope across tabs. Workers
+may schedule retries but cannot unlock a vault. Resume while unlocked on
+the next launch. Explain [storage loss](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria)
+and failed saves. Losing the passphrase can lose unsynced work. Re-enroll
+to recover synchronized data.
+
+For [optional OpenID Connect](decisions/004-account-sign-in.md), the service
+validates issuer, audience, signature, nonce and request state in an
+[authorization code flow with proof of possession of the code verifier](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1).
+Bind a single-use handoff to the initiating browser and exact return origin.
+Keep provider tokens at the service. Require fresh account authentication
+and proof of the external identity to link a unique issuer and subject.
+A first unlinked sign-in must satisfy registration policy to create an
+account. Never match by email. Before unlinking, verify a remaining
+sign-in method. Invalidate affected sessions and log the change.
+
+## Establishing device trust
+
+1. **Create once.** Bind initial setup to the successful registration
+   transaction. Generate independent device signing and recipient keys
+   locally, including separate keys for service challenges and sensitive
+   approvals. Create a random content recovery secret. Use it to protect
+   a recovery package containing independent decryption and authorization
+   private keys. Pin the fingerprint of the initial signed device list,
+   scope and recovery public keys in the saved document. Store the encrypted
+   package with the service and include it in full encrypted backups.
+2. **Verify the document.** Follow [ADR-006](decisions/006-local-account-recovery.md#one-recovery-document).
+   Generate the account code independently and register only its verifier.
+   Only the account code is redeemable at the service. Keep the content
+   secret and both check answers local. Before enabling any personal save,
+   verify selected parts of both secrets locally and commit the first
+   full grant. Make interrupted setup resumable for the same setup proof.
+   An empty device list never restarts setup.
+3. **Pair.** The signed-in applicant generates fresh keys and a single-use
+   request proving possession. Bind scope, purpose, public keys, random
+   challenge and expiry. Compare both ends of the exchange outside the
+   relay using a scanned code or an accessible manual fingerprint check.
+   Authenticate the applicant's keys to the approver and the approving
+   device, history fingerprint and verified state to the applicant.
+   Reject substitutions, wrong instances, expired requests and replays.
+4. **Grant.** Bind the verified current configuration reference to the
+   grant. Show the current configuration exposure, first accessible
+   day and target before signing. An authorized peer may approve ordinary
+   access. Pin the verified chain on the new device before using keys.
+   Only a full-history peer or reauthentication plus local content recovery
+   can sign a separate upgrade for that enrollment. A request grants nothing.
+   Recovery can also authorize enrollment without a peer.
+
+Persist [pending setup and approval](security-protocol.md#interrupted-enrollment)
+before sending the signed change. Keep delivery retryable after approval.
+Recheck current authority before every release. If classification fails,
+withhold the key and show a gap. Only the exact verified configuration
+reference qualifies for the current configuration exception.
+
+Use distinct signed messages for each purpose. For service proofs, sign a
+fresh server challenge bound to the exact action, scope, target, request
+and expiry. Verify current authority and consume it once in the transaction.
+For a forgotten password, allow a reset-specific challenge without a live
+session. Require the authorized, unblocked device and fresh local proof or
+the separate single-use account code. Never allow a service challenge to
+double as a history grant.
+
+## Revision keys and delivery
+
+Start with [direct distribution](content-key-options.md). One shared history
+key breaks the date boundary. Day groups still need a split on revocation
+and reconciliation between offline writers. For 20 revisions and three
+readers, direct delivery costs 60 device copies plus 20 recovery copies.
+Measure long histories before optimizing.
+
+| Protected object | Creation and use |
+| --- | --- |
+| Revision | Generate a fresh random content key for each immutable version. Encrypt and authenticate the payload, including effective day, calendar version, original meaning and links to previous versions. Keep one stable operation identifier through retries. |
+| Signed record | Bind format, scope, writer, operation, unique encryption attempt, parent references, verified membership state and ciphertext digest. Authenticate routing fields as associated data. A new encryption attempt gets a new key and nonce. |
+| Recipient copy | Encrypt the content key separately to each verified eligible device public key and the pinned recovery public key. Sign the binding to the exact record digest, recipient key, grant and distributing device. Allow adding a copy without changing the author's signature. |
+| Configuration | Produce a separate encrypted snapshot of current settings with its own key. Include no prior versions, observations or aggregate history. Preserve the indicator meaning inside each observation. Apply the day boundary to historical configuration versions. |
+
+Evaluate maintained implementations against the [prototype profile](security-protocol.md#encoding-and-key-roles).
+Compromise of a long-lived recipient key can expose earlier copies
+encrypted to it. Do not retain recovery private keys on enrolled devices.
+
+### A new phone at noon
+
+A tablet uploaded a red entry at 08:00 and went offline. A laptop approves
+a phone at noon. The laptop can fetch its own encrypted copy from the
+service, verify the revision, check the phone's grant and supply a new
+copy addressed to the phone. The phone can fetch it after the laptop
+closes. No simultaneous sync or tablet participation is needed.
+
+1. On enrollment or upgrade, fetch the verified current configuration and
+   enumerate available revisions. Process missing copies in resumable batches.
+   A peer must itself be an active reader of the revision, possess or fetch
+   its key and independently verify the recipient and effective day before
+   distributing. Recheck on retries. Deduplicate per record, recipient key
+   and grant. Never accept a server-supplied recipient list as authority.
+2. Any eligible peer can finish on a later sync. If only the writer holds
+   an eligible device copy, wait for that writer or use the recovery copy
+   locally after reauthentication. For a limited transfer run recovery on
+   a separate trusted client and send only eligible copies. Entering the
+   secret on the receiving phone would expose full recovery capability.
+   Reserve that path for explicit full recovery. A never-uploaded edit
+   needs the original local data or a separate backup.
+3. Keep setup pending until configuration is verified. Then allow capture.
+   While [delivery is incomplete](security-protocol.md#delivery-and-provisional-results),
+   label the result provisional. When the red entry arrives, recompute
+   the day. Preserve the earlier result and its provisional label in a
+   saved comparison. A hostile relay can hide even the existence of a gap.
+
+### Calendar and write authority
+
+Use the [account calendar](../product/domain-model.md#calendar-days-and-corrections).
+Version each signed zone change and apply it prospectively on each client.
+Store the assigned day, capture instant, named zone and version inside the
+encrypted revision. Freeze the grant date at approval in the verified
+account zone. Check the approval instant and calendar against known state
+on distributing peers. Defer ambiguous approvals across concurrent zone
+changes. A limited approver must never delegate an earlier day than its
+own grant. If a westward change would require this, use a capable peer
+or recovery to approve the full authorization day.
+
+In the [Berlin to New York example](../product/user-journeys.md#record-offline-during-a-time-zone-change),
+preserve April 1 on upload, retry and recovery import. Show the difference
+when the change arrives. A move to March 31 requires access to both dates.
+If a limited device's new local account day precedes its grant, explain
+the restriction and offer a history request. Never silently change the day
+or save an out-of-scope observation.
+
+Check [both sides of a correction](decisions/008-device-identity-and-recovery.md#date-corrections)
+at creation, import, receipt, retry and key distribution. Readers validate
+the author's grant at the referenced state separately from their own.
+Use opaque expected parent identifiers for conditional updates at the
+service. Verify the signed ancestry locally before applying changes.
+A server cannot validate encrypted dates.
+
+| Change by a full-history laptop | Phone authorized Tuesday |
+| --- | --- |
+| Monday entry uploaded Tuesday | No Monday key. |
+| Monday moved to Tuesday | A new, self-contained Tuesday revision. No Monday key, old text or edit trail. |
+| Tuesday moved back to Monday | A separately encrypted signed removal for Tuesday readers. Remove the entry and recompute. No replacement day, content or key. |
+| Retry of the phone's earlier Tuesday edit | The stale parent fails. Keep the edit for review. Never recreate the entry or send a replacement key. |
+
+A peer with access to both sides verifies the transition and signs the
+limited view or removal referencing the old visible revision where
+applicable. Require that attestation when the reader cannot inspect both
+sides. Never let a limited writer attest to a hidden date. Hold unverifiable
+changes. Keep removal markers through replay, catch-up and restore.
+Previously disclosed data cannot be recalled.
+
+Use distinct identifiers for repeatable taps and target one event on undo.
+For daily selections transmit the intended state against the observed
+version. Coalesce equal outcomes. Keep conflicting edits for explicit
+resolution, including concurrent indicator edits. A deletion prevents
+automatic resurrection. Recompute affected days without rewriting earlier
+comparisons or filling gaps with invented observations.
+
+## Membership and synchronization
+
+Sign the public role and encrypted grant details together. Provide the
+details to validating peers and recovery separately from observation keys.
+Use [the conflict protocol](security-protocol.md#concurrent-device-changes)
+to verify authority at each parent and preserve every valid revocation.
+No timestamp or delivery order can settle conflicting rights.
+
+| What the client knows | What may leave the device |
+| --- | --- |
+| Unchanged authentic state | Authorized uploads and key copies may continue. A hidden change remains possible. |
+| Verified revocation with a consistent successor | Only newly authorized distributions, excluding revoked readers. Rebuild pending attempts for the new state. |
+| Missing proof, rollback or unresolved branches | No personal uploads, key deliveries or approvals. Keep the queue encrypted and local work available. Allow security review and resolution. |
+| Two competing recoveries | Apply the same restrictions. Never combine readers. Require one fresh enrollment through confirmed recovery covering all branches. |
+
+- **Block.** Serialize all changes to protected groups for the account.
+  Apply both last-device checks and the exact proof rules in
+  [ADR-007](decisions/007-device-revocation.md#who-can-change-device-access).
+  Check blocks on reads, writes, reset proofs and approvals. A block leaves
+  cryptographic membership unchanged. A colluding operator can bypass it.
+- **Revoke.** Advance the signed membership state. Exclude removed keys
+  from every new distribution. Fresh per-revision keys implement rotation
+  without a shared day key. Sign a device confirmation only after persisting
+  the new state. Show initiation, confirmed devices and pending devices.
+- **Reconnect.** Bind the sync session to an enrolled key using a fresh
+  challenge. Check session, device authority and available state before
+  each ordinary sync read and write. The [recovery path](security-protocol.md#recovery-without-an-enrolled-client)
+  has separate permissions. Recheck the state at dispatch, including on
+  background retries. A previously transmitted copy cannot be withdrawn.
+- **Commit.** Use the [transaction and retry rules](security-protocol.md#commits-and-retries).
+  Only a capable client can compare two encrypted attempts for the same
+  operation. An acknowledgment establishes neither complete delivery nor
+  global freshness.
+- **Remove.** On voluntary retirement follow the [confirmation and last-device
+  rules](decisions/007-device-revocation.md#removing-the-current-device).
+  Persist the intent, stop sends, retry revocation and sign-out idempotently,
+  then finish scoped local cleanup on restart. Remote revocation preserves
+  the encrypted queue. Import only with user confirmation after fresh
+  enrollment to the same history, checking both dates and operation identities.
+
+An unchanged authentic state permits alternating sync. A malicious relay
+can [suppress a revocation](https://www.rfc-editor.org/rfc/rfc9420.html#section-16.9)
+indefinitely. An unaware writer may then send readable updates to the old
+device. Replaying a known superseded state must fail even after restart.
+A missing confirmation cannot distinguish suppression from disconnection.
+
+## Recovery and continuity
+
+Keep the account code verifier separate from the encrypted content
+recovery package. Consume the code and register its replacement in one
+transaction. If delivery fails, allow a freshly authenticated user to
+invalidate the inaccessible replacement and issue another. Retain the
+previous document for its still-valid content key. A device reset never
+needs to rotate that key.
+
+To recover, reauthenticate, fetch only the encrypted recovery package
+and signed evidence through the recovery path, unlock locally using the saved
+secret and verify scope, pinned fingerprint, signed chain and available
+checkpoints. Send only purpose-bound proofs. A wrong secret, substituted
+package or interrupted recovery leaves existing data intact. Anyone with
+the content secret and a matching encrypted backup can decrypt it offline.
+Account authentication controls the online workflow. It cannot protect a
+stolen backup paired with its secret.
+
+| Surviving evidence | Recovery procedure |
+| --- | --- |
+| An authorized device retains verified state | Compare branch tips and reconcile before issuing a grant. A limited device can regain full history using the matching recovery key. Keep other valid enrollments. |
+| Mutual revocation | Preserve both revocations. Use the [separate recovery path](decisions/008-device-identity-and-recovery.md#recovery-after-mutual-revocation) with a fresh identity and rotate before resuming uploads. |
+| All trusted device state is lost | Follow [D-041](decisions/008-device-identity-and-recovery.md#loss-of-all-trusted-device-state). The document authenticates the history root. It cannot establish the latest state. Warn about missing records. Retain the history and start a [new membership generation](security-protocol.md#recovery-without-an-enrolled-client) with one fresh device. |
+| No authorized device or usable content key | Explain irreversible loss. Offer a separately confirmed fresh start with new scope, keys and document. Never destroy the old history on a failed attempt or silently import it into the new one. |
+
+For a lost content secret, a full-history device with fresh account and
+local authentication can propose a new recovery package, verify a new
+document and rewrap every accessible revision. Track missing copies and
+interruptions before reporting success. A limited device cannot replace
+the recovery authority. If earlier history cannot be recovered, disclose
+the gap. Old documents can still decrypt matching old backups. Replacing
+a compromised authority requires a separate review of conflicting recovery
+claims and hidden updates before implementation.
+
+Keep encrypted user backups with a signed inventory of revisions, removals,
+membership evidence and recovery copies. Exclude live sessions and device
+private keys. A limited export contains only its permitted view and must
+never include a full recovery package. Verify restore into isolation before
+merging. Revalidate grants, revocations and removals against local evidence.
+Migrate by decrypting on a trusted client and encrypting for the destination
+scope after explicit approval. Warn before plaintext export. Delete active
+copies and stop redistribution on confirmed deletion. Document backup
+expiry and limits on remote erasure before shipping deletion.
+
+## Metadata and security review
+
+| Audience | Minimum proposed visibility |
+| --- | --- |
+| Service and privileged operators | Instance and account identifiers, username, credential verifiers, device public keys, status, full or limited role for last-device checks, opaque operation and parent identifiers, recipient relationships, encrypted sizes, network addresses and request timing. These can reveal activity and link edits. |
+| Authorized clients | Encrypt calendar settings, grant dates, observation dates, content, derived signals, self-checks and personal labels. Share grant details with authorized validators only. No observation type in a route or content-derived identifier. |
+| Operations and diagnostics | Use coarse outcomes and short-lived correlation identifiers. Disable request bodies, authorization headers, query secrets, crash payloads and personal fields in service, proxy and client diagnostics. Inspect backups and [log exclusions](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude) with synthetic fixtures. |
+
+For [F-023](decisions/007-device-revocation.md#personal-security-log), keep
+an account-scoped event identifier, category, opaque actor and target,
+reported time, reception time and verification result. Distinguish signed
+device evidence, service-reported events and locally detected conflicts.
+Retain the review list for a proposed 90 days from receipt. Keep unresolved
+warnings through resolution and retain required verification evidence
+independently of display expiry.
+
+Record approvals, grants, blocks, unblocks, revocations, password changes
+and resets, identity links, recoveries, secret changes and conflicts.
+Notify every reachable authorized device in-app on these events. Deduplicate
+by source and event identity, label delayed notices and retain local review
+during restricted sync. Exclude content and secrets even in errors. An
+empty log cannot prove absence of changes.
+
+## Evidence still required
+
+The [interoperability experiment](security-experiment.md) passed for
+the fixed profile and four offline restarts in each of two desktop
+browsers. Both declined persistent storage. Treat retention of pending
+edits as a separate risk from successful local encryption and unlock.
+
+The [device trust experiment](device-trust-experiment.md#signed-conflicts)
+exercised signed conflicts after pairing and recovery. The browsers
+enforced restrictions after restart. The service committed one linear
+history. Still verify resolution across clients, concurrent tabs and
+workers using the deployed transaction boundaries.
+
+Run the [local security checks](../agents/dev-env.md#security-protocol-experiments)
+alongside the [device checks](../agents/dev-env.md#device-availability-experiment).
+They exercise synthetic scenarios. The complete protocol remains untested.
+
+Before personal use, extend the [existing evidence plan](overview.md#evidence-required-before-daily-use).
+
+1. Independently review enrollment, signed history, recovery authority,
+   replay handling and key lifetimes. Test substituted keys, malformed
+   envelopes, concurrent branches and withheld state on real clients.
+   Give a limited and a revoked device all ciphertext, including backups.
+2. Run the noon scenario with alternating sessions, missing peers, recovery,
+   a late correction, stale imports, lost acknowledgments and rotation
+   midway through a long history transfer. Measure bytes, restart cost and
+   time to first usable view. Check date changes across midnight and daylight
+   saving transitions.
+3. Restart desktop and Android browsers offline, with third-party cookies
+   blocked and the service unavailable. Test locked tabs, eviction, failed
+   writes and the one-tap target after unlock. Repeat with synthetic accounts
+   sharing a profile. Verify logout and interrupted retirement.
+4. Exercise account isolation on the migrated service, pooled connections,
+   workers, retries and restored backups under the actual runtime role.
+   Check logs and network captures for synthetic secrets. Rehearse loss of
+   all state, an old restore, failed recovery and confirmed fresh start.
+
+Future [mobile shortcuts](overview.md#mobile-quick-actions-and-device-lock)
+need separate, revocable recording permissions and protected local writes
+without exposing history. Future observer grants must separate submission
+from reading. Neither inherits a user's device enrollment.

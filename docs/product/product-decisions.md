@@ -1,0 +1,57 @@
+# Product decisions
+
+The [product review](product-spec.md) approved D-001 through D-025.
+The [roadmap](roadmap.md) proposes release sequencing. Numbers identify decisions
+independently of [feature IDs](feature-catalog.md).
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-001 | Adopt the [Appsfactory AI Development Lifecycle](https://web.archive.org/web/20260716132122/https://www.appsfactory.de/en/our-cases/aidlc-whitepaper) incrementally. | Test both product value and the development process through actual use. |
+| D-002 | The most critical active indicator determines the daily color. | Positive events must never conceal a red observation. |
+| D-003 | Hide advanced controls until requested. | Routine use must be possible with minimal effort. |
+| D-004 | Account for frequency, duration, direction and recovery. | Six consecutive red days differ from six isolated ones. |
+| D-005 | Only green days count as recovery. | Yellow still indicates strain. |
+| D-006 | Start with a revisable load model. | Longer periods of strain should remain visible after a single good day. |
+| D-007 | Show daily, monthly and yearly perspectives. | Immediate and longer-term patterns can differ. |
+| D-008 | Warn separately about missing observations. | Absence of entries deserves attention without inventing evidence. |
+| D-009 | Build an open-source product for self-hosting and multiple users, with possible future hosting. | Helping people is the primary objective. |
+| D-010 | Support trusted observers and voluntary sharing later. | A person's sense of normal can shift. |
+| D-011 | Keep perspectives separate and flag critical disagreements pending reflection. | Important input should be hard to miss without overriding personal records. |
+| D-012 | Let users prepare optional responses to yellow and red. | Choosing an action in advance can lower effort later. |
+| D-013 | Treat phone and desktop as equally important. | Recording should be possible wherever the user is. |
+| D-014 | Support daily selections and repeated timestamped events. | Several distributed breaks differ from one break. |
+| D-015 | Allow an action to link to an indicator. | One confirmation should suffice for recording a completed action. |
+| D-016 | Offer configurable preventive reminders. | Timely prompts may help, but additional pressure undermines the goal. |
+| D-017 | Start with server-backed synchronization and offline capture. Preserve a future standalone path. | Users need control over where data lives. |
+| D-018 | Require end-to-end encryption from the first release. | Operating an instance must give no access to personal content. |
+| D-019 | Accept irreversible loss when every recovery path is lost. | The operator must have no recovery bypass. Allow a fresh start. |
+| D-020 | Combine a calm home screen, optional analysis and Zen mode. | Detailed exploration and quick recording need different interfaces. |
+| D-021 | Default to manual Zen mode with optional automation. | The user decides when the interface changes. |
+| D-022 | Begin daily use at v0.2.0. | Experience should influence subsequent priorities early. |
+| D-023 | Count useful reflection on unexpected signals, especially red, as success. | Personal rules can reveal a change in what feels ordinary. |
+| D-024 | Include a voluntary self-check before revealing the signal in v0.2.0. | Capture the first impression without influencing the calculation. |
+| D-025 | Count more self-initiated recovery actions as an independent success. | Acting more often is valuable even without a surprising signal or a recommendation. |
+
+## Clarification after product validation
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-026 | Support the full desktop workflow in a browser without installation. Favor cross-platform mobile access and prioritize Android if a separate app is needed. | D-013 calls for equal access on phone and desktop. Requiring desktop software would add an unnecessary step. |
+| D-027 | Start with a Progressive Web App (PWA). Design for an additional cross-platform mobile app from the outset, targeting Android first. Plan widgets, quick actions and interactive notifications. | Opening the app to record every break adds friction precisely when people have little energy to spare. |
+| D-028 | By default, configured quick actions require an unlocked phone and no separate app unlock. Users can allow individual actions on the lock screen and revoke each one independently. | Each user decides which actions are convenient and appropriate to expose on a locked device. |
+| D-029 | Before the first personal observation, verify selected parts of both secrets from the saved [recovery document](../architecture/decisions/006-local-account-recovery.md#one-recovery-document) locally. | Catch an incomplete backup before the user builds a history they could lose under D-019. |
+| D-030 | Allow enrolled devices to work offline indefinitely after local unlock. Explain the [limits of device revocation](../architecture/decisions/007-device-revocation.md#what-revocation-protects). | A prolonged outage must not lock users out of their local history. A disconnected device can retain access to existing copies. |
+| D-031 | Treat authorized devices as equals. Let them sync at different times without a primary device or independent confirmation service. Accept the [risk of a withheld revocation](../architecture/decisions/007-device-revocation.md#accepted-risk-of-a-withheld-revocation). | Users can alternate between phone and desktop without keeping either available for the other. Each device enforces the revocations it has verified. |
+| D-032 | Preserve verified revocations over conflicting approvals. During [unresolved conflicts](../architecture/decisions/007-device-revocation.md#conflicting-device-changes), pause personal uploads and new approvals while retaining local use and security review. | A competing approval must not restore revoked access or expose pending observations. |
+| D-033 | Provide a [personal security log](../architecture/decisions/007-device-revocation.md#personal-security-log) and in-app notices for particularly important changes on reachable authorized devices. | Users need to recognize unexpected changes without exposing their observations or secrets. |
+| D-034 | Give each additional device the current configuration and observations from the start of its authorization day onward. Let users [request full history](user-journeys.md#request-access-to-earlier-observations) from a full-history device or recover it after reauthentication with their content recovery key. | All entries on the first day can contribute to the signal while earlier history stays private by default. |
+| D-035 | Limit permanent revocation of a full-history device to another full-history device or the content recovery path. Extend [last-device protections](../architecture/decisions/007-device-revocation.md#who-can-change-device-access) to the last full-history device. | An active limited device cannot replace the user's last route to earlier history. |
+| D-036 | Grant the first device full history access automatically after initial setup and verification of both recovery secrets. | The user needs a way to approve later history requests without a permanent primary device. |
+| D-037 | Use one user-selected [time zone](domain-model.md#calendar-days-and-corrections) across devices. Suggest the local zone at setup. Later zone changes preserve assigned days and existing access boundaries. | A trip or different device clock settings must not regroup existing observations or change who can read them. |
+| D-038 | Apply history access to the effective observation date. Limited devices may create, correct and delete only within their grant. Check both dates on a move. | Corrections can change visibility without disclosing earlier versions or allowing edits to inaccessible history. |
+| D-039 | Keep the [day shown at offline capture](domain-model.md#calendar-days-and-corrections) during a zone change. Apply the verified change to subsequent captures. Offer an explicit correction when the days differ. | A silent move can change the signal and who can read an entry. Devices may temporarily assign different days to the same instant. |
+| D-040 | Let a newly authorized device record with verified current configuration while [eligible history is pending](user-journeys.md#request-access-to-earlier-observations). Mark the result as provisional until known gaps close. Allow any capable authorized device or user-controlled recovery to supply missing keys. | Recording need not wait for the original writer. A late observation may change the result. |
+| D-041 | After [loss of all trusted device state](user-journeys.md#recover-after-losing-all-trusted-device-state), recover available history with the saved content key after reauthentication. Start future writes with just one fresh enrollment. Require fresh approval for every returning device. | An authentic but outdated device list may omit a revocation. Repeating enrollment protects future observations. |
+
+Review these decisions against the [success questions](product-spec.md).
+Record later changes with their evidence and identify which decisions they replace.

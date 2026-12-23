@@ -1,0 +1,79 @@
+name: Mood Observer task
+description: Define one clear, verifiable work package.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic observations only. Do not include personal histories or account details.
+        Reference the relevant feature ID and decision record when available.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What problem should this task solve, and what should change?
+    validations:
+      required: true
+  - type: input
+    id: planning
+    attributes:
+      label: Project and parent task
+      description: Link the project and any parent task. Use the board for status and work order.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: State what is included and any important exclusions. Keep the task small enough for one review.
+    validations:
+      required: true
+  - type: input
+    id: release_target
+    attributes:
+      label: Release target and acceptance gate
+      description: Link the release milestone and its final acceptance issue. Set the native Milestone field after creation. Cross-release trackers link all child milestones.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Use checkboxes for observable results that define completion.
+      placeholder: '- [ ] A specific result can be verified.'
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Link required tasks or decisions. State None if there are no dependencies.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: Describe checks and evidence. Include offline retries and cross-account isolation when affected.
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: Sources and context
+      description: Link the feature catalog entry, relevant product or architecture decisions, and official references. State None if not applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: handoff
+    attributes:
+      label: Handoff
+      description: Use this format for progress updates and review. Fill it when work starts.
+      placeholder: |
+        - Review link and checked code version:
+        - Completed / remaining:
+        - Checks and results, including skipped checks:
+        - Blockers:
+        - Next step:
+        - Release target / readiness / blocking issues or checks / next release step:
+    validations:
+      required: false
