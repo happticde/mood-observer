@@ -1,6 +1,5 @@
 # Development and verification
 
-The checkout contains specifications, device models and security experiments.
 Reviewing the specifications requires no running services.
 
 Run from the repository root.
@@ -78,6 +77,43 @@ in the browsers. The service commits only one history. The runner
 stops the service and removes the profiles on exit. These restarts require
 the local publisher. See [coverage and limitations](../architecture/device-trust-experiment.md).
 
+## Pooled account isolation
+
+Run the [A1 integration test](../../tests/postgres/check-isolation.sh) from
+the repository root with Docker running. Have the .NET 10 SDK image
+`mcr.microsoft.com/dotnet/sdk:10.0-noble` and the matching
+`postgres:17-alpine` or `postgres:18-alpine` image locally. The Release
+build restores [Npgsql 11.0.0](https://www.nuget.org/packages/Npgsql/11.0.0)
+from NuGet for the test host only.
+
+```sh
+sh tests/postgres/check-isolation.sh 17
+sh tests/postgres/check-isolation.sh 18
+```
+
+Each run creates a disposable cluster on isolated loopback. Trust authentication
+is confined to that cluster. No host port or existing database is used.
+`mood_migration` applies the [first migration](../../server/migrations/001_account_operations.sql)
+and independently reads all stored rows. The host connects as `mood_runtime`
+with schema usage and table privileges for select, insert, update and delete.
+It checks ownership, active row-level security, lack of role memberships and
+the absence of administrative, bypass and truncate privileges.
+
+Expect three “Account isolation passed” lines, after migration, rollback
+and worker retry. The [in-process host](../../tests/postgres/isolation/Program.cs)
+compares unfiltered responses for A, B, no account and A with synthetic
+expectations. Both accounts use the same operation identifier. Check that
+foreign updates and deletes affect zero rows and that inserts for another
+account and ownership transfers fail. The worker interrupts a write, lets
+other requests reuse the connection and retries the entire
+[transaction](../../server/AccountTransaction.cs). A changed PostgreSQL
+backend process or leaked account setting fails the run.
+
+This covers synthetic principals and one table. Repeat with authenticated
+browser sessions in [A3](../architecture/implementation-plan.md#a3).
+Device revocation, lost responses and restoration of the complete schema
+remain part of [release verification](../architecture/implementation-plan.md#final-acceptance).
+
 ## PostgreSQL isolation experiment
 
 With Docker running and a local `postgres:18-alpine` or `postgres:17-alpine`
@@ -88,5 +124,5 @@ See [ADR-002](../architecture/decisions/002-server-database.md#initial-evidence)
 for coverage and limits.
 
 Use the [architecture checks](../architecture/overview.md#evidence-required-before-daily-use)
-to plan the first implementation tests. Add verified build and test commands
-here as each component becomes runnable.
+to plan further tests. Add verified build and test commands here as each
+component becomes runnable.
