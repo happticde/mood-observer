@@ -6,7 +6,7 @@ the repository and project board.
 
 ## Starting a task
 
-Read [the handoff](docs/agents/handoff.md) to resume discovery and
+Read [the handoff](docs/agents/handoff.md) for context and
 [development checks](docs/agents/dev-env.md) before running project commands.
 Open only the sections relevant to the current decision or work item.
 
@@ -15,7 +15,57 @@ Open only the sections relevant to the current decision or work item.
 | What outcome are we checking? | [Product specification](docs/product/product-spec.md) and [journeys](docs/product/user-journeys.md) |
 | What behavior is expected? | [Feature IDs](docs/product/feature-catalog.md), [domain rules](docs/product/domain-model.md) and [product decisions](docs/product/product-decisions.md) |
 | What has engineering accepted? | [Architecture decision index](docs/architecture/overview.md#client-strategy). Proposals remain open. |
-| What comes next? | [Roadmap](docs/product/roadmap.md) during discovery, then the [Mood Observer project](https://github.com/orgs/happticde/projects/3) and linked tasks. |
+| What comes next? | [Mood Observer project](https://github.com/orgs/happticde/projects/3) and linked issues for delivery. See the [roadmap](docs/product/roadmap.md) for release goals. |
+
+## Standard AIDLC workflow
+
+Apply the [AI Development Lifecycle (AIDLC)](docs/product/product-decisions.md)
+when the user asks in any language to **take the next available GitHub
+project task through a pull request (PR)** or names an issue for that
+workflow. That request covers one issue, its project and issue updates,
+implementation, verification, review, commits, task branch push and PR.
+Respect narrower requests. Leave merges, releases and documentation
+publication to the user.
+
+1. **Select one issue.** Check live project fields, active work and linked
+   PRs first. Keep one implementation task in progress. Resume it or
+   reconcile its merged PR before selecting new work. If only human
+   review or merge remains, report the PR and stop. If the user names
+   an issue, check its prerequisites and flag any conflict.
+   Otherwise choose an unblocked task in the current milestone, using
+   priority when available and then board order. Verify dependencies against
+   merged work. If the board is unavailable or nothing is ready, explain
+   the blocker. Never infer readiness from the handoff alone.
+2. **Confirm scope.** Read the issue, comments, parent, milestone, final
+   acceptance issue and relevant decisions. Identify observable acceptance
+   checks. Resolve routine engineering choices independently. Involve the
+   user only for material trade-offs, product decisions, fundamental
+   architecture changes, blockers or required permissions. For final
+   acceptance, follow the issue's release checks and report readiness.
+   Only create a branch and PR when repository changes are needed.
+3. **Start or resume.** Check the branch, working tree and remote. Fetch
+   `origin/main`. Create `codex/<issue>-<short-name>` from that base or
+   resume the existing task branch. Preserve unrelated work. Set the
+   project item to `In Progress` when starting and record the branch
+   and planned checks in the issue.
+4. **Implement and review.** Reproduce the problem or establish an
+   acceptance test. Implement the scoped change and update relevant docs.
+   Run the [applicable checks](docs/agents/dev-env.md), including isolation,
+   offline and retry cases where affected. Review the full diff against
+   the acceptance criteria, fix findings and rerun affected checks.
+5. **Deliver for review.** Stage only intended files, check the staged
+   diff and commit in English. Push only the task branch. Open or update
+   one PR against `main` linking the issue. Verify the remote head, base
+   and available checks. Distinguish failures and pending checks from
+   passes. Never report blocked work as complete.
+6. **Hand off.** Update the issue using the [task form](.github/ISSUE_TEMPLATE/task.yml).
+   Include the PR, checked commit, results and skips, remaining work,
+   blockers, release readiness and next step. For a verified PR awaiting
+   human review, use `Review` if available.
+   Otherwise keep `In Progress` and note that the PR awaits review.
+   Verify saved updates. Report the PR and next task to the user and
+   stop. On resumption, confirm the merge and acceptance criteria before
+   marking the item `Done`. Avoid duplicate PRs and repeated updates.
 
 ## Keeping context small
 
