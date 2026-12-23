@@ -13,14 +13,21 @@ import type { createSession } from "./session.js";
 import type { createWriter } from "./writer.js";
 
 type Version = Calendar & { version: number };
+type Reference = [string, string];
+type Sequence = { operations: string[]; prefixes: number[] };
 type Request = { missing: string[]; parts: Record<string, number[]> };
-type Progress = Request & { grant: string; after: string; summarized: boolean; waiting: Edit[] };
+type Progress = Request & {
+  grant: string; after: string; summarized: boolean; waiting: Edit[];
+  pages?: Record<string, { count: number; keys: Record<number, string>; prefixes: number[] }>;
+  blocks?: Record<string, Reference[]>;
+};
 export type TransferState = {
   calendar?: Version;
   delivery?: Progress;
   boundaries?: Record<string, string>;
   requests?: Record<string, Request>;
   sent?: Record<string, string>;
+  sending?: Record<string, Sequence>;
 };
 type Context = {
   identity: ActiveIdentity | Applicant; hpke: Hpke; session: ReturnType<typeof createSession>;
@@ -30,7 +37,7 @@ type Context = {
 };
 
 type Summary = {
-  kind: "summary"; configuration: string; references: [string, string][];
+  kind: "summary"; configuration: string; references: Reference[]; prefixes?: number[];
   calendar?: Version; boundaries?: Record<string, string>;
 };
 type Page = Summary & { position: string; part: number; count: number };
@@ -85,23 +92,90 @@ export function reconcile(local: Edit[], pending: string[], progress: Progress, 
   return applied;
 }
 
-// Keep a completed position as an empty list. A replay of just one of
-// its pages must not turn a complete transfer back into a partial one.
-export function cover(progress: Progress, { position, count, part }: Pick<Page, "position" | "count" | "part">) {
-  check(/^[0-9a-f]{64}$/.test(position) && Number.isSafeInteger(count) && count > 0 && count <= 65536 &&
-    Number.isSafeInteger(part) && part >= 0 && part < count);
-  if (count === 1) {
-    progress.summarized = true;
-    return;
-  }
-  const parts = progress.parts[position];
-  if (parts?.length === 0 || parts?.includes(part)) return;
-  const received = [...parts ?? [], part];
-  if (received.length === count) progress.summarized = true;
-  progress.parts[position] = received.length === count ? [] : received;
+const positionOf = (configuration: string, references: Reference[]) =>
+  hash([configuration, JSON.stringify(references)]);
+
+// IndexedDB orders random IDs, so a new edit can sort before any old one.
+// Retain the interrupted order, but only use freshly authorized views.
+export function sequence(edits: Edit[], prior?: Sequence): Sequence {
+  const ids = new Set(edits.map(edit => edit.operation));
+  if (!prior || !prior.operations.every(id => ids.has(id)))
+    return { operations: [...ids], prefixes: [] };
+  for (const id of prior.operations) ids.delete(id);
+  if (!ids.size) return prior;
+  return { operations: [...prior.operations, ...ids], prefixes: [...prior.prefixes, prior.operations.length] };
 }
 
 const incomplete = (progress: Progress) => Object.entries(progress.parts).filter(([, parts]) => parts.length);
+
+// On upgrade, retain unresolved requirements but never combine pages, edits
+// or relay cursors from two grants. A new summary must stand on its own.
+export function resume(grant: string, previous?: Progress): Progress {
+  if (previous?.grant === grant) return structuredClone(previous);
+  return {
+    grant, after: "", summarized: false, waiting: [],
+    parts: previous ? Object.fromEntries(incomplete(previous)) : {},
+    missing: previous ? [...previous.missing, ...previous.waiting.map(edit => edit.operation)] : [],
+  };
+}
+
+// A length is only a hint. Recompute the position from ordered, authenticated
+// references, including the configuration and the day of every operation.
+export async function cover(progress: Progress, page: Page, firstDay?: string) {
+  const { position, count, part, configuration, references, prefixes = [] } = page;
+  check(typeof position === "string" && /^[0-9a-f]{64}$/.test(position) &&
+    Number.isSafeInteger(count) && count > 0 && count <= 65536 &&
+    Number.isSafeInteger(part) && part >= 0 && part < count);
+  check(Array.isArray(references) && references.length <= pageSize &&
+    (part === count - 1 ? count === 1 || references.length > 0 : references.length === pageSize));
+  check(Array.isArray(prefixes) && prefixes.every((size, i) =>
+    Number.isSafeInteger(size) && size > (prefixes[i - 1] ?? pageSize) && size < count * pageSize));
+  for (const reference of references) {
+    check(Array.isArray(reference) && reference.length === 2);
+    const [operation, day] = reference;
+    check(validId(operation) && validDay(day) && (firstDay === undefined || day >= firstDay));
+    progress.missing.push(operation);
+  }
+  if (count === 1) {
+    check(!prefixes.length && position === await positionOf(configuration, references));
+    progress.summarized = true;
+    return;
+  }
+  // A second supplier can send the same position with different hints.
+  // Recheck its evidence without reopening an already complete position.
+  const complete = progress.parts[position]?.length === 0;
+  if (complete && !prefixes.length && !progress.pages?.[position] && !incomplete(progress).length) return;
+  const pages = progress.pages ??= {};
+  const saved = pages[position] ??= { count, keys: {}, prefixes: [] };
+  // Repeated interruptions commonly leave many copies of the same first page.
+  const blocks = progress.blocks ??= {};
+  const key = await positionOf(configuration, references);
+  check(saved.count === count && (!saved.keys[part] || saved.keys[part] === key));
+  blocks[key] = references;
+  saved.keys[part] = key;
+  saved.prefixes = [...new Set([...saved.prefixes, ...prefixes])];
+  const received = Object.keys(saved.keys).map(Number);
+  if (!complete) progress.parts[position] = received;
+  if (received.length !== count) return;
+  const all = Object.values(saved.keys).flatMap(key => blocks[key]);
+  check(position === await positionOf(configuration, all));
+  for (const size of saved.prefixes) {
+    check(size < all.length);
+    const covered = await positionOf(configuration, all.slice(0, size));
+    progress.parts[covered] = [];
+    delete pages[covered];
+  }
+  progress.summarized = true;
+  progress.parts[position] = [];
+  delete pages[position];
+  if (!Object.keys(pages).length) {
+    delete progress.pages;
+    delete progress.blocks;
+    return;
+  }
+  const used = new Set(Object.values(pages).flatMap(page => Object.values(page.keys)));
+  for (const key of Object.keys(blocks)) if (!used.has(key)) delete blocks[key];
+}
 
 export function transfers({ identity, hpke, session, device, writer, current, sync, guard, checkpoint }: Context) {
   const { root } = identity.enrollment, account = root[4];
@@ -153,22 +227,39 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     const { records, pendingIds } = await writer().records(current);
     check(!records.some(partial));
     const pending = new Set(pendingIds);
-    const edits = visibleEdits(records.filter(edit => !pending.has(edit.operation)), full ? undefined : firstDay);
+    const visible = visibleEdits(records.filter(edit => !pending.has(edit.operation)), full ? undefined : firstDay);
     const reference = await hash(chain.at(-1)!);
-    const summary: Summary = { kind: "summary", configuration: chain[1][13],
-      references: edits.map(edit => [edit.operation, readEdit(edit).day]) };
+    const configuration = chain[1][13];
+    const references = (edits: Edit[]): Reference[] => edits.map(edit => [edit.operation, readEdit(edit).day]);
+    const summary: Summary = { kind: "summary", configuration, references: references(visible) };
     if (!applicant) {
       summary.calendar = device.calendar;
       if (full) summary.boundaries = device.boundaries;
     }
-    // Two suppliers with the same eligible history can finish each
-    // other's pages. Only the original device includes calendar updates.
-    const position = await hash([summary.configuration, JSON.stringify(summary.references)]);
-    const snapshot = await hash([position, JSON.stringify([summary.calendar, summary.boundaries])]);
+    // Cache the local order separately so a completed retry does not
+    // immediately trigger another send of the same records.
+    const canonical = await positionOf(configuration, summary.references);
+    const snapshot = await hash([canonical, JSON.stringify([summary.calendar, summary.boundaries])]);
     const requested = device.requests?.[reference];
-    if (!requested && device.sent?.[reference] === snapshot) return;
+    const prior = device.sending?.[reference];
+    if (!prior && !requested && device.sent?.[reference] === snapshot) return;
+    const order = sequence(visible, prior);
+    let edits = visible, position = canonical;
+    if (prior) {
+      const byId = new Map(visible.map(edit => [edit.operation, edit]));
+      edits = order.operations.map(id => byId.get(id)!);
+      summary.prefixes = order.prefixes;
+      summary.references = references(edits);
+      position = await positionOf(configuration, summary.references);
+    }
     const needed = requested && new Set(requested.missing);
     const count = Math.max(1, Math.ceil(edits.length / pageSize));
+    // Save before dispatch. A lost reply can still leave page zero in the inbox.
+    if (count > 1 && prior !== order) await exclusively(async () => {
+      await guard(state.tips);
+      check(device.sending?.[reference] === prior);
+      await checkpoint({ sending: { ...device.sending, [reference]: order } }, []);
+    });
     for (let part = 0; part < count; ++part) {
       const start = part * pageSize;
       await send(chain, { ...summary, position, part, count, references: summary.references.slice(start, start + pageSize) });
@@ -184,7 +275,9 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
       if (requests[reference] === requested) delete requests[reference];
       const sent = { ...device.sent };
       if (!requested) sent[reference] = snapshot;
-      await checkpoint({ requests, sent }, []);
+      const sending = { ...device.sending };
+      if (sending[reference] === order) delete sending[reference];
+      await checkpoint({ requests, sent, sending }, []);
     });
   }
 
@@ -205,10 +298,9 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
       const grant = saved?.fullGrant ?? saved?.approval;
       check(!!saved?.active && !!grant && !!saved.approval);
       const full = !!saved.fullGrant, firstDay = saved.active.firstDay;
+      check(validDay(firstDay));
       const previous = device.delivery;
-      const progress: Progress = previous && previous.grant === grant.at(-1) ? structuredClone(previous) :
-        { grant: grant.at(-1)!, after: "", summarized: false, parts: {}, waiting: [],
-          missing: previous ? [...previous.missing, ...previous.waiting.map(edit => edit.operation)] : [] };
+      const progress = resume(grant.at(-1)!, previous);
       const rows = await exchange(state, await inbox(applicant, state.tip, grant, progress.after));
       current();
       if (!rows.length) return;
@@ -242,13 +334,8 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
           incoming.push(...message.edits);
           continue;
         }
-        check(message.kind === "summary" && message.configuration === saved.approval[13] &&
-          Array.isArray(message.references) && message.references.length <= pageSize);
-        cover(progress, message);
-        for (const [operation, day] of message.references) {
-          check(validId(operation) && validDay(day) && (full || day >= firstDay));
-          progress.missing.push(operation);
-        }
+        check(message.kind === "summary" && message.configuration === saved.approval[13]);
+        await cover(progress, message, full ? undefined : firstDay);
         if (message.calendar) {
           const next = message.calendar, prior = change.calendar ?? device.calendar;
           check(sender === root[7] && Number.isSafeInteger(next.version) && next.version > 0 &&

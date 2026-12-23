@@ -58,6 +58,73 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
   const receive = call("receiveHistory"), committed = () => attempts("/revisions");
   const visible = [];
 
+  // Drop the reply after the chosen envelope has reached the relay.
+  async function interrupt(writer, target, envelopes) {
+    await writer(`window.send = session.relay; window.sent = 0;
+      session.relay = async (...args) => {
+        const reply = await send(...args);
+        if (++sent === ${envelopes}) throw Error("Interrupted");
+        return reply;
+      }; void 0`);
+    await assert.rejects(writer(call("sendHistory", target)));
+    assert.equal(await writer("session.relay = send; sent"), envelopes);
+  }
+
+  async function snapshot(reader, device) {
+    const row = await reader(vault(account));
+    rows.push(json(row));
+    return JSON.parse(inspect(row, device.passphrase, root, "applicant", value => local.push(value)));
+  }
+
+  async function changedHistory(writer, peer, hidden, instant) {
+    // The full reader can see all 65 breaks, including the previous day.
+    await interrupt(writer, peer.id, 2);
+    async function partial(reader) {
+      const { delivery } = await snapshot(reader, helper);
+      const { provisional, gaps, active } = await reader(view);
+      assert.ok(provisional && gaps === 48 && delivery.missing.length === 48 && active.length === 16);
+      assert.equal(delivery.after, "2");
+      assert.deepEqual(Object.values(delivery.parts), [[0]]);
+      return json([delivery, active.map(entry => entry.operation)]);
+    }
+    const before = await recoveryScreen(async reader => {
+      await connect(reader, helper);
+      await reader(receive);
+      const saved = await partial(reader);
+      await reader("session.logout()");
+      return saved;
+    });
+    // Reopen the supplier's encrypted checkpoint before changing its log.
+    await writer("session.logout()");
+    await connect(writer, owner);
+    visible.push(await writer(tap(instant)));
+    assert.equal((await writer(upload)).pending, 0);
+    // Two summary pages and five batches. Lose the last reply so that
+    // retry sends fresh envelopes for both pages of the changed history.
+    await interrupt(writer, peer.id, 7);
+    await recoveryScreen(async reader => {
+      await connect(reader, helper);
+      assert.ok(await partial(reader) === before);
+      await reader(`(${reorder})()`);
+      for (let attempt = 0; attempt < 2; ++attempt) {
+        if (attempt) await writer(call("sendHistory", peer.id));
+        await reader(receive);
+        const { delivery } = await snapshot(reader, helper);
+        assert.equal(Number(delivery.after), 2 + 7 * (attempt + 1));
+        const { active, gaps, provisional } = await reader(view);
+        const expected = new Set([hidden, ...visible]);
+        assert.ok(await reader("reordered") && active.length === 66 && expected.size === 66 &&
+          active.every(item => expected.delete(item.operation)));
+        assert.ok(gaps === 0 && !provisional && Object.values(delivery.parts).every(parts => !parts.length));
+      }
+      const sent = attempts("/relay").length;
+      await writer(call("sendHistory", peer.id));
+      assert.equal(attempts("/relay").length, sent);
+      await reader("session.logout()");
+    });
+    console.log("Interrupted delivery of 65 breaks converged to 66 after restart, reversed pages and retry.");
+  }
+
   async function configure(writer, reader, device) {
     await connect(reader, owner, false);
     await reader(`setup.join(...${json([recovery.enrollment, device.passphrase])})`);
@@ -125,23 +192,19 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
       const { id: target, firstDay } = await configure(writer, reader, phone);
       const midnight = Date.parse(firstDay), earlier = day(midnight - 24 * hour);
       const hidden = await writer(tap(midnight - 12 * hour));
-      for (let batch = 0; batch < 8; ++batch) {
-        for (let i = 0; i < 16; ++i) visible.push(await writer(tap(midnight + 12 * hour + 16 * batch + i)));
-        assert.equal((await writer(upload)).pending, 0);
+      const noon = midnight + 12 * hour;
+      for (let i = 0; i < 128; ++i) {
+        if (i === 64) await changedHistory(writer, peer, hidden, noon + i);
+        else visible.push(await writer(tap(noon + i)));
+        if (i % 16 === 15) assert.equal((await writer(upload)).pending, 0);
       }
       assert.equal(sql(`SELECT count(*) FROM mood.revisions WHERE account_id = '${account}'`), "129");
       // 01:00 UTC belongs to the first authorized day in Berlin and to yesterday in New York.
       await writer(call("changeZone", zone));
       const saved = await firstSave(reader, offline, firstDay, midnight + hour);
       await writer(call("sendHistory", peer.id));
-      // Interrupt the second batch after a committed summary and 16 edits.
-      await writer(`window.send = session.relay; window.sent = 0;
-        session.relay = async (...args) => {
-          if (++sent === 3) throw Error("Interrupted");
-          return send(...args);
-        }; void 0`);
-      await assert.rejects(writer(call("sendHistory", target)));
-      assert.equal(await writer("session.relay = send; sent"), 3);
+      // Interrupt after a committed summary and 16 edits.
+      await interrupt(writer, target, 2);
       await reader(`(${reorder})()`);
       assert.ok(await reader(`(${abortWrite})("put", () => ${receive})`));
       assert.equal((await reader(view)).active.length, 1);
@@ -230,16 +293,14 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
     });
     // Inspect even the authenticated plaintext of every envelope addressed to the
     // limited reader. A hidden day or the old parent's ID must not appear there.
-    const row = await reader(vault(account));
-    rows.push(json(row));
-    const snapshot = JSON.parse(inspect(row, phone.passphrase, root, "applicant", value => local.push(value)));
+    const { identity, pairing } = await snapshot(reader, phone);
     const messages = attempts("/relay").map(item => JSON.parse(item.sent).fields)
       .filter(fields => fields[2] === "relay" && fields[4] === account && fields[9] === target);
     assert.ok(messages.some(fields => fields[7] === peer.id) && messages.some(fields => fields[7] === root[7]));
     let forwarded = 0;
     for (const fields of messages) {
       const signer = fields[7] === peer.id ? peer.signer : root[9];
-      const payload = await envelope.openEnvelope(hpke, snapshot.identity, snapshot.pairing.approval, signer, fields);
+      const payload = await envelope.openEnvelope(hpke, identity, pairing.approval, signer, fields);
       if (fields[7] === peer.id && payload.kind === "batch") forwarded += payload.edits.length;
       const clear = json(payload);
       assert.ok(!clear.includes(earlier) && !clear.includes(hidden), "Excluded history in limited delivery");

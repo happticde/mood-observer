@@ -948,18 +948,32 @@ grant. The [inbox](../../server/migrations/015_delivery_relay.sql) is
 scoped by account, device and grant. The service sees these identifiers,
 parent links on mutations, timing, sizes and positions.
 
-The recipient combines known requirements across summaries. It commits
-the verified calendar, records, waiting children, missing IDs and position
-together. A shorter summary or an empty inbox cannot close a known gap.
-The provisional label covers the entire break list. Daily scoring belongs
-to v0.2.0.
+Before sending the first page of a multi-page summary, the supplier
+saves its operation order in the encrypted vault for that grant.
+Random IDs can put a new operation anywhere in the local log. On retry
+the supplier filters committed records again. If every earlier operation
+is still eligible, it keeps their order and appends the new ones. The
+encrypted pages include the lengths of interrupted summaries. A successful
+send clears the saved order.
+
+The recipient combines pages by position and page number across authorized
+suppliers. It verifies the position by hashing the configuration reference
+and ordered pairs of operation ID and day. For each earlier length it
+repeats the check on that prefix. Only an exact match closes the earlier
+position. Replaying a single page cannot reopen it. The recipient commits
+the pages, calendar, records, waiting children, missing IDs and relay
+cursor together. A missing edit or parent still keeps the list provisional.
+Daily scoring belongs to v0.2.0.
 
 The [checks](../agents/dev-env.md#calendar-and-delayed-delivery) exercise
 foreground browser controllers with an experimental encryption provider.
 Only a full reader with the approval binding can attest to a hidden move.
 Recipients rely on that attestation. A relay can withhold evidence.
-Changed histories can repeat earlier batches. The local log is read in
-full and pending references must fit the encrypted vault. Inbox retention,
+An interrupted transfer without a saved order, or one whose earlier
+references cannot be reproduced after a grant change, can still need
+the exact earlier summary. Changed histories can repeat earlier batches.
+The local log is read in full. Saved orders and distinct pending pages
+must fit the encrypted vault. Inbox retention,
 larger histories, Android and independent security review remain open.
 
 ## Recovery and continuity

@@ -55,14 +55,118 @@ assert.deepEqual(new Set(progress.missing), new Set([out.operation, back.operati
 assert.equal(accept([out], true)[0].operation, next.operation);
 assert.deepEqual(progress.missing, []);
 assert.throws(() => accept([arrival], true));
-const pages = { parts: {}, summarized: false };
-const position = "a".repeat(64);
-for (const part of [1, 1, 0, 1]) transfer.cover(pages, { position, count: 2, part });
-assert.ok(pages.summarized && pages.parts[position].length === 0);
 const stale = row("4", undoBreak({ records: [tap], pending: 0 }, tap.operation));
 const view = mergeEdits([tap, stale], [out], [stale.operation]);
 assert.deepEqual(view.conflicts, [stale.operation]);
 assert.equal(view.active[0].operation, out.operation);
+
+// The new ID sorts before every ID in the interrupted transfer.
+const breaks = Array.from({ length: 130 }, (_, i) =>
+  ({ operation: (i + 1).toString(16).padStart(32, "0"), intent: tap.intent }));
+const initial = breaks.slice(0, 65), changed = [tap, ...initial];
+const interrupted = transfer.sequence(initial);
+const retry = transfer.sequence(changed, structuredClone(interrupted));
+assert.deepEqual(retry.operations, [...interrupted.operations, tap.operation]);
+assert.deepEqual(transfer.sequence(changed.toReversed(), retry), retry);
+assert.deepEqual(transfer.sequence(breaks, retry).prefixes, []);
+
+async function summary({ operations, prefixes }, day = firstDay, configuration = config.calendar) {
+  const references = operations.map(operation => [operation, day]);
+  const position = await exchange.hash([configuration, JSON.stringify(references)]);
+  const count = Math.max(1, Math.ceil(references.length / 64));
+  return Array.from({ length: count }, (_, part) => ({ kind: "summary", position, configuration, count,
+    part, prefixes, references: references.slice(part * 64, part * 64 + 64) }));
+}
+const [old] = await summary(interrupted), [start, end] = await summary(retry);
+const partial = transfer.resume("limited");
+await transfer.cover(partial, old, firstDay);
+const firstBatch = reconcile([], [], partial, initial.slice(0, 16), firstDay, false);
+assert.equal(firstBatch.length, 16);
+assert.equal(partial.missing.length, 48);
+assert.deepEqual(partial.parts[old.position], [0]);
+const status = (delivery, grant = "limited") => transfer.transfers({
+  identity: { enrollment: { root: [] }, request: [] }, device: { delivery, pairing: { approval: [grant] } },
+}).status();
+assert.deepEqual(status(partial), { provisional: true, gaps: 48 });
+const upgraded = transfer.resume("full", partial);
+assert.equal(upgraded.blocks, undefined);
+await transfer.cover(upgraded, (await summary(transfer.sequence([])))[0]);
+reconcile(initial, [], upgraded, [], firstDay, true);
+assert.deepEqual(status(upgraded, "full"), { provisional: true, gaps: 0 });
+for (const pages of [[start, end], [end, end, start], [start, { ...end, prefixes: [] }]]) {
+  let state = transfer.resume("limited", partial);
+  const local = [...firstBatch];
+  for (let attempt = 0; attempt < 2; ++attempt) {
+    for (const page of pages) {
+      await transfer.cover(state, page, firstDay);
+      state = structuredClone(state);
+    }
+    for (let i = 0; i < changed.length; i += 16)
+      local.push(...reconcile(local, [], state, changed.slice(i, i + 16), firstDay, false));
+    const active = mergeEdits([], local).active;
+    assert.equal(active.length, 66);
+    assert.deepEqual(active.map(edit => edit.operation).sort(), changed.map(edit => edit.operation));
+    assert.deepEqual(status(state), { provisional: false, gaps: 0 });
+    assert.ok(status(state, "different").provisional);
+    assert.deepEqual(state.parts, { [old.position]: [], [start.position]: [] });
+    assert.equal(state.blocks, undefined);
+    await transfer.cover(state, old, firstDay);
+    assert.deepEqual(reconcile(local, [], state, [], firstDay, false), []);
+    assert.equal(status(state).provisional, false);
+  }
+}
+
+// A peer's complete summary can precede both the proof and the old fragment.
+const reversed = transfer.resume("limited");
+for (const page of [{ ...start, prefixes: [] }, { ...end, prefixes: [] }, end, start, old])
+  await transfer.cover(reversed, page, firstDay);
+reconcile(changed, [], reversed, [], firstDay, false);
+assert.deepEqual(status(reversed), { provisional: false, gaps: 0 });
+
+// Interrupt again, then grow to three pages. Identical first pages share
+// one encrypted checkpoint entry until the complete proof arrives.
+const again = transfer.resume("limited", partial);
+await transfer.cover(again, start, firstDay);
+const extended = transfer.sequence([tap, ...breaks], retry);
+const more = await summary(extended);
+await transfer.cover(again, more[0], firstDay);
+assert.equal(Object.keys(again.blocks).length, 1);
+await transfer.cover(again, more[2], firstDay);
+assert.ok(status(again).provisional);
+await transfer.cover(again, more[1], firstDay);
+reconcile(breaks, [], again, [tap], firstDay, false);
+assert.equal(status(again).provisional, false);
+assert.equal(again.pages, undefined);
+
+// Neither a high count nor the first 64 IDs establish what was on the unseen page.
+const unrelated = transfer.sequence([...initial.slice(0, 64), ...breaks.slice(65, 68)]);
+for (const pages of [[], [start], await summary(transfer.sequence(initial.slice(0, 64))),
+    await summary({ ...unrelated, prefixes: [65] }), await summary(retry, "2026-04-02"),
+    await summary(retry, firstDay, "other"), await summary({ ...retry, prefixes: [] })]) {
+  const state = structuredClone(partial);
+  for (const page of pages) await transfer.cover(state, page, firstDay);
+  reconcile(breaks, [], state, [tap], firstDay, false);
+  assert.deepEqual(status(state), { provisional: true, gaps: 0 });
+  assert.deepEqual(state.parts[old.position], [0]);
+  // A second supplier can prove the prefix even after this exact position was complete.
+  for (const page of [end, start]) await transfer.cover(state, page, firstDay);
+  reconcile(breaks, [], state, [tap], firstDay, false);
+  assert.equal(status(state).provisional, false);
+}
+const blocked = structuredClone(partial);
+await transfer.cover(blocked, start, firstDay);
+await assert.rejects(transfer.cover(structuredClone(blocked), { ...end, references: end.references.toReversed() }, firstDay));
+await assert.rejects(transfer.cover(structuredClone(blocked), { ...end, count: 3 }, firstDay));
+await assert.rejects(transfer.cover(structuredClone(blocked), { ...end, prefixes: [66] }, firstDay));
+await assert.rejects(transfer.cover(structuredClone(blocked), (await summary(retry, earlier))[1], firstDay));
+await transfer.cover(blocked, end, firstDay);
+assert.deepEqual(reconcile(initial, [], blocked, [stale], firstDay, false), []);
+assert.deepEqual(status(blocked), { provisional: true, gaps: 1 });
+assert.deepEqual(blocked.waiting, [stale]);
+const applied = reconcile(initial, [], blocked, [tap, tap], firstDay, false);
+assert.equal(mergeEdits(initial, applied).active.length, 65);
+assert.equal(status(blocked).provisional, false);
+console.log("Interrupted 65 to 66 delivery, replay, unrelated summaries and withheld undo parent passed.");
 
 // Open a real C2 attempt. Rebind the target when retrying, even if the
 // membership tip did not change. The original signed receipt remains readable.
