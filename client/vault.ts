@@ -1,5 +1,5 @@
-import { hex, matchKey, unhex, verifyActiveIdentity, verifyIdentity } from "./identity.js";
-import { newApplicant, verifyApplicant } from "./exchange.js";
+import { hex, matchKey, sign, unhex, verifyActiveIdentity, verifyIdentity } from "./identity.js";
+import { encode, hash, newApplicant, verifyApplicant } from "./exchange.js";
 import type { Applicant, Enrollment } from "./exchange.js";
 import { pairing } from "./pairing.js";
 import type { PairState } from "./pairing.js";
@@ -250,12 +250,27 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           await transact(origin, accountId, next, latest);
           latest = next;
         });
+        const authorized = () => device.status === "active" ? grant : controller.grant();
         return {
           accountId, controller,
+          async resetPassword(secret: string, password: string) {
+            const actor = authorized().enrollment;
+            const { root } = identity.enrollment;
+            const fields = ["mood-observer", "1", "device-reset", ...root.slice(3, 7), await hash(root), actor];
+            current();
+            const challenge = await session.resetChallenge(accountId, actor);
+            current();
+            const key = await approvalKey(secret);
+            current();
+            // Bind the password to this one action without adding a password verifier to the fields.
+            const message = encode([...fields, challenge, hex(utf8.encode(password))]);
+            const proof = await sign(key, message).finally(() => message.fill(0));
+            current();
+            return session.submitDeviceReset(fields, challenge, password, proof);
+          },
           async approveAccess(action: AccessChange, target: string, secret: string) {
-            const actor = device.status === "active" ? grant.enrollment : controller.grant().enrollment;
             return changeAccess(session, accountId, action, target, current, {
-              actor, root: identity.enrollment.root, unlock: () => approvalKey(secret),
+              actor: authorized().enrollment, root: identity.enrollment.root, unlock: () => approvalKey(secret),
             });
           },
           async renew(secret: string) {
@@ -263,7 +278,7 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
             await approvalKey(secret);
             await storeApplicant(origin, identity.enrollment, secret, argon, current, latest);
           },
-          grant: () => device.status === "active" ? grant : controller.grant(),
+          grant: authorized,
           writer() {
             if (device.status !== "active") throw Error("First writer required");
             return createWriter(device.identity, attempts(latest, key));

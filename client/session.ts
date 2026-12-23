@@ -3,6 +3,12 @@ import type { Identity } from "./identity.js";
 import type { Revision } from "./revision.js";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const secret = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const review = "Sign in again to review your devices and block any you don't recognize.";
+const replacement = "The previous account code is spent. Save the new code. " +
+  "Your content key is still valid. Keep the old document until you have backed up that key.";
+const interrupted = "Code replacement unconfirmed. Keep the old document. " +
+  "Sign in with the new password and request another code if the reset succeeded.";
 
 // One instance per open page and selected service. The bearer never leaves this closure.
 export function createSession(origin: string) {
@@ -11,17 +17,19 @@ export function createSession(origin: string) {
     throw new Error("Select an HTTPS origin without credentials, path, query or fragment");
 
   const locks = new EventTarget();
-  let session: { handle: string; locked: boolean; accountId?: string } | undefined;
+  type Lock = "access" | "reset";
+  let session: { handle: string; locked?: Lock; accountId?: string } | undefined;
   let pending = false;
   let generation = 0;
-  function lock() {
+  function lock(resetAccount?: string) {
     // Even a rejected switch or logout must take effect locally immediately.
     ++generation;
-    if (session) session.locked = true;
-    locks.dispatchEvent(new Event("lock"));
+    if (session && session.locked !== "access") session.locked = resetAccount ? "reset" : "access";
+    locks.dispatchEvent(new CustomEvent("lock", { detail: resetAccount }));
   }
   type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment" |
-    "/revision-challenge" | "/revisions" | "/pairing" | "/pairing-root" | "/devices" | "/device-access";
+    "/revision-challenge" | "/revisions" | "/pairing" | "/pairing-root" | "/devices" | "/device-access" |
+    "/reset-challenge" | "/reset-code" | "/reset-device" | "/recovery-code";
 
   function requireAccount(accountId: string) {
     if (!session || session.locked || session.accountId !== accountId) throw Error("Sign in first");
@@ -32,7 +40,7 @@ export function createSession(origin: string) {
     pending = true;
     try {
       const headers = new Headers();
-      if (session && path !== "/registration-scope" && path !== "/register")
+      if (session && path !== "/registration-scope" && path !== "/register" && !path.startsWith("/reset-"))
         headers.set("Authorization", "Bearer " + session.handle);
       if (payload) headers.set("Content-Type", "application/json");
       const response = await fetch(service.origin + path, {
@@ -57,14 +65,52 @@ export function createSession(origin: string) {
     }
   }
 
+  async function devices(accountId: string) {
+    requireAccount(accountId);
+    const data = await request("/devices", {});
+    requireAccount(accountId);
+    return deviceList(accountId, data?.devices);
+  }
+
+  function checkResetAccount(accountId: string) {
+    if (typeof accountId !== "string" || !uuid.test(accountId) || (session && session.accountId !== accountId))
+      throw Error("Check the recovery account");
+  }
+
+  // Dispatch without the old handle. On a lost reply keep it locked for logout or rotation only.
+  async function reset<T>(accountId: string, path: "/reset-code" | "/reset-device", body: object,
+      confirm: (data: Record<string, unknown>) => T) {
+    checkResetAccount(accountId);
+    if (pending) throw Error("A session request is already in progress");
+    lock(accountId);
+    const start = generation;
+    const data = await request(path, body).catch(() => null);
+    if (!data || start !== generation)
+      throw Error(path === "/reset-code" ? interrupted : "Reset unconfirmed. Try signing in with the new password.");
+    const result = confirm(data);
+    session = undefined;
+    return result;
+  }
+
+  function afterReset(accountId: string, notice = review) {
+    return { accountId, notice, reviewDevices: () => devices(accountId) };
+  }
+
+  function renewed(accountId: string, accountCode: unknown, notice = replacement) {
+    if (!secret(accountCode)) throw Error(interrupted);
+    return { ...afterReset(accountId, notice), accountCode };
+  }
+
   return {
     origin,
-    onLock(lock: () => void) {
-      locks.addEventListener("lock", lock);
-      return () => locks.removeEventListener("lock", lock);
+    onLock(handler: (resetAccount?: string) => void) {
+      const listen = (event: Event) => handler((event as CustomEvent<string | null>).detail ?? undefined);
+      locks.addEventListener("lock", listen);
+      return () => locks.removeEventListener("lock", listen);
     },
     allowsLocal(accountId: string): boolean {
-      return !session || (!session.locked && session.accountId === accountId);
+      // An interrupted reset must still permit a fresh offline unlock on the same account.
+      return !session || (session.locked !== "access" && session.accountId === accountId);
     },
     async login(username: string, password: string): Promise<void> {
       lock();
@@ -72,7 +118,7 @@ export function createSession(origin: string) {
       const handle = (await request("/login", { username, password }))?.handle;
       if (typeof handle !== "string" || !/^[a-f0-9]{64}$/.test(handle)) throw new Error("Invalid session");
       // Retain a superseded handle only to rotate or revoke it on retry.
-      session = { handle, locked: start !== generation };
+      session = start === generation ? { handle } : { handle, locked: "access" };
       if (session.locked) throw Error("Sign-in interrupted");
     },
     async account(): Promise<string | null> {
@@ -86,6 +132,36 @@ export function createSession(origin: string) {
     async logout(): Promise<void> {
       lock();
       await request("/logout");
+    },
+    async resetWithCode(accountId: string, code: string, password: string) {
+      if (!secret(code) || typeof password !== "string" || !password || password === code)
+        throw Error("Enter the account code and a separate new password");
+      return reset(accountId, "/reset-code", { accountId, code, password }, data => {
+        if (data.accountCode === code) throw Error(interrupted);
+        return renewed(accountId, data.accountCode, replacement + " " + review);
+      });
+    },
+    async replaceRecoveryCode(accountId: string, password: string) {
+      requireAccount(accountId);
+      if (typeof password !== "string" || !password) throw Error("Confirm the current password");
+      const data = await request("/recovery-code", { accountId, password })
+        .catch(() => { throw Error(interrupted); });
+      requireAccount(accountId);
+      return renewed(accountId, data?.accountCode);
+    },
+    checkResetAccount,
+    async resetChallenge(accountId: string, device: string) {
+      checkResetAccount(accountId);
+      const challenge = (await request("/reset-challenge", { accountId, device }))?.challenge;
+      if (!secret(challenge)) throw Error("Invalid reset challenge");
+      return challenge;
+    },
+    async submitDeviceReset(fields: string[], challenge: string, password: string, proof: string) {
+      const accountId = fields[4];
+      return reset(accountId, "/reset-device", { fields, challenge, password, proof }, data => {
+        if (data.accountId !== accountId) throw Error("Unconfirmed password reset");
+        return afterReset(accountId);
+      });
     },
     async scope(code: string) {
       const data = await request("/registration-scope", { code });
@@ -111,12 +187,7 @@ export function createSession(origin: string) {
       requireAccount(accountId);
       return (await request("/revisions", { ...revision, challenge, proof }))?.receipt;
     },
-    async devices(accountId: string) {
-      requireAccount(accountId);
-      const data = await request("/devices", {});
-      requireAccount(accountId);
-      return deviceList(accountId, data?.devices);
-    },
+    devices,
     async changeAccess(accountId: string, fields: string[], challenge: string, proof: string) {
       requireAccount(accountId);
       const data = await request("/device-access", { fields, challenge, proof });

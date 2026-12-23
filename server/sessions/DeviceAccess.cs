@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
@@ -60,21 +61,20 @@ internal static class DeviceAccess
                 return others.Any() && (!target.Full || others.Any(d => d.Full));
             }
 
-            if (actor == "recovery") return Signed(RecoveryKey, fields, challenge, proof);
+            if (actor == "recovery") return Signed(RecoveryKey, [.. fields, challenge], proof);
             // Only the target may confirm its own last-device block. Only a
             // different, still unblocked enrollment may approve its return.
             var signer = Devices.Find(d => !d.Blocked && d.Id == actor);
             return signer is not null && block == (actor == target.Id) &&
-                Signed(signer.ApprovalKey, fields, challenge, proof);
+                Signed(signer.ApprovalKey, [.. fields, challenge], proof);
         }
     }
 
-    private static bool Signed(string point, string[] fields, string challenge, string proof)
+    private static bool Signed(string point, string[] message, string proof)
     {
         if (!Hex(proof, 128)) return false;
         using var key = PublicKey(point);
-        return Verify(key, JsonSerializer.SerializeToUtf8Bytes<string[]>([.. fields, challenge]),
-            Convert.FromHexString(proof));
+        return Verify(key, JsonSerializer.SerializeToUtf8Bytes(message), Convert.FromHexString(proof));
     }
 
     // Only the signed root and configured grants confer membership. A pending
@@ -162,14 +162,14 @@ internal static class DeviceAccess
         });
     }
 
-    // Consume a one-time challenge under the account lock before calling this.
-    // Keep the transaction open through the password change.
+    // Called with the account and grants locked through challenge consumption.
     internal static async Task<bool> VerifyResetProof(DbConnection connection, Guid account,
-        string[] fields, string challenge, string proof, CancellationToken cancellation)
+        string[] fields, string challenge, string password, string proof, CancellationToken cancellation)
     {
-        if (fields.Length != 9 || fields[2] != "device-reset" || !Hex(challenge, 64)) return false;
         var membership = await Read(connection, account, cancellation);
-        return membership.Target(fields) is { Blocked: false } target &&
-            Signed(target.ApprovalKey, fields, challenge, proof);
+        if (membership.Target(fields) is not { Blocked: false } target) return false;
+        // Bind the new credential without storing a fast password verifier.
+        var encoded = Convert.ToHexStringLower(Encoding.UTF8.GetBytes(password));
+        return Signed(target.ApprovalKey, [.. fields, challenge, encoded], proof);
     }
 }

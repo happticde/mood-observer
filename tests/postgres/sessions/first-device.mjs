@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { inBrowser } from "../../interop/chrome.mjs";
 import { checkBrowserRevision } from "./revision-browser.mjs";
 import { checkBrowserPairing } from "./pairing-browser.mjs";
+import { checkBrowserResets } from "./reset-browser.mjs";
 
 const json = JSON.stringify;
 const bytes = value => Buffer.from(value, "hex");
@@ -82,9 +83,10 @@ async function abortWrite(method, operation) {
   }
 }
 
-export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, login, bob, remember }) {
+export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, login, bob, remember, restart, separate }) {
   const code = sql("SELECT code FROM mood.issue_invitation()", "mood_admin");
-  const username = "FirstDevice", password = "Aa1!" + randomBytes(24).toString("hex");
+  const username = "FirstDevice";
+  let password = "Aa1!" + randomBytes(24).toString("hex");
   const passphrase = randomBytes(24).toString("hex");
   const secrets = [code, password, passphrase, bob.password], local = [passphrase];
   const traffic = [], rows = [];
@@ -94,7 +96,9 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   function forward(req, res) {
     const { method, url, headers } = req;
     if (!["/registration-scope", "/register", "/login", "/session", "/enrollment", "/logout",
-        "/revision-challenge", "/revisions", "/pairing-root", "/pairing", "/devices", "/device-access"].includes(url) ||
+        "/revision-challenge", "/revisions", "/pairing-root", "/pairing", "/devices", "/device-access",
+        "/reset-code", "/reset-challenge", "/reset-device", "/recovery-code"].includes(url) ||
+        (url.startsWith("/reset-") && headers.authorization) ||
         headers.cookie || headers.referer || headers.origin !== origin) {
       unsafe = true;
       return res.writeHead(400).end();
@@ -107,6 +111,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
       response.on("data", data => { received += data; });
       response.on("end", () => {
         if (method === "OPTIONS") return res.writeHead(response.statusCode, response.headers).end();
+        if (response.headers["cache-control"] !== "no-store" || response.headers["set-cookie"]) unsafe = true;
         traffic.push({ url, sent, received, status: response.statusCode });
         if (url === "/login" && response.statusCode === 200) secrets.push(JSON.parse(received).handle);
         if (url === drop || (drop && url === "/pairing" && JSON.parse(sent).fields[2] === drop)) {
@@ -135,7 +140,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   const prepare = `setup.prepare(${json(code)})`;
   const register = `setup.register(...${json([username, password, code, passphrase])})`;
   const activate = `setup.activate(${json(passphrase)})`;
-  let account, root, unlock, save, savedDocument;
+  let account, root, unlock, save, savedDocument, identity;
   const attempts = path => traffic.filter(entry => entry.url === path);
   const count = () => sql("SELECT count(*) FROM mood.first_enrollments");
   async function checkRow(evaluate, page, status) {
@@ -147,6 +152,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
       row.version === 1 && json(row.scope) === json([api, ...root.slice(3, 8)]));
     const clear = inspect(row, passphrase, root, status, secret => local.push(secret));
     assert.ok(secrets.every(secret => !clear.includes(secret)), "Secret in decrypted vault");
+    if (status === "active") identity = JSON.parse(clear).identity;
     rows.push(json(row));
   }
   proxy.on("request", forward);
@@ -261,6 +267,13 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
         return JSON.parse(clear).identity;
       },
     });
+    // Separate the reset sign-ins from the pairing and first enrollment rate limit budget.
+    await restart();
+    password = await checkBrowserResets({
+      browser, applicant: test => browser(test, second), account, passphrase, password, unlock,
+      login: password => signIn({ username, password }), accountCode: savedDocument.accountCode,
+      lose: path => { drop = path; }, attempts, sql, readRow, checkRow, rows, local, secrets, additional,
+    });
     await browser(async (evaluate, offline, page) => {
       await page("Runtime.evaluate", { expression: "window.peer = window.open('/'); void 0", userGesture: true });
       await evaluate(`(async () => {
@@ -280,6 +293,22 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
       await evaluate(`(${replaceRow})(${json(active)})`);
       await evaluate(unlock);
       assert.equal(await evaluate(save), 1);
+      // Reset a different account in a sessionless tab. This writer must stay unlocked.
+      await offline(false);
+      const next = "Aa1!" + randomBytes(24).toString("hex");
+      const reset = [separate.accountId, separate.pending.document.accountCode, next];
+      const replacement = await evaluate(`(async () => {
+        const signal = new BroadcastChannel("mood-observer:lock:" + session.origin);
+        const notified = new Promise(resolve => { signal.onmessage = () => resolve(); });
+        const result = await peer.session.resetWithCode(...${json(reset)});
+        await notified;
+        signal.close();
+        return result.accountCode;
+      })()`);
+      assert.ok(/^[a-f0-9]{64}$/.test(replacement) && replacement !== reset[1]);
+      secrets.push(reset[1], next, replacement);
+      assert.equal(await evaluate(save), 2);
+      await offline(true);
       // Another tab attempting to switch local accounts must lock this one too.
       await evaluate(`(async () => {
         const signal = new BroadcastChannel("mood-observer:lock:" + session.origin);
@@ -301,7 +330,10 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
       for (const action of [prepare, activate, unlock, save]) await assert.rejects(evaluate(action));
     });
     assert.equal(count(), "1");
-    assert.ok(!unsafe && local.every(secret => !json(traffic).includes(secret)), "Local secret in transit");
+    // Only the redemption request may contain the account code, including its setup answer.
+    const inspected = json(traffic.map(item => item.url !== "/reset-code" ? item :
+      { ...item, sent: item.sent.replace(`"code":"${savedDocument.accountCode}"`, "") }));
+    assert.ok(!unsafe && local.every(secret => !inspected.includes(secret)), "Local secret in transit");
     for (const value of [...secrets, ...local]) {
       assert.ok(!diagnostics.includes(value) && rows.every(row => !row.includes(value)), "Unexpected stored secret");
       remember(value);
@@ -310,7 +342,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     const enrollment = JSON.parse(commits[0].sent);
     assert.ok(json(enrollment.root) === json(root) && !commits[0].sent.includes(registration.verifier));
     console.log("Document gate, protected vault, lost replies, exact activation, offline unlock and clearing passed.");
-    return { enrollment, registration, handle: await login({ username, password }), document: savedDocument,
+    return { enrollment, registration, identity, handle: await login({ username, password }), document: savedDocument,
       ...written, additional };
   } finally {
     proxy.off("request", forward);

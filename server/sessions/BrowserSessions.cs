@@ -13,11 +13,12 @@ internal static class BrowserSessions
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress, _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 30, Window = TimeSpan.FromMinutes(1)
-                }));
+            foreach (var policy in new[] { "login", "recovery" })
+                options.AddPolicy(policy, context => RateLimitPartition.GetFixedWindowLimiter(
+                    (policy, context.Connection.RemoteIpAddress), _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 30, Window = TimeSpan.FromMinutes(1)
+                    }));
         });
     }
 
@@ -51,6 +52,10 @@ internal static class BrowserSessions
             await next();
         });
         app.MapPost("/login", Login).RequireRateLimiting("login");
+        app.MapPost("/reset-code", PasswordReset.Redeem).RequireRateLimiting("recovery");
+        app.MapPost("/recovery-code", PasswordReset.Replace).RequireRateLimiting("recovery");
+        app.MapPost("/reset-challenge", PasswordReset.Challenge).RequireRateLimiting("recovery");
+        app.MapPost("/reset-device", PasswordReset.FromDevice).RequireRateLimiting("recovery");
         app.MapPost("/enrollment", FirstEnrollment.Activate);
         app.MapPost("/revision-challenge", DeviceChallenge.Issue);
         app.MapPost("/revisions", Revisions.Commit);

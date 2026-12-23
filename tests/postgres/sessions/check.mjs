@@ -70,6 +70,7 @@ async function start(name, port) {
     remember(code);
     remember(password);
     const pending = enroll ? await prepareEnrollment(request, code, remember) : undefined;
+    if (pending) pending.invitation = code;
     const { commitment, verifier } = pending?.registration ?? {
       commitment: randomBytes(32).toString("hex"), verifier: randomBytes(32).toString("hex"),
     };
@@ -94,7 +95,7 @@ async function start(name, port) {
 }
 
 const rows = ["local_accounts", "sessions", "first_enrollments", "revisions", "revision_challenges",
-  "pairings", "pairing_copies", "device_access"]
+  "pairings", "pairing_copies", "device_access", "reset_challenges"]
   .map(table => "COPY mood." + table + " TO STDOUT;").join("\n");
 
 function inspect(...additional) {
@@ -111,13 +112,18 @@ function inspect(...additional) {
 
 function restore() {
   // Restore durable data only. Neither sessions nor their unspent proofs may be revived.
-  const live = "SELECT EXISTS (SELECT FROM mood.sessions), EXISTS (SELECT FROM mood.revision_challenges)";
-  assert.equal(sql(live), "t|t");
+  const live = `SELECT EXISTS (SELECT FROM mood.sessions), EXISTS (SELECT FROM mood.revision_challenges),
+    EXISTS (SELECT FROM mood.reset_challenges)`;
+  assert.equal(sql(live), "t|t|t");
   const dump = docker(["exec", database, "pg_dump", "-h", "/tmp", "-U", "mood_migration",
-    "--exclude-table-data=mood.sessions", "--exclude-table-data=mood.revision_challenges", "first"]);
+    "--exclude-table-data=mood.sessions", "--exclude-table-data=mood.revision_challenges",
+    "--exclude-table-data=mood.reset_challenges", "first"]);
   docker(["exec", database, "createdb", "-h", "/tmp", "--owner=mood_migration", "restored"]);
   sql(dump + "\n", "mood_migration", "restored");
-  assert.equal(sql(live, "mood_migration", "restored"), "f|f");
+  assert.equal(sql(live, "mood_migration", "restored"), "f|f|f");
+  const credentials = name => digest(sql("SELECT to_jsonb(a) FROM mood.local_accounts a ORDER BY account_id",
+    "mood_migration", name));
+  assert.ok(credentials("first") === credentials("restored"), "Restored credentials or recovery verifiers changed");
   inspect(dump, sql(rows, "mood_migration", "restored"));
 }
 
@@ -152,13 +158,13 @@ function race(first, second) {
       AND mode = 'RowExclusiveLock' AND NOT granted`);
 }
 
-function raceBlocks(first, second, account) {
+const raceRow = table => (first, second, account) => {
   assert.ok(/^[a-f0-9-]{36}$/.test(account));
   return orderedRace(first, second,
-    `SELECT FROM mood.device_access WHERE account_id = '${account}' FOR UPDATE`,
-    `SELECT count(*) FROM pg_locks WHERE relation = 'mood.device_access'::regclass
+    `SELECT FROM mood.${table} WHERE account_id = '${account}' FOR UPDATE`,
+    `SELECT count(*) FROM pg_locks WHERE relation = 'mood.${table}'::regclass
       AND mode = 'RowShareLock' AND cardinality(pg_blocking_pids(pid)) > 0`);
-}
+};
 
 try {
   const { service, restart, request, register, login } = await start("first", 8080);
@@ -167,7 +173,8 @@ try {
   const { pending, ...bob } = await register("Bob", Boolean(unlockBundle));
   const foreign = await other.register("Alice");
   if (unlockBundle) await checkMalformedSetups({ sql, request, login, remember });
-  const activated = unlockBundle && await fixture.enroll({ service, sql, remember, login, bob });
+  const activated = unlockBundle && await fixture.enroll({ service, sql, remember, login, bob, restart,
+    separate: await register("BeforeActivation", true) });
   sql("SELECT mood.set_registration(false)", "mood_admin");
   assert.equal(sql("SELECT is_open FROM mood.registration_policy", "mood_admin"), "f");
   if (unlockBundle) {
@@ -175,8 +182,8 @@ try {
     await restart();
     await checkEnrollment({ request, sql, pending, activated, handle: await login(bob), other });
     const concurrent = await start("concurrent", 8082);
-    await checkRevisions({ request, other, concurrent, race, raceBlocks, sql, pending, activated, remember, restore,
-      login: () => login(bob) });
+    await checkRevisions({ request, other, concurrent, race, sql, pending, activated, remember, restore, bob,
+      login: () => login(bob), raceBlocks: raceRow("device_access"), raceCode: raceRow("local_accounts") });
     // Browser restarts leave issued handles behind. Isolate the subsequent session and rate limit checks.
     sql("DELETE FROM mood.sessions");
     await restart();
@@ -184,9 +191,15 @@ try {
   for (const role of ["mood_runtime", "mood_admin"]) {
     assert.equal(sql("SELECT has_table_privilege('" + role +
       "', 'mood.sessions', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')"), "f");
+    assert.equal(sql(`SELECT has_any_column_privilege('${role}', 'mood.reset_challenges', 'SELECT,INSERT,UPDATE'),
+      has_table_privilege('${role}', 'mood.reset_challenges', 'DELETE,TRUNCATE'),
+      has_column_privilege('${role}', 'mood.local_accounts', 'replacement_verifier', 'SELECT,INSERT,UPDATE')`),
+      "f|f|f");
   }
   for (const fn of ["local_credential(text)", "start_session(uuid,bigint,bytea,bytea)",
-    "session_account(bytea)", "end_session(bytea)"])
+    "session_account(bytea)", "end_session(bytea)", "issue_reset(uuid,text,bytea)",
+    "lock_device_reset(uuid,text,bytea)", "reset_password(uuid,text,bytea,text,bytea)",
+    "replacement_credential(bytea)", "replace_code(uuid,bytea,bytea)"])
     assert.equal(sql("SELECT has_function_privilege('mood_admin', 'mood." + fn + "', 'EXECUTE')"), "f");
 
   const credentials = { username: alice.username, password: alice.password };
@@ -214,6 +227,13 @@ try {
   const wrongInstance = await other.login(foreign);
   await account(wrongInstance);
   assert.equal((await other.request("/session", alice.handle)).status, 401);
+  // All recovery routes share a budget independent of password sign-in.
+  const recovery = ["/reset-code", "/reset-device", "/reset-challenge", "/recovery-code"];
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const path = recovery[attempt % recovery.length];
+    assert.equal((await other.request(path, "", {})).status, path === "/recovery-code" ? 401 : 400);
+  }
+  for (const path of recovery) assert.equal((await other.request(path, "", {})).status, 429);
   // The second service has used one of its 30 attempts. Limit before password verification.
   for (let attempt = 2; attempt <= 31; ++attempt)
     assert.equal((await other.request("/login", "", {})).status, attempt <= 30 ? 400 : 429);

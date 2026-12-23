@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { sign } from "../../../client/identity.ts";
 import { recoveryAuthorization } from "../../devices/revision-client.mjs";
+import { deviceReset, rejectReset } from "./resets.mjs";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 const account = { id: "account" };
@@ -31,19 +32,15 @@ export async function checkBlocks({ request, concurrent, raceBlocks, sql, login,
     assert.equal(response.status, 200);
     const { challenge } = await response.json();
     remember(challenge);
-    const fields = ["mood-observer", "1", action, ...scope, target.id];
-    if (action !== "device-reset") fields.push(actor.id);
+    const fields = ["mood-observer", "1", action, ...scope, target.id, actor.id];
     const proof = actor.key ? await sign(actor.key, Buffer.from(JSON.stringify([...fields, challenge]))) : "";
     return { fields, challenge, proof };
   }
-  async function submit(body, status = 400, handle = fresh, send = request, path = "/device-access") {
-    const response = await send(path, handle, body);
+  async function submit(body, status = 400, handle = fresh, send = request) {
+    const response = await send("/device-access", handle, body);
     assert.equal(response.status, status);
     if (status === 200) assert.ok((await response.json()).devices.entries.length === devices.length);
     else assert.ok(await response.text() === "", "Unexpected access response");
-  }
-  async function reset(body, status = 400) {
-    await submit(body, status, second, request, "/probe/device-reset");
   }
   async function race(first, last) {
     const a = await attempt("block", first), b = await attempt("block", last, account, second);
@@ -64,18 +61,15 @@ export async function checkBlocks({ request, concurrent, raceBlocks, sql, login,
   await submit(await attempt("block", writer, account, original), 400, original);
   await submit(await attempt("block", peer, account, activated.handle), 400, activated.handle);
   await submit(await attempt("block", { id: activated.enrollment.root[7] }));
-  const valid = await attempt("device-reset", peer, peer, second);
-  await reset(valid, 204);
-  await reset(valid);
-  await reset(await attempt("device-reset", peer, writer, second));
 
   assert.equal((await request("/revision-challenge", fresh, { unblock: peer.id })).status, 400);
   const delayed = await login();
   const premature = await attempt("unblock", peer, writer, delayed, "generic");
+  const beforeBlock = await deviceReset(request, remember, root, peer);
   await race(peer, writer);
   await submit(premature, 400, delayed);
   await pairing.blockedReader();
-  await reset(await attempt("device-reset", peer, peer, second));
+  await rejectReset(request, beforeBlock);
   await submit(await attempt("unblock", peer));
   await submit(await attempt("unblock", peer, peer));
   await submit(await attempt("unblock", peer, foreign));
@@ -88,20 +82,22 @@ export async function checkBlocks({ request, concurrent, raceBlocks, sql, login,
   const lift = await attempt("unblock", peer, writer);
   await submit(lift, 400, second);
   await submit(lift, 200);
+  await rejectReset(request, beforeBlock);
   await expect();
 
   await interruptWorker(() => race(writer, peer));
   await pairing.blockedWriter();
   await retry(400);
   // A signature made during the block cannot be banked until after the return.
-  const stale = await attempt("device-reset", writer, writer, second);
+  const stale = await deviceReset(request, remember, root, writer);
   await submit(await attempt("unblock", writer, peer), 200);
-  await reset(stale);
-  await reset(await attempt("device-reset", writer, writer, second), 204);
+  await rejectReset(request, stale);
   await retry(200);
   await pairing.approve();
   await expect(); // An approval without its configuration is not an active device.
+  const unconfigured = await deviceReset(request, remember, root, limited);
   await pairing.configure();
+  await rejectReset(request, unconfigured);
   devices.push(limited);
   await expect();
 

@@ -7,7 +7,7 @@ internal static class Session
 {
     private static byte[] Digest(string handle) => SHA256.HashData(Encoding.ASCII.GetBytes(handle));
 
-    private static byte[]? Verifier(string authorization)
+    internal static byte[]? Verifier(string authorization)
     {
         const string prefix = "Bearer ";
         if (authorization.Length != prefix.Length + 64 ||

@@ -1,11 +1,11 @@
 # Mood Observer handoff
 
-**Next session · F-017.** Check [B5](https://github.com/happticde/mood-observer/issues/10)
-and the [device block tests](dev-env.md#device-blocks).
-Confirm review and merge before [B6](https://github.com/happticde/mood-observer/issues/11).
-How can [both password reset paths](../architecture/decisions/006-local-account-recovery.md#forgotten-passwords)
-invalidate sessions while preserving offline work? Replace the test
-challenge with a reset transaction that needs no live session.
+**Next session · F-017.** Check [B6](https://github.com/happticde/mood-observer/issues/11)
+and the [password reset tests](dev-env.md#password-reset).
+Confirm review and merge before [B7](https://github.com/happticde/mood-observer/issues/12).
+How can [permanent revocation](../architecture/decisions/007-device-revocation.md#reconnecting-after-a-key-change)
+exclude a device from future copies and resets while preserving queued
+edits? Check retries after a withheld change and restart.
 
 **Security boundary.** Check the [service block](../architecture/security-architecture.md#temporary-device-blocks)
 inside every transaction. Keep local work under the
