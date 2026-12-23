@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { deviceKeys, hex, matchKey, sign, verifyActiveIdentity } from "../../../client/identity.ts";
 import { prepareRevision, proveRevision } from "../../devices/revision-client.mjs";
 import * as hpke from "../../interop/web/hpke.mjs";
+import { relayProbe } from "./relay.mjs";
 
 const json = JSON.stringify;
 const hash = fields => createHash("sha256").update(json(fields)).digest("hex");
@@ -115,6 +116,8 @@ export async function checkPairing({ request, other, sql, pending, activated, re
 
   // A lost approval reply must not allow a new exchange to strand this reader.
   const third = await comparison(root, approver, remember);
+  const relay = relayProbe({ request, issue, root, serviceKey, recordKey, peer: next, third });
+  await relay.pending(original, next);
   sql(`UPDATE mood.pairings SET expires_at = clock_timestamp() WHERE account_id = '${root[4]}'`);
   await check(third.request, third.serviceKey);
   const fullRequest = await signed(approval, [...prefix("pair-full-request"), hash(grant), nonce()]);
@@ -124,6 +127,7 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   const configuration = await signed(recordKey, settings);
   evidence.push(configuration);
   await check(configuration, serviceKey, evidence);
+  await relay.configured(original, activated.handle);
   await check(prefix("pair-read"), target, 400, activated.handle);
   await check(prefix("pair-read"), serviceKey);
   await check(prefix("pair-inspect"), target);
@@ -161,6 +165,7 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   evidence.push(full);
   await submit(proof, evidence, fresh);
   await submit(proof, 400, fresh);
+  await relay.upgraded(fresh, full);
   await collide(fresh, 400, grant);
   await collide(fresh, 409, full);
 
@@ -200,6 +205,7 @@ export async function checkPairing({ request, other, sql, pending, activated, re
     peer: { id: candidate[8], key: approval, serviceKey: target },
     limited: { id: third.request[8], key: third.approval, serviceKey: third.serviceKey },
     async revokedWriter(handle, tip) {
+      await relay.writerUnavailable(handle, third, third.grant, tip);
       await sync(handle, 400, tip);
       assert.equal((await request("/enrollment", handle, identity.enrollment)).status, 400);
       await check(third.prefix("pair-inspect"), serviceKey, 400, handle);
@@ -207,6 +213,7 @@ export async function checkPairing({ request, other, sql, pending, activated, re
       await check(third.grant, serviceKey, 400, handle);
     },
     async blockedReader(handle = fresh, tip = hash(root)) {
+      await relay.excluded(handle, full, tip);
       await sync(handle, 200, tip);
       await check(receipt, target, 400, handle);
       await collide(handle, 400, full, tip);
@@ -219,6 +226,7 @@ export async function checkPairing({ request, other, sql, pending, activated, re
       await check(await prove(body.with(8, nonce(16))), target, 400, handle);
     },
     async blockedWriter() {
+      await relay.writerUnavailable(original, next, full);
       await sync(original, 400);
       await collide(original, 400, full);
       const retry = await request("/enrollment", original, identity.enrollment);
@@ -232,10 +240,12 @@ export async function checkPairing({ request, other, sql, pending, activated, re
     },
     async approve() {
       await check(third.grant, serviceKey, [third.request, third.grant]);
+      await relay.pending(original, third);
     },
     async configure() {
       const settings = await signed(recordKey, [...third.prefix("pair-config"), hash(third.grant), ...third.config]);
       await check(settings, serviceKey, [third.request, third.grant, settings]);
+      await relay.forward(original);
       await check([...third.prefix("pair-record"), record[9]], third.serviceKey);
       await check(prefix("pair-read"), target, evidence);
     },
@@ -247,6 +257,24 @@ export function checkPairingRows(sql, name) {
     .split("\n");
   assert.ok(accounts.length === 2 && accounts.every(id => /^[a-f0-9-]{36}$/.test(id)));
   const [a, b] = accounts;
+  const inboxes = "SELECT account_id, count(*) FROM mood.delivery_messages GROUP BY account_id ORDER BY account_id;";
+  const expected = sql(inboxes, "mood_migration", name);
+  // One limited message, 17 after upgrade, one forwarded to the third reader.
+  assert.ok(expected.split("\n").some(row => row.endsWith("|19")), "Missing relay page or duplicate delivery");
+  const delivered = sql(`${inboxes}
+    BEGIN; SET LOCAL app.account_id = '${a}'; ${inboxes}
+    DO $$ BEGIN
+      INSERT INTO mood.delivery_messages (account_id, device_id, grant_digest, position, envelope)
+        VALUES ('${b}', repeat('a', 32), sha256('foreign'), 1, 'foreign');
+      RAISE EXCEPTION 'Foreign delivery succeeded';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END $$;
+    ROLLBACK; ${inboxes}
+    BEGIN; SET LOCAL app.account_id = '${b}'; ${inboxes} COMMIT; ${inboxes}`, "mood_runtime", name);
+  assert.ok(delivered === expected, "Unfiltered relay read crossed account boundaries");
+  assert.equal(sql(`SELECT has_table_privilege('mood_runtime', 'mood.delivery_messages', 'UPDATE,DELETE,TRUNCATE'),
+    has_any_column_privilege('mood_admin', 'mood.delivery_messages', 'SELECT,INSERT,UPDATE')`,
+    "mood_migration", name), "f|f");
   const read = `SELECT DISTINCT account_id FROM mood.pairings;
     SELECT DISTINCT account_id FROM mood.pairing_copies;
     SELECT account_id FROM mood.device_access;
@@ -281,6 +309,7 @@ export function checkPairingRows(sql, name) {
     "mood_migration", name), "f|f|f");
   return hash(sql(`SELECT to_jsonb(d) FROM mood.device_access d ORDER BY account_id;
     SELECT to_jsonb(p) FROM mood.pairings p ORDER BY account_id, device_id;
+    SELECT to_jsonb(m) FROM mood.delivery_messages m ORDER BY account_id, device_id, grant_digest, position;
     SELECT to_jsonb(c) FROM mood.pairing_copies c ORDER BY account_id, device_id, grant_digest, receipt`,
     "mood_migration", name));
 }

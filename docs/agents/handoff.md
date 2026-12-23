@@ -1,13 +1,12 @@
 # Mood Observer handoff
 
-**Next session · F-018.** Check [C2](https://github.com/happticde/mood-observer/issues/16)
-and the [alternating sync tests](dev-env.md#alternating-writers-and-confirmed-import).
-Confirm review and merge before [C3](https://github.com/happticde/mood-observer/issues/17).
-Can an [offline zone change](../product/user-journeys.md#record-offline-during-a-time-zone-change)
-preserve the assigned day through rotation? Check both sides of corrections
-against the grant. Interrupt a large transfer and resume with another
-eligible peer. Keep [gaps provisional](../architecture/security-protocol.md#delivery-and-provisional-results)
-and measure time and bytes to first use.
+**Next session · v0.1.0.** Check [C3](https://github.com/happticde/mood-observer/issues/17)
+and the [calendar and delivery checks](dev-env.md#calendar-and-delayed-delivery).
+Confirm review and merge before [final acceptance](https://github.com/happticde/mood-observer/issues/2).
+Can one reviewed candidate satisfy all 15 packages? Verify the complete
+change set, isolation after restore, independent security review and
+desktop and Android evidence. Record gaps against that exact candidate.
+Leave publication and closing the milestone to the owner.
 
 **Security boundary.** Check blocks and [permanent removals](../architecture/security-architecture.md#permanent-device-removal)
 inside every transaction. Keep [conflict restrictions](../architecture/security-architecture.md#competing-device-changes)

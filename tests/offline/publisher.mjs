@@ -25,7 +25,8 @@ export function createPublisher(bundle, api) {
       window.fixture = true;`],
   ]);
   for (const name of ["session", "identity", "vault", "enrollment", "revision", "writer", "delivery",
-    "exchange", "pairing", "device-access", "revocation", "recovery", "conflicts", "storage", "capture", "offline", "sync"])
+    "exchange", "pairing", "device-access", "revocation", "recovery", "conflicts", "storage", "capture", "offline", "sync",
+    "transfer", "envelope"])
     assets.set("/" + name + ".js", stripTypeScriptTypes(read("client/" + name + ".ts")));
 
   const policy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; " +

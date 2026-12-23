@@ -97,7 +97,7 @@ async function start(name, port) {
 }
 
 const rows = ["local_accounts", "sessions", "first_enrollments", "revisions", "revision_challenges",
-  "pairings", "pairing_copies", "device_access", "reset_challenges", "history_transitions"]
+  "pairings", "pairing_copies", "delivery_messages", "device_access", "reset_challenges", "history_transitions"]
   .map(table => "COPY mood." + table + " TO STDOUT;").join("\n");
 
 function inspect(...additional) {

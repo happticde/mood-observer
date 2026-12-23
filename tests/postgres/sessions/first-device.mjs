@@ -105,7 +105,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   function forward(req, res) {
     const { method, url, headers } = req;
     if (!["/registration-scope", "/register", "/login", "/session", "/enrollment", "/logout",
-        "/revision-challenge", "/revisions", "/sync", "/pairing-root", "/pairing", "/devices", "/device-access",
+        "/revision-challenge", "/revisions", "/sync", "/relay", "/pairing-root", "/pairing", "/devices", "/device-access",
         "/reset-code", "/reset-challenge", "/reset-device", "/recovery-code", "/revocations",
         "/recovery-state", "/recovery-read", "/recovery-commit"].includes(url) ||
         (url.startsWith("/reset-") && headers.authorization) ||
@@ -124,7 +124,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
         if (response.headers["cache-control"] !== "no-store" || response.headers["set-cookie"]) unsafe = true;
         traffic.push({ url, sent, received, status: response.statusCode });
         if (url === "/login" && response.statusCode === 200) secrets.push(JSON.parse(received).handle);
-        if (url === drop || (drop && ["/pairing", "/revocations"].includes(url) &&
+        if (url === drop || (drop && ["/pairing", "/revocations", "/relay"].includes(url) &&
             JSON.parse(sent).fields?.[2] === drop)) {
           drop = undefined;
           return res.writeHead(503, { "Access-Control-Allow-Origin": origin }).end();

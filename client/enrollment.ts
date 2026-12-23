@@ -1,6 +1,6 @@
 import type { Coverage, Evidence } from "./conflicts.js";
 import { serialize } from "./conflicts.js";
-import { activeBreaks, captureBreak, undoBreak } from "./offline.js";
+import { activeBreaks, captureBreak, moveBreak, undoBreak } from "./offline.js";
 import { createIdentity } from "./identity.js";
 import { recoveryAuthorization } from "./revision.js";
 import type { Hpke, RecoveryDocument } from "./revision.js";
@@ -63,13 +63,14 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     return { ...active, check: () => current(start, accountId) };
   }
 
-  function record(accountId: string, edit: ReturnType<typeof captureBreak> | { target: string }) {
+  function record(accountId: string, edit: ReturnType<typeof captureBreak> | { target: string; to?: string }) {
     const { writer, check } = authorized(accountId);
     const { signal } = writes;
     return serialize(origin, accountId, async () => {
       check();
       const local = writer();
-      const action = "target" in edit ? undoBreak(await local.records(check), edit.target) : edit;
+      const action = !("target" in edit) ? edit : edit.to === undefined ?
+        undoBreak(await local.records(check), edit.target) : moveBreak(await local.records(check), edit.target, edit.to);
       const operation = await local.stage(hpke, JSON.stringify(action), check, undefined, signal);
       check();
       return operation;
@@ -240,21 +241,46 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       return write(authorized(accountId).grant());
     },
     recordBreak(accountId: string, calendar: Parameters<typeof captureBreak>[1]) {
-      return record(accountId, captureBreak(new Date(), calendar));
+      const verified = authorized(accountId).transfer.calendar();
+      return record(accountId, captureBreak(new Date(), verified ?? calendar));
+    },
+    changeZone(accountId: string, zone: string) {
+      return authorized(accountId).transfer.changeZone(zone, writes.signal);
+    },
+    moveBreak(accountId: string, target: string, to: string) {
+      return record(accountId, { target, to });
+    },
+    sendHistory(accountId: string, target: string) {
+      return authorized(accountId).transfer.sendHistory(target);
+    },
+    requestHistory(accountId: string, target: string) {
+      return authorized(accountId).transfer.requestHistory(target);
+    },
+    receiveHistory(accountId: string) {
+      return authorized(accountId).transfer.receiveHistory(writes.signal);
     },
     undoBreak(accountId: string, target: string) {
       return record(accountId, { target });
     },
     async localBreaks(accountId: string) {
-      const { writer, check } = authorized(accountId);
+      const { writer, check, transfer, grant } = authorized(accountId);
       const state = await writer().records(check);
       check();
-      return activeBreaks(state);
+      const view = activeBreaks(state), calendar = transfer.calendar(), rights = grant();
+      const active = view.active.map(entry => {
+        if (!calendar || !entry.at || entry.calendar === calendar.calendar)
+          return { ...entry, correction: undefined, restricted: false };
+        const proposed = captureBreak(new Date(entry.at), calendar).day;
+        if (proposed === entry.day) return { ...entry, correction: undefined, restricted: false };
+        const allowed = rights.access === "full" || proposed >= rights.firstDay!;
+        return { ...entry, correction: allowed ? proposed : undefined, restricted: !allowed };
+      });
+      return { ...view, ...transfer.status(), active };
     },
-    syncBreaks(accountId: string) {
+    syncBreaks(accountId: string, distribute = true) {
       const { syncBreaks, grant } = authorized(accountId);
       grant();
-      return syncBreaks(writes.signal);
+      return syncBreaks(writes.signal, distribute);
     },
     importBreaks(accountId: string, previousPassphrase: string, confirmed: boolean) {
       const { importBreaks, grant } = authorized(accountId);

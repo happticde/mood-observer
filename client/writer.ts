@@ -1,5 +1,5 @@
 import { dispatch } from "./conflicts.js";
-import { checkAuthor, eligible } from "./delivery.js";
+import { checkAuthor, checkParent, eligible, mutation } from "./delivery.js";
 import { hash } from "./exchange.js";
 import type { Applicant } from "./exchange.js";
 import { hex } from "./identity.js";
@@ -24,6 +24,7 @@ export async function readAttempt(hpke: Hpke, identity: ActiveIdentity | Applica
   const { digest, revision }: { digest: string; revision: Revision } = JSON.parse(data);
   if (digest !== await verifyAttempt(identity, operation, revision)) throw Error("Unexpected attempt");
   const intent = await openDevice(hpke, identity, operation, [digest, revision.record, revision.device]);
+  checkParent(revision.record, intent);
   if (access) await checkAuthor(revision.record, intent, access.chain, access.firstDay);
   return { operation, digest, revision, intent };
 }
@@ -34,7 +35,8 @@ export function createWriter(identity: ActiveIdentity | Applicant, attempts: Att
 
   async function encrypt(hpke: Hpke, { operation, intent }: Edit, latest = tip) {
     if (access && !eligible(intent, access)) throw Error("Outside the verified history grant");
-    const revision = await prepareRevision(hpke, identity, operation, intent, latest, access?.grant);
+    const revision = await prepareRevision(hpke, identity, operation, intent, latest, access?.grant,
+      mutation(intent, operation).target);
     const digest = await verifyAttempt(identity, operation, revision);
     return { data: JSON.stringify({ digest, revision }), revision };
   }
@@ -46,7 +48,8 @@ export function createWriter(identity: ActiveIdentity | Applicant, attempts: Att
     const edit = await readAttempt(hpke, identity, operation, pending.data, access);
     const { revision, intent: intended } = edit;
     if (!origins.includes(revision.record[8])) throw Error("Unknown attempt state");
-    if (revision.record[8] !== latest || access && revision.record[11] !== await hash(access.grant)) {
+    const legacy = revision.record[10].length === 32 && mutation(intended, operation).target;
+    if (legacy || revision.record[8] !== latest || access && revision.record[11] !== await hash(access.grant)) {
       // The relay may already hold every byte of the old attempt, including a reader's copy.
       const next = await encrypt(hpke, edit, latest);
       await pending.replace(next.data);
@@ -96,6 +99,7 @@ export function createWriter(identity: ActiveIdentity | Applicant, attempts: Att
       current();
       // The relay may already hold an earlier encryption of this same operation.
       const committed = await openDevice(hpke, identity, operation, receipt);
+      if (Array.isArray(receipt)) checkParent(receipt[1], committed);
       if (!Array.isArray(receipt) || !tips.includes(receipt[1][8])) throw Error("Unknown receipt state");
       if (access) await checkAuthor(receipt[1], committed, access.chain, access.firstDay);
       current();

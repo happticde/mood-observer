@@ -4,7 +4,7 @@ import { encode, same } from "./exchange.js";
 import type { Applicant } from "./exchange.js";
 import { matchKey, sign } from "./identity.js";
 import type { ActiveIdentity } from "./identity.js";
-import { activeBreaks, mergeEdits, readEdit } from "./offline.js";
+import { activeBreaks, mergeEdits } from "./offline.js";
 import type { Edit } from "./offline.js";
 import type { pairing, PairState } from "./pairing.js";
 import { beforeRemoval, historicalGrant, withPeerRevisionKey } from "./revision.js";
@@ -13,14 +13,16 @@ import type { Verified } from "./revocation.js";
 import type { createSession } from "./session.js";
 import { readAttempt, writeAccess } from "./writer.js";
 import type { createWriter } from "./writer.js";
+import type { transfers } from "./transfer.js";
 
 type Session = ReturnType<typeof createSession>;
-type Pair = Pick<ReturnType<typeof pairing>, "receiveAll" | "receipt" | "share" | "refresh">;
+type Pair = Pick<ReturnType<typeof pairing>, "receiveAll" | "receipt" | "refresh">;
 type Archive = {
   identity: Applicant; pairing: PairState; attempts: { operation: string; data: string }[];
 };
 type Context = {
   session: Session; hpke: Hpke; identity: ActiveIdentity | Applicant; pair: Pair;
+  transfer: ReturnType<typeof transfers>;
   pairingState(): PairState | undefined;
   writer(): ReturnType<typeof createWriter>;
   sync(): Promise<Verified>;
@@ -86,7 +88,7 @@ async function planImport(hpke: Hpke, identity: Applicant, access: ReturnType<ty
 }
 
 // No background worker or live connection to the other device is required.
-export function foreground({ session, hpke, identity, pair, pairingState, writer, sync, guard,
+export function foreground({ session, hpke, identity, pair, transfer, pairingState, writer, sync, guard,
     current, boundary, archive }: Context) {
   const account = identity.enrollment.root[4];
   async function receive() {
@@ -102,7 +104,8 @@ export function foreground({ session, hpke, identity, pair, pairingState, writer
     return serialize(session.origin, account, async () => {
       await guard(tips);
       const local = writer();
-      const { added } = mergeEdits((await local.records(current)).records, edits);
+      const { records, pendingIds } = await local.records(current);
+      const { added } = mergeEdits(records, edits, pendingIds);
       await local.merge(hpke, added, missing, current, signal);
       current();
       return added.filter(edit => missing.has(edit.operation)).length;
@@ -120,22 +123,28 @@ export function foreground({ session, hpke, identity, pair, pairingState, writer
       const plan = await planImport(hpke, identity, writeAccess(pairingState()), state, source, pair, local.records);
       return apply(plan.added, plan.missing, signal, state.tips);
     },
-    async syncBreaks(signal: AbortSignal) {
+    async syncBreaks(signal: AbortSignal, distribute = true) {
       const { edits, state } = await receive();
       await apply(edits, new Set(), signal, state.tips);
-      const { records } = await writer().records(current);
-      // Commit creations before their undos, including after an interrupted import.
-      const ordered = records.map(readEdit).sort((a, b) => Number(!!a.target) - Number(!!b.target));
-      const pending = new Set(await writer().pending());
+      if ("request" in identity) await transfer.receiveHistory(signal);
+      const { records, pendingIds } = await writer().records(current);
+      // Commit parents first. Keep stale offline siblings encrypted for review.
+      const { ordered } = mergeEdits([], records, pendingIds);
+      const pending = new Set(pendingIds);
       for (const { operation } of ordered) {
         if (!pending.has(operation)) continue;
         const { tips } = await sync();
         await writer().commit(hpke, session, operation, current, tips);
       }
-      if (!("request" in identity)) await pair.share(ordered.map(edit => edit.operation));
+      if (distribute && !("request" in identity)) {
+        for (const [request, approval] of state.grants) {
+          if (state.members.some(member => member.id === request[8] && member.status !== "revoked") &&
+              await boundary(approval)) await transfer.sendHistory(request[8]);
+        }
+      }
       const local = await writer().records(current);
       current();
-      return { ...activeBreaks(local), operations: local.records.map(edit => edit.operation) };
+      return { ...activeBreaks(local), ...transfer.status(), operations: local.records.map(edit => edit.operation) };
     },
   };
 }

@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { envelope } from "../../devices/revision-client.mjs";
+import * as hpke from "../../interop/web/hpke.mjs";
+
+const json = JSON.stringify;
+const pair = (action, ...args) => `pair.${action}(...${json(args)})`;
+const day = instant => new Date(instant).toISOString().slice(0, 10);
+const hour = 3600000;
+
+// Keep clock changes local to a single tap. Proof and session clocks stay live.
+async function tapAt(account, calendar, instant) {
+  const Clock = Date;
+  window.Date = class extends Clock {
+    constructor(...args) { super(...(args.length ? args : [instant])); }
+  };
+  try {
+    return await setup.recordBreak(account, calendar);
+  } finally {
+    window.Date = Clock;
+  }
+}
+
+// Deliver every signed row, with duplicates and the last batch first.
+function reorder() {
+  const relay = session.relay;
+  window.reordered = false;
+  session.relay = async (...args) => {
+    const page = await relay(...args);
+    if (args[1][2] !== "inbox" || page.length < 2) return page;
+    window.reordered = true;
+    return [...page.toReversed(), page.at(-1)];
+  };
+}
+
+export async function checkBrowserCalendar({ browser, applicant, recoveryScreen, sql, attempts, rows, local,
+    lose, enroll, connect, vault, inspect, scan, abortWrite }) {
+  function secret() {
+    const value = randomBytes(24).toString("hex");
+    local.push(value);
+    return value;
+  }
+  const calendar = { zone: "Europe/Berlin", calendar: secret() }, zone = "America/New_York";
+  const config = { ...calendar, indicators: [], scoring: [], recommendations: [], settings: [] };
+  const owner = await browser(async writer => {
+    const account = await enroll(writer, "CalendarDelivery");
+    await writer("session.logout()");
+    return account;
+  });
+  const { account, root, passphrase, recovery } = owner;
+  const phone = { ...owner, passphrase: secret() }, helper = { ...owner, passphrase: secret() };
+  const call = (action, ...args) => `setup.${action}(...${json([account, ...args])})`;
+  const tap = instant => `(${tapAt})(...${json([account, calendar, instant])})`;
+  const upload = call("syncBreaks", false), sync = call("syncBreaks"), view = call("localBreaks");
+  const receive = call("receiveHistory"), committed = () => attempts("/revisions");
+  const visible = [];
+
+  async function configure(writer, reader, device) {
+    await connect(reader, owner, false);
+    await reader(`setup.join(...${json([recovery.enrollment, device.passphrase])})`);
+    await reader(call("unlock", device.passphrase));
+    await reader(`window.pair = setup.pairing(${json(account)}); void 0`);
+    const request = await reader(pair("submit"));
+    const { offer, fingerprint } = await writer(pair("offer", request, config));
+    const displayed = await reader(pair("compare", offer));
+    await writer(pair("confirm", await reader(pair("answer", fingerprint)), displayed));
+    await writer(pair("approve", passphrase));
+    await writer(pair("configure"));
+    const { firstDay } = await writer(pair("refresh"));
+    return { id: request[8], signer: request[11], firstDay };
+  }
+
+  // Measure JSON body bytes at the loopback proxy. No login, setup,
+  // browser launch, history fetch or HTTP framing is in this interval.
+  async function firstSave(reader, offline, firstDay, instant) {
+    await assert.rejects(reader(tap(instant)));
+    const paths = ["/pairing", "/revocations", "/revision-challenge", "/devices", "/session", "/relay",
+      "/sync", "/revisions"];
+    const before = paths.map(path => attempts(path).length);
+    const start = performance.now();
+    const active = await reader(pair("refresh"));
+    await offline(true);
+    const saved = await reader(tap(instant));
+    const elapsed = Math.round(performance.now() - start);
+    const traffic = paths.flatMap((path, i) => attempts(path).slice(before[i]));
+    const bytes = traffic.reduce((n, r) => n + Buffer.byteLength(r.sent) + Buffer.byteLength(r.received), 0);
+    assert.ok(bytes > 0 && active.firstDay === firstDay && active.access === "limited" &&
+      !traffic.some(r => ["/relay", "/sync", "/revisions"].includes(r.url)));
+    const initial = await reader(view);
+    assert.ok(initial.provisional && initial.active.length === 1 && initial.active[0].operation === saved &&
+      initial.active[0].day === firstDay && initial.active[0].zone === calendar.zone);
+    await offline(false);
+    console.log(`Configuration refresh through first offline save with 129 committed breaks: ${elapsed} ms, ${bytes} payload bytes.`);
+    return saved;
+  }
+
+  const { peer, target, firstDay, earlier, hidden, saved, tip } = await browser(async writer => {
+    await connect(writer, owner);
+    // Removing a fourth device rotates membership while both suppliers stay eligible.
+    const directory = mkdtempSync(join(tmpdir(), "mood-calendar-"));
+    let disposable;
+    try {
+      disposable = await browser(async reader => {
+        const paired = await configure(writer, reader, { passphrase: secret() });
+        await reader(pair("refresh"));
+        await reader("session.logout()");
+        return paired.id;
+      }, directory);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+    const peer = await recoveryScreen(async reader => {
+      const peer = await configure(writer, reader, helper);
+      await reader(pair("refresh"));
+      await reader(pair("requestFull", helper.passphrase));
+      await writer(pair("upgrade", peer.id, passphrase));
+      assert.equal((await reader(pair("refresh"))).access, "full");
+      await reader("session.logout()");
+      return peer;
+    });
+    const partial = await applicant(async (reader, offline) => {
+      const { id: target, firstDay } = await configure(writer, reader, phone);
+      const midnight = Date.parse(firstDay), earlier = day(midnight - 24 * hour);
+      const hidden = await writer(tap(midnight - 12 * hour));
+      for (let batch = 0; batch < 8; ++batch) {
+        for (let i = 0; i < 16; ++i) visible.push(await writer(tap(midnight + 12 * hour + 16 * batch + i)));
+        assert.equal((await writer(upload)).pending, 0);
+      }
+      assert.equal(sql(`SELECT count(*) FROM mood.revisions WHERE account_id = '${account}'`), "129");
+      // 01:00 UTC belongs to the first authorized day in Berlin and to yesterday in New York.
+      await writer(call("changeZone", zone));
+      const saved = await firstSave(reader, offline, firstDay, midnight + hour);
+      await writer(call("sendHistory", peer.id));
+      // Interrupt the second batch after a committed summary and 16 edits.
+      await writer(`window.send = session.relay; window.sent = 0;
+        session.relay = async (...args) => {
+          if (++sent === 3) throw Error("Interrupted");
+          return send(...args);
+        }; void 0`);
+      await assert.rejects(writer(call("sendHistory", target)));
+      assert.equal(await writer("session.relay = send; sent"), 3);
+      await reader(`(${reorder})()`);
+      assert.ok(await reader(`(${abortWrite})("put", () => ${receive})`));
+      assert.equal((await reader(view)).active.length, 1);
+      await reader(receive);
+      const partial = await reader(view);
+      // 48 missing IDs are known. Another 64 are on an unseen summary page.
+      assert.ok(await reader("reordered") && partial.provisional && partial.gaps === 48 &&
+        partial.active.length === 17 && partial.active.some(item =>
+          item.operation === saved && item.day === firstDay && item.restricted && !item.correction));
+      await reader("session.logout()");
+      return { target, firstDay, earlier, hidden, saved };
+    });
+    await recoveryScreen(async reader => {
+      await connect(reader, helper);
+      await reader(receive);
+      const history = await reader(view);
+      assert.ok(history.active.length === 129 && history.active.some(item => item.operation === partial.hidden));
+      await reader("session.logout()");
+    });
+    const { tip } = await writer(call("revoke", disposable, passphrase));
+    return { ...partial, tip, peer };
+  });
+
+  const next = await applicant(async (reader, offline) => {
+    await connect(reader, phone);
+    const partial = await reader(view);
+    assert.ok(partial.provisional && partial.gaps === 48 && partial.pending === 1);
+    lose("/revisions");
+    await assert.rejects(reader(sync));
+    const lost = committed().at(-1);
+    const { record } = JSON.parse(lost.sent);
+    assert.ok(lost.status === 200 && record[9] === saved && record[8] === tip);
+    const retried = await reader(sync);
+    assert.ok(retried.pending === 0 && retried.provisional && json(JSON.parse(committed().at(-1).sent).record) === json(record));
+    const original = retried.active.find(item => item.operation === saved);
+    assert.ok(original?.day === firstDay && original.zone === calendar.zone);
+    await offline(true);
+    await assert.rejects(reader(tap(Date.parse(firstDay) + hour)));
+    await assert.rejects(reader(call("moveBreak", saved, earlier)));
+    const next = await reader(tap(Date.parse(firstDay) + 12 * hour));
+    const changed = (await reader(view)).active.find(item => item.operation === next);
+    assert.ok(changed?.day === firstDay && changed.zone === zone && changed.calendar !== original.calendar);
+    await offline(false);
+    await reader(sync);
+    await reader(call("requestHistory", peer.id));
+    await reader("session.logout()");
+    return next;
+  });
+  await recoveryScreen(async reader => {
+    await connect(reader, helper);
+    await reader(receive);
+    await reader(call("sendHistory", target));
+    await reader("session.logout()");
+  });
+
+  await applicant(async reader => {
+    await connect(reader, phone);
+    await reader(`(${reorder})()`);
+    await reader(receive);
+    await reader(receive);
+    const complete = await reader(view);
+    const expected = new Set([...visible, saved, next]);
+    assert.ok(await reader("reordered") && !complete.provisional && complete.gaps === 0 &&
+      complete.active.length === expected.size && complete.active.every(item => expected.delete(item.operation)));
+    console.log("The assigned day survived rotation and a dropped reply. Another peer filled all 112 gaps after restart.");
+    await browser(async writer => {
+      await connect(writer, owner);
+      async function move(targetId, to) {
+        const operation = await writer(call("moveBreak", targetId, to));
+        await writer(upload);
+        await writer(call("sendHistory", target));
+        return operation;
+      }
+      const arrival = await move(hidden, firstDay);
+      await reader(receive);
+      const entry = (await reader(view)).active.find(item => item.operation === arrival);
+      assert.ok(entry?.day === firstDay && entry.kind === "arrival" && !entry.intent.includes(earlier) &&
+        !entry.intent.includes(hidden));
+      const stale = await reader(call("undoBreak", arrival));
+      await move(arrival, earlier);
+      const before = committed().length;
+      const result = await reader(sync);
+      assert.ok(result.conflicts.includes(stale) && committed().length === before &&
+        !result.active.some(item => item.operation === arrival || item.day === earlier));
+      await writer("session.logout()");
+    });
+    // Inspect even the authenticated plaintext of every envelope addressed to the
+    // limited reader. A hidden day or the old parent's ID must not appear there.
+    const row = await reader(vault(account));
+    rows.push(json(row));
+    const snapshot = JSON.parse(inspect(row, phone.passphrase, root, "applicant", value => local.push(value)));
+    const messages = attempts("/relay").map(item => JSON.parse(item.sent).fields)
+      .filter(fields => fields[2] === "relay" && fields[4] === account && fields[9] === target);
+    assert.ok(messages.some(fields => fields[7] === peer.id) && messages.some(fields => fields[7] === root[7]));
+    let forwarded = 0;
+    for (const fields of messages) {
+      const signer = fields[7] === peer.id ? peer.signer : root[9];
+      const payload = await envelope.openEnvelope(hpke, snapshot.identity, snapshot.pairing.approval, signer, fields);
+      if (fields[7] === peer.id && payload.kind === "batch") forwarded += payload.edits.length;
+      const clear = json(payload);
+      assert.ok(!clear.includes(earlier) && !clear.includes(hidden), "Excluded history in limited delivery");
+    }
+    assert.equal(forwarded, 112);
+    await reader("session.logout()");
+  });
+  scan();
+  sql(`DELETE FROM mood.local_accounts WHERE account_id = '${account}'`);
+  console.log("Moves in both directions, a stale undo and removal without disclosing the hidden day passed.");
+}

@@ -60,6 +60,7 @@ internal static class BrowserSessions
         app.MapPost("/revision-challenge", DeviceChallenge.Issue);
         app.MapPost("/revisions", Revisions.Commit);
         app.MapPost("/sync", Revisions.Sync);
+        app.MapPost("/relay", Relay.Exchange);
         app.MapPost("/pairing-root", Pairing.Root);
         app.MapPost("/pairing", Pairing.Exchange);
         app.MapPost("/devices", DeviceAccess.List);

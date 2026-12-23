@@ -12,6 +12,8 @@ import type { ActiveIdentity, Identity } from "./identity.js";
 import type { createSession } from "./session.js";
 import { createWriter } from "./writer.js";
 import { foreground } from "./sync.js";
+import { transfers } from "./transfer.js";
+import type { TransferState } from "./transfer.js";
 import type { Edit } from "./offline.js";
 import { changeAccess } from "./device-access.js";
 import type { AccessChange } from "./device-access.js";
@@ -41,11 +43,10 @@ export type Grant = Readonly<{
 }>;
 type Device = { status: "active"; identity: ActiveIdentity } | { status: "applicant"; identity: Applicant };
 type Restore = { transition: Transition; cursor: string; completed: boolean; remaining: string[] };
-type LocalState = {
+type LocalState = TransferState & {
   rotating?: boolean; ledger?: Ledger; pairing?: PairState; tip?: string; retiring?: string[]; restore?: Restore;
   excludedKeys?: string[];
   importFrom?: string[];
-  boundaries?: Record<string, string>;
 };
 type Setup = ({ status: "pending"; identity: Identity } | Device) & LocalState;
 type Snapshot = Setup & { approval: Approval };
@@ -166,13 +167,13 @@ function attempts(row: Row, key: CryptoKey) {
   }
   return {
     async records(current: () => void) {
-      let ids: IDBRequest<IDBValidKey[]>, count: IDBRequest<number>;
+      let ids: IDBRequest<IDBValidKey[]>, pending: IDBRequest<IDBValidKey[]>;
       const sealed = await transaction(false, tx => {
         const vault = tx.objectStore("vaults").get([row.scope[0], row.scope[2]]);
         vault.onsuccess = () => { if (!unchanged(vault.result, row)) tx.abort(); };
         const records = tx.objectStore("records"), range = queue(row.scope);
         ids = records.getAllKeys(range);
-        count = tx.objectStore("attempts").count(range);
+        pending = tx.objectStore("attempts").getAllKeys(range);
         return records.getAll(range);
       });
       current();
@@ -190,7 +191,8 @@ function attempts(row: Row, key: CryptoKey) {
         }
       }));
       current();
-      return { records, pending: count!.result };
+      const pendingIds = pending!.result.map(key => (key as string[]).at(-1)!);
+      return { records, pending: pendingIds.length, pendingIds };
     },
     async pending() {
       const keys = await transaction(false, tx => tx.objectStore("attempts").getAllKeys(queue(row.scope)));
@@ -200,8 +202,8 @@ function attempts(row: Row, key: CryptoKey) {
         return operation;
       });
     },
-    async merge(edits: (Edit & { data?: string })[], current: () => void, signal: AbortSignal) {
-      if (!edits.length) return;
+    async merge(edits: (Edit & { data?: string })[], current: () => void, signal?: AbortSignal, next?: Row) {
+      if (!edits.length && !next) return;
       const batch: { id: string[]; record: string; attempt?: string }[] = [];
       for (const { operation, intent, data } of edits) {
         const id = [...row.scope, operation], bytes = utf8.encode(intent);
@@ -217,8 +219,10 @@ function attempts(row: Row, key: CryptoKey) {
           try {
             current();
             if (!unchanged(read.result, row)) return tx.abort();
+            if (next) tx.objectStore("vaults").put(next, [row.scope[0], row.scope[2]]);
             for (const { id, record, attempt } of batch) {
-              tx.objectStore("records").add(record, id);
+              if (next) tx.objectStore("records").put(record, id);
+              else tx.objectStore("records").add(record, id);
               if (attempt) tx.objectStore("attempts").add(attempt, id);
             }
           } catch { tx.abort(); }
@@ -679,10 +683,23 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
         async function savePair(pairing: PairState) {
           if (device.status !== "active" || !pairing.approval || !pairing.snapshot) return persist({ pairing });
           const boundaries = { ...device.boundaries, [await hash(pairing.approval)]: pairing.snapshot.firstDay };
-          await persist({ pairing, boundaries });
+          const { zone, calendar } = pairing.snapshot.configuration;
+          await persist({ pairing, boundaries, calendar: device.calendar ?? { zone, calendar, version: 1 } });
         }
-        const { invalidate, share, receiveAll, receipt, ...controller } = pairing(identity, session, hpke, available,
-          approvalKey, device.pairing, savePair, sync, guard, boundary);
+        // The relay cursor, calendar, outstanding references and applied
+        // records must survive or roll back together on interruption.
+        async function checkpoint(change: TransferState, edits: Edit[], signal?: AbortSignal) {
+          const previous = latest;
+          const snapshot = await encryptSnapshot(key, scope, { ...device, ...change });
+          const next = { ...previous, snapshot };
+          await attempts(previous, key).merge(edits, available, signal, next);
+          Object.assign(device, change);
+          latest = next;
+          available();
+        }
+        const transfer = transfers({ session, hpke, identity, device, writer, current: available, guard, sync, checkpoint });
+        const { invalidate, receiveAll, receipt, ...controller } = pairing(identity, session, hpke, available,
+          approvalKey, device.pairing, savePair, sync, guard, boundary, transfer.calendar);
         async function archive(secret: string) {
           const from = device.importFrom;
           if (!from || !same(from.slice(0, 5), scope.slice(0, 5)) || from[5] === scope[5])
@@ -715,11 +732,12 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
         const changes = { ...membership, sync };
         const authorized = () => {
           available();
-          return device.status === "active" ? grant : controller.grant();
+          return device.status === "active" ? grant :
+            Object.freeze({ ...controller.grant(), provisional: transfer.status().provisional });
         };
         let preview: string[] | undefined;
         return {
-          accountId, controller, changes, available,
+          accountId, controller, changes, available, transfer,
           async retirement() {
             authorized();
             const needsRecovery = await changes.retirement();
@@ -797,7 +815,7 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
             }
           },
           writer,
-          ...foreground({ session, hpke, identity, pair: { share, receiveAll, receipt, refresh: controller.refresh },
+          ...foreground({ session, hpke, identity, transfer, pair: { receiveAll, receipt, refresh: controller.refresh },
             pairingState: () => device.pairing, writer, sync, guard, current, boundary, archive }),
         };
       },

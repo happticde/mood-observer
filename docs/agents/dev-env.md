@@ -515,6 +515,44 @@ and `node tests/devices/check_conflicts.mjs`. Use synthetic accounts only.
 
 See [scope and remaining checks](../architecture/security-architecture.md#alternating-writers-and-confirmed-import).
 
+## Calendar and delayed delivery
+
+Run the [alternating sync checks](#alternating-writers-and-confirmed-import),
+including all four enrollment variants. Use synthetic data only. Also run
+`node tests/devices/check_envelope.mjs`, `node tests/devices/check_transfer.mjs`
+and `python3 tests/devices/check_content_access.py`.
+
+- The [direct checks](../../tests/devices/check_transfer.mjs) delay a
+  parent, repeat a shorter summary and upgrade a limited view. Check
+  that a previous undo still opens and gains a parent on retry.
+  Try altered [envelopes](../../tests/devices/check_envelope.mjs),
+  a different grant, a foreign account and an excluded recipient.
+- The [browser test](../../tests/postgres/sessions/calendar-browser.mjs)
+  creates four profiles and 129 committed breaks. Measure wall time and
+  combined request and response body bytes from configuration refresh
+  through the first offline save. Exclude sign-in, pairing, HTTP headers
+  and browser startup. No history request may precede that save in this
+  interval. This measures local loopback performance only.
+- In the [offline screen](../../tests/offline/check.mjs), capture during
+  a zone change. Unlock again. Expect the original day and an explicit
+  move button. Confirm the move and reopen offline to see the corrected day.
+- Switch from Berlin to New York. Interrupt the second batch, abort a
+  local write and restart with 48 missing IDs and 64 unseen references.
+  Remove a fourth enrollment,
+  lose an upload reply and retry. Expect the original day, operation
+  and fixed grant. Check the new zone on subsequent taps. Request only
+  the missing records from a full reader. Duplicate and reverse batches.
+  Verify that the list remains provisional until every known gap closes.
+- Move the earlier break into scope and back. Inspect every decrypted
+  message sent to the limited device for the hidden day and parent.
+  Expect a removal, a retained stale undo and no stale upload.
+  Race two [conditional writes](../../tests/postgres/sessions/revisions.mjs)
+  across services. Check one winner, replay, foreign parents and a new
+  generation. Check [relay](../../tests/postgres/sessions/relay.mjs)
+  pagination, blocks, removal, different accounts, row policies and restore.
+
+See [C3 coverage and limits](../architecture/security-architecture.md#calendar-and-delayed-delivery).
+
 ## PostgreSQL isolation experiment
 
 With Docker running and a local `postgres:18-alpine` or `postgres:17-alpine`

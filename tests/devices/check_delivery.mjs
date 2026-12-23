@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createIdentity, matchKey, privateJwk, unhex } from "../../client/identity.ts";
-import { captureBreak, undoBreak } from "../../client/offline.ts";
-import { deliverRevision, exchange, openConfiguration, openDelivery, prepareRevision, recoveryAuthorization, revocation,
+import { captureBreak, moveBreak, undoBreak } from "../../client/offline.ts";
+import { delivery, deliverRevision, exchange, openConfiguration, openDelivery, prepareRevision, recoveryAuthorization, revocation,
   sealConfiguration } from "./revision-client.mjs";
 import * as hpke from "../interop/web/hpke.mjs";
 
@@ -77,6 +77,20 @@ for (const day of [firstDay, "2031-06-06"]) {
 }
 for (const bad of [observation("2031-02-29"), "unknown", JSON.stringify({ day: firstDay, history: [] })])
   await assert.rejects(send(await make(bad)));
+// Do not release the key of a correction even when its destination alone
+// would qualify. Check the original grant independently of today's upgrade.
+for (const [from, to] of [[firstDay, "2031-06-06"], ["2031-06-06", firstDay], [firstDay, "2031-06-08"]]) {
+  const intent = JSON.stringify(captureBreak(new Date(from + "T06:00:00Z"), configuration));
+  const operation = randomBytes(16).toString("hex");
+  const action = JSON.stringify(moveBreak({ records: [{ operation, intent }], pending: 0 }, operation, to));
+  const id = randomBytes(16).toString("hex");
+  const revision = await prepareRevision(hpke, active, id, action, undefined, undefined, operation);
+  assert.equal(await send(revision), null);
+  const signedMove = await prepareRevision(hpke, applicant, id, action, undefined, grant, operation);
+  const check = delivery.checkAuthor(signedMove.record, action, [request, grant, fullRequest, full.grant], firstDay);
+  if (from < firstDay || to < firstDay) await assert.rejects(check);
+  else await check;
+}
 await assert.rejects(send(earlier, limited, document));
 await assert.rejects(send(earlier, full, document));
 await assert.rejects(send({ record: earlier.record, device: earlier.device }, restored, document));
