@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { sign, verifyActiveIdentity } from "../../../client/identity.ts";
-import { openDevice, openRecovery, prepareRevision, proveRevision } from "../../devices/revision-client.mjs";
+import { openDevice, openRecovery, prepareRevision, proveRevision, recoveryAuthorization } from "../../devices/revision-client.mjs";
+import { checkPairing, checkPairingRows } from "./pairing.mjs";
 import * as hpke from "../../interop/web/hpke.mjs";
 
 const json = JSON.stringify;
@@ -19,7 +20,7 @@ async function checkDatabase(sql, name, writers) {
   for (const { revision, enrollment, document, intent } of writers) {
     const { root, signature, package: sealed, proof } = enrollment;
     const operation = revision.record[9];
-    const row = rows.find(value => value.startsWith(root[4] + "|"));
+    const row = rows.find(value => value.startsWith([root[4], root[5], operation, ""].join("|")));
     const expected = [root[4], root[5], operation, receipt(revision)[0], json(revision.record),
       json(revision.device), json(revision.recovery), json(root), signature, sealed, proof];
     assert.ok(row === expected.join("|"), "Unexpected committed revision or enrollment");
@@ -31,7 +32,7 @@ async function checkDatabase(sql, name, writers) {
 
   const [a, b] = writers.map(writer => writer.enrollment.root[4]);
   assert.ok([a, b].every(id => /^[a-f0-9-]{36}$/.test(id)));
-  const read = "SELECT encode(receipt, 'hex') FROM mood.revisions;";
+  const read = "SELECT current_setting('app.account_id', true), account_id, encode(receipt, 'hex') FROM mood.revisions;";
   const visible = sql(`BEGIN; SET LOCAL app.account_id = '${a}'; ${read}
     DO $$ BEGIN
       INSERT INTO mood.revisions (account_id, history_id, operation_id, record, device, recovery, receipt)
@@ -41,7 +42,11 @@ async function checkDatabase(sql, name, writers) {
     END $$;
     COMMIT; ${read}
     BEGIN; SET LOCAL app.account_id = '${b}'; ${read} ROLLBACK; ${read}`, "mood_runtime", name);
-  assert.ok(visible === writers.map(writer => receipt(writer.revision)[0]).join("\n"), "Revision scope leaked");
+  const expected = writers.map(writer => {
+    const account = writer.enrollment.root[4];
+    return [account, account, receipt(writer.revision)[0]].join("|");
+  });
+  assert.ok(visible.split("\n").sort().join() === expected.sort().join(), "Revision scope leaked");
   const privileges = sql(`SELECT has_column_privilege('mood_runtime', 'mood.revisions', 'recovery', 'SELECT'),
     has_table_privilege('mood_runtime', 'mood.revisions', 'UPDATE,DELETE,TRUNCATE'),
     has_any_column_privilege('mood_admin', 'mood.revisions', 'SELECT,INSERT,UPDATE')`, "mood_migration", name);
@@ -76,7 +81,8 @@ export async function checkRevisions({ request, other, concurrent, race, sql, pe
     if (status === 200) return JSON.parse(text).receipt;
   }
 
-  assert.equal(count(), "1");
+  const initial = activated.additional.length + 1;
+  assert.equal(Number(count()), initial);
   assert.equal((await request("/revision-challenge", "", {})).status, 401);
   const wrongSession = await signed(first);
   const account = pending.enrollment.root[4];
@@ -115,7 +121,7 @@ export async function checkRevisions({ request, other, concurrent, race, sql, pe
     { device: await resign(device.with(11, recovery[11])) },
     { recovery: await resign(recovery.with(11, "04" + "0".repeat(128))) },
   ]) await submit(first, await signed(first, { ...revision, ...change }), 400);
-  assert.equal(count(), "1");
+  assert.equal(Number(count()), initial);
 
   const attempt = await signed(first), duplicate = await signed(second);
   await race(() => submit(first, attempt, 200), () => submit(second, duplicate, 200, concurrent.request));
@@ -125,11 +131,16 @@ export async function checkRevisions({ request, other, concurrent, race, sql, pe
   const loggedOut = await signed(first);
   assert.equal((await request("/logout", first, {})).status, 204);
   await submit(first, loggedOut, 401);
-  assert.equal(count(), "2");
-  const writers = [activated, { ...pending, revision, intent }];
+  assert.equal(Number(count()), initial + 1);
+  const writers = [activated, { ...pending, revision, intent },
+    ...activated.additional.map(entry => ({ ...activated, ...entry }))];
   await checkDatabase(sql, "first", writers);
+  const authority = await recoveryAuthorization(pending.document, pending.enrollment);
+  await checkPairing({ request, other, sql, pending: { ...pending, authority, revision }, activated, remember, login });
+  const paired = checkPairingRows(sql, "first");
   await signed(second);
   restore();
+  assert.ok(paired === checkPairingRows(sql, "restored"), "Restored pairing mismatch");
   await checkDatabase(sql, "restored", writers);
   console.log("Revision proofs, cross-account collisions, concurrent retries, restored bytes, recovery and isolation passed.");
 }

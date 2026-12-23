@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inBrowser } from "../../interop/chrome.mjs";
 import { checkBrowserRevision } from "./revision-browser.mjs";
+import { checkBrowserPairing } from "./pairing-browser.mjs";
 
 const json = JSON.stringify;
 const bytes = value => Buffer.from(value, "hex");
@@ -32,7 +33,8 @@ function inspect(row, passphrase, root, status, remember) {
   assert.notEqual(row.salt, approval.salt);
   assert.throws(() => open(key, "approval", approval.sealed));
   const scalar = open(derive(approval.salt), "approval", approval.sealed);
-  assert.ok(createECDH("prime256v1").setPrivateKey(scalar).getPublicKey("hex") === root[10]);
+  const point = status === "applicant" ? identity.request[12] : root[10];
+  assert.ok(createECDH("prime256v1").setPrivateKey(scalar).getPublicKey("hex") === point);
   assert.ok(!clear.includes(scalar.toString("hex")));
   for (const secret of [key.toString("hex"), scalar.toString("hex"), identity.recordKey,
     identity.serviceKey, identity.recipientKey]) remember(secret);
@@ -92,7 +94,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   function forward(req, res) {
     const { method, url, headers } = req;
     if (!["/registration-scope", "/register", "/login", "/session", "/enrollment", "/logout",
-        "/revision-challenge", "/revisions"].includes(url) ||
+        "/revision-challenge", "/revisions", "/pairing-root", "/pairing"].includes(url) ||
         headers.cookie || headers.referer || headers.origin !== origin) {
       unsafe = true;
       return res.writeHead(400).end();
@@ -107,7 +109,7 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
         if (method === "OPTIONS") return res.writeHead(response.statusCode, response.headers).end();
         traffic.push({ url, sent, received, status: response.statusCode });
         if (url === "/login" && response.statusCode === 200) secrets.push(JSON.parse(received).handle);
-        if (url === drop) {
+        if (url === drop || (drop && url === "/pairing" && JSON.parse(sent).fields[2] === drop)) {
           drop = undefined;
           return res.writeHead(503, { "Access-Control-Allow-Origin": origin }).end();
         }
@@ -125,7 +127,8 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     req.pipe(upstream);
   }
   const profile = mkdtempSync(join(tmpdir(), "mood-enrollment-"));
-  const browser = test => inBrowser(profile, origin, false, test, {
+  const second = mkdtempSync(join(tmpdir(), "mood-applicant-"));
+  const browser = (test, directory = profile) => inBrowser(directory, origin, false, test, {
     pin, requireWorker: false, observe: message => { diagnostics += message; },
   });
   const signIn = user => `session.login(${json(user.username)}, ${json(user.password)})`;
@@ -248,6 +251,16 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
       browser, account, bob, signIn: signIn({ username, password }), unlock, attempts, abortWrite, sql,
       local, rows, loseReply: () => { drop = "/revisions"; }, tamper: value => { incorrect = value; },
     });
+    const additional = await checkBrowserPairing({
+      browser, applicant: test => browser(test, second), account, passphrase, signIn: signIn({ username, password }),
+      foreign: signIn(bob), attempts, sql, local, rows, readRow, abortWrite, lose: purpose => { drop = purpose; },
+      recovery: process.env.PAIRING_RECOVERY === "1" ? savedDocument : undefined,
+      inspectApplicant(row, key) {
+        const clear = inspect(row, key, root, "applicant", value => local.push(value));
+        assert.ok([...secrets, key].every(value => !clear.includes(value)), "Unexpected credential in applicant vault");
+        return JSON.parse(clear).identity;
+      },
+    });
     await browser(async (evaluate, offline, page) => {
       await page("Runtime.evaluate", { expression: "window.peer = window.open('/'); void 0", userGesture: true });
       await evaluate(`(async () => {
@@ -297,9 +310,11 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     const enrollment = JSON.parse(commits[0].sent);
     assert.ok(json(enrollment.root) === json(root) && !commits[0].sent.includes(registration.verifier));
     console.log("Document gate, protected vault, lost replies, exact activation, offline unlock and clearing passed.");
-    return { enrollment, registration, handle: await login({ username, password }), document: savedDocument, ...written };
+    return { enrollment, registration, handle: await login({ username, password }), document: savedDocument,
+      ...written, additional };
   } finally {
     proxy.off("request", forward);
     rmSync(profile, { recursive: true, force: true });
+    rmSync(second, { recursive: true, force: true });
   }
 }

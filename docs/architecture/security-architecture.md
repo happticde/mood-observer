@@ -316,8 +316,71 @@ recovery copy locally with the matching document and encrypted package.
 The writer endpoint returns neither. This checks access to available bytes.
 It cannot establish that the service kept every revision. The test publisher
 supplies the experimental HPKE adapter. A [maintained browser provider](protection-review.md#what-the-implementations-verified)
-and wire format review remain open. Pairing, revocation, online recovery,
-edit resolution and synchronization across devices require later work.
+and wire format review remain open. Revocation, online recovery after
+total loss, edit resolution and synchronization require later work.
+
+### Limited pairing and a separate upgrade
+
+[B4](implementation-plan.md#b4) adds one reader to the first writer's
+history. The [browser controller](../../client/pairing.ts) uses the
+[signed root](#first-enrollment), the same experimental encryption
+provider and the same compact array encoding as the writer.
+
+1. **Request.** Transfer the signed enrollment and sealed recovery package
+   between screens. The signed-in applicant checks the account and compares
+   the root digest with `POST /pairing-root` before storing anything. Use
+   a separate local passphrase. Generate four new key pairs and sign the
+   ten-minute request with the service, record and approval keys, each
+   under its own role. The request names the instance, account, history,
+   generation, root digest and new enrollment. Persist private material
+   in the [vault](../../client/vault.ts) before submitting the request.
+2. **Compare.** The writer verifies the exact submitted request. It seals
+   the current settings and first accessible day in the account zone.
+   The signed offer binds a digest of this randomized envelope and a fresh
+   challenge encrypted to the applicant. Each screen computes the same
+   [comparison fingerprint](../../client/exchange.ts). Check it independently.
+   Show the writer the target, day and exposure of indicators, scoring,
+   recommendations and settings. The applicant signs a separate answer
+   derived from the decrypted challenge and offer. The writer verifies it.
+3. **Approve.** Retain the comparison and answer across restarts. Look for
+   the saved signed approval before retrying. An uncommitted approval needs
+   fresh local authentication, an unexpired exchange and the same calendar
+   day. After expiry, replace an unapproved request with fresh keys and
+   compare again. Deliver the signed configuration only after confirming
+   approval. The applicant checks the signed chain, exact configuration
+   digest, recipient and decrypted settings before committing activation
+   locally. The personal save callback now receives a provisional grant.
+4. **Deliver.** The writer fetches its own copy by operation ID. It verifies
+   the record and uses the assigned day inside the encrypted observation.
+   [Delivery](../../client/delivery.ts) withholds earlier or unclassifiable
+   content. Each eligible key gets a new signed copy bound to the grant,
+   recipient and original receipt. Keep the operation and copy in the vault
+   until the matching receipt. After restart, resume without a caller-supplied
+   operation. The reader verifies both signatures before opening the record.
+5. **Upgrade.** A separate request signed with the applicant's approval
+   key leaves the boundary intact. A full peer can sign the upgrade after
+   fresh local authentication. Alternatively, sign in again after approval
+   and unlock the matching recovery package locally. The service requires
+   a login within five minutes and a recovery signature for this path.
+   Both paths bind the original grant and exact upgrade request. Recovery
+   can distribute earlier keys from encrypted backup copies. The service
+   receives no recovery secret.
+
+Each `POST /pairing` action, including reads and retries, signs a new
+[session challenge](../../server/sessions/DeviceChallenge.cs) over the
+scope, target and action digest. The [service](../../server/sessions/Pairing.cs)
+checks the [key role](../../server/sessions/PairingProof.cs) and serializes
+changes on the [account's pairing row](../../server/migrations/006_limited_pairing.sql).
+It sees device relationships, roles, expiry, approval time, ciphertext
+sizes and receipt references. It cannot classify an observation by day.
+
+The [checks](../agents/dev-env.md#limited-pairing) simulate the independent
+screen comparison. The caller supplies the current configuration and
+source operation IDs. This slice handles synthetic creations, one pending
+delivery at a time and one additional enrollment. The first device remains
+the only revision writer. Bulk discovery, a second writer, changes to
+configuration, completeness of the day and conflict handling remain open.
+The [protocol](security-protocol.md#interrupted-enrollment) remains a proposal.
 
 ### A new phone at noon
 

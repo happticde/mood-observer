@@ -48,6 +48,10 @@ async function keyPair(algorithm = signing) {
   return { point, scalar, privateKey: pair.privateKey };
 }
 
+export function deviceKeys() {
+  return Promise.all([keyPair(), keyPair(), keyPair(), keyPair(receiving)]);
+}
+
 export async function sign(key: CryptoKey, message: Bytes) {
   return hex(new Uint8Array(await subtle.sign(signatureAlgorithm, key, message)));
 }
@@ -62,8 +66,8 @@ const activation = (commitment: string) => utf8.encode("mood-observer:activate:1
 
 export async function createIdentity(instanceId: string, accountId: string) {
   check(typeof instanceId === "string" && uuid.test(instanceId) && typeof accountId === "string" && uuid.test(accountId));
-  const [service, record, approval, recipient, authority, recovery] = await Promise.all([
-    keyPair(), keyPair(), keyPair(), keyPair(receiving), keyPair(), keyPair(receiving),
+  const [[service, record, approval, recipient], authority, recovery] = await Promise.all([
+    deviceKeys(), keyPair(), keyPair(receiving),
   ]);
   const scope = [instanceId, accountId, hex(random(16)), hex(random(16)), hex(random(16))];
   const points = [service, record, approval, recipient, authority, recovery].map(pair => pair.point);
@@ -103,7 +107,7 @@ export function privateJwk(scalar: Bytes, point: string): JsonWebKey {
     x: encode(unhex(point.slice(2, 66))), y: encode(unhex(point.slice(66))) };
 }
 
-async function matchKey(scalar: string, point: string, algorithm = signing) {
+export async function matchKey(scalar: string, point: string, algorithm = signing) {
   check(typeof scalar === "string" && scalar.length === 64);
   const bytes = unhex(scalar);
   const jwk = privateJwk(bytes, point);

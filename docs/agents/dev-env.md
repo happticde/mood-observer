@@ -274,6 +274,36 @@ accounts' bytes, recovery opens and runtime isolation before and after.
 Scan traffic, logs, database rows and the dump for synthetic plaintext.
 See [coverage and limits](../architecture/security-architecture.md#one-writer-and-a-lost-reply).
 
+## Limited pairing
+
+Run the three [enrollment checks](#first-enrollment) to exercise a peer
+upgrade. Repeat with the recovery path and the same pinned test bundle.
+
+```sh
+node tests/devices/check_delivery.mjs
+PAIRING_RECOVERY=1 sh tests/postgres/check-isolation.sh 18 --enrollment "$package"
+```
+
+The [direct check](../../tests/devices/check_delivery.mjs) gives the
+recipient all ciphertext, including recovery copies. Only the addressed
+morning key opens. Check substituted fields, an invalid date, a different
+account and both signed upgrade paths.
+
+The [two profiles](../../tests/postgres/sessions/pairing-browser.mjs)
+compare fingerprints and interrupt approval. Expect a new comparison
+after expiry. Reject a different invitation, an altered configuration
+and an interrupted local write. Restart before dispatch and after losing
+the reply. Expect one copy for the morning and none for yesterday until
+a separate upgrade. Inspect the applicant's encrypted vault and repeat
+the direct key checks. Recovery uses a new login and synthetic encrypted
+backup bytes. The browser loads the publisher before going offline.
+
+The [service check](../../tests/postgres/sessions/pairing.mjs) signs
+independent requests. Check role substitution, replay, scope, expired
+comparisons, recovery and foreign writes. Compare pairing rows, copies
+and runtime isolation before and after the [restore](#encrypted-revisions).
+See [coverage and limits](../architecture/security-architecture.md#limited-pairing-and-a-separate-upgrade).
+
 ## PostgreSQL isolation experiment
 
 With Docker running and a local `postgres:18-alpine` or `postgres:17-alpine`

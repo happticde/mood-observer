@@ -93,7 +93,8 @@ async function start(name, port) {
   return { service, restart, request, register, login };
 }
 
-const rows = ["local_accounts", "sessions", "first_enrollments", "revisions", "revision_challenges"]
+const rows = ["local_accounts", "sessions", "first_enrollments", "revisions", "revision_challenges",
+  "pairings", "pairing_copies"]
   .map(table => "COPY mood." + table + " TO STDOUT;").join("\n");
 
 function inspect(...additional) {

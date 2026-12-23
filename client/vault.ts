@@ -1,4 +1,9 @@
-import { hex, unhex, verifyActiveIdentity, verifyIdentity } from "./identity.js";
+import { hex, matchKey, unhex, verifyActiveIdentity, verifyIdentity } from "./identity.js";
+import { newApplicant, verifyApplicant } from "./exchange.js";
+import type { Applicant, Enrollment } from "./exchange.js";
+import { pairing } from "./pairing.js";
+import type { PairState } from "./pairing.js";
+import type { Hpke } from "./revision.js";
 import type { ActiveIdentity, Identity } from "./identity.js";
 import type { createSession } from "./session.js";
 import { createWriter } from "./writer.js";
@@ -18,10 +23,11 @@ type Row = {
 };
 type Approval = { salt: string; sealed: string };
 export type Grant = Readonly<{
-  instanceId: string; accountId: string; history: string; generation: string; enrollment: string; access: "full";
+  instanceId: string; accountId: string; history: string; generation: string; enrollment: string;
+  access: "full" | "limited"; firstDay?: string; provisional?: boolean;
 }>;
-type Snapshot = { status: "pending"; identity: Identity; approval: Approval } |
-  { status: "active"; identity: ActiveIdentity; approval: Approval };
+type Device = { status: "active"; identity: ActiveIdentity } | { status: "applicant"; identity: Applicant };
+type Snapshot = ({ status: "pending"; identity: Identity } | Device) & { approval: Approval; pairing?: PairState };
 
 const utf8 = new TextEncoder();
 const random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
@@ -157,7 +163,21 @@ export async function hasVault(origin: string, accountId: string) {
 export async function storePending(origin: string, identity: Identity, approvalKey: string,
     passphrase: string, argon: Argon2id, checkCurrent: () => void) {
   await verifyIdentity(identity);
-  const scope = [origin, ...identity.enrollment.root.slice(3, 8)];
+  await storeDevice(origin, { status: "pending", identity }, approvalKey, passphrase, argon, checkCurrent);
+}
+
+export async function storeApplicant(origin: string, enrollment: Enrollment,
+    passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row) {
+  const { identity, approvalKey } = await newApplicant(enrollment);
+  await storeDevice(origin, { status: "applicant", identity }, approvalKey, passphrase, argon, checkCurrent, previous);
+}
+
+async function storeDevice(origin: string, device: Device | { status: "pending"; identity: Identity },
+    approvalKey: string, passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row) {
+  if (passphrase.length < 15 || passphrase.length > 1024 || /[\ud800-\udfff]/u.test(passphrase))
+    throw Error("Choose a long local passphrase");
+  const root = device.identity.enrollment.root;
+  const scope = [origin, ...root.slice(3, 7), device.status === "applicant" ? device.identity.request[8] : root[7]];
   const salt = hex(random(16)), approvalSalt = hex(random(16));
   // Routine unlock never derives the second key or exposes the approval scalar.
   const approval = {
@@ -169,10 +189,10 @@ export async function storePending(origin: string, identity: Identity, approvalK
   const key = await aes(raw);
   const wrapped = await seal(wrapper, scope, "vault", raw);
   raw.fill(0);
-  const pending: Snapshot = { status: "pending", identity, approval };
+  const pending: Snapshot = { ...device, approval };
   const snapshot = await seal(key, scope, "snapshot", utf8.encode(JSON.stringify(pending)));
   checkCurrent();
-  await transact(origin, scope[2], { version: 1, scope, salt, wrapped, snapshot });
+  await transact(origin, scope[2], { version: 1, scope, salt, wrapped, snapshot }, previous);
   checkCurrent();
 }
 
@@ -183,7 +203,7 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
       !row.scope.every(value => typeof value === "string" && value.length <= 2048) ||
       typeof row.salt !== "string" || !/^[0-9a-f]{32}$/.test(row.salt) ||
       typeof row.wrapped !== "string" || !/^[0-9a-f]{120}$/.test(row.wrapped) ||
-      typeof row.snapshot !== "string" || row.snapshot.length > 16384) throw Error("Invalid vault");
+      typeof row.snapshot !== "string" || row.snapshot.length > 300000) throw Error("Invalid vault");
   const { scope } = row;
   const wrapper = await derive(argon, passphrase, row.salt);
   const raw = await open(wrapper, scope, "vault", row.wrapped);
@@ -194,13 +214,57 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
   bytes.fill(0);
   if (saved.status === "pending") await verifyIdentity(saved.identity);
   else if (saved.status === "active") await verifyActiveIdentity(saved.identity);
+  else if (saved.status === "applicant") await verifyApplicant(saved.identity);
   else throw Error("Invalid vault state");
   const expected = [origin, ...saved.identity.enrollment.root.slice(3, 8)];
+  if (saved.status === "applicant") expected[5] = saved.identity.request[8];
   if (scope.some((value, i) => value !== expected[i])) throw Error("Invalid vault binding");
   const grant: Grant = Object.freeze({ instanceId: scope[1], accountId, history: scope[3],
     generation: scope[4], enrollment: scope[5], access: "full" });
-  if (saved.status === "active")
-    return { status: "active" as const, grant, writer: createWriter(saved.identity, attempts(row, key)) };
+  function unlocked(device: Device & { approval: Approval; pairing?: PairState }, initial: Row) {
+    let latest = initial;
+    return {
+      status: "active" as const,
+      connect(session: ReturnType<typeof createSession>, hpke: Hpke, current: () => void) {
+        if (session.origin !== origin) throw Error("Wrong service");
+        const { identity, approval } = device;
+        const point = device.status === "active" ? identity.enrollment.root[10] : device.identity.request[12];
+        async function approvalKey(secret: string) {
+          const wrapper = await derive(argon, secret, approval.salt);
+          const scalar = await open(wrapper, scope, "approval", approval.sealed);
+          try {
+            current();
+            return await matchKey(hex(scalar), point);
+          } finally {
+            scalar.fill(0);
+          }
+        }
+        const controller = pairing(identity, session, hpke, current, approvalKey, device.pairing, async state => {
+          const bytes = utf8.encode(JSON.stringify({ ...device, pairing: state }));
+          const snapshot = await seal(key, scope, "snapshot", bytes).finally(() => bytes.fill(0));
+          if (snapshot.length > 300000) throw Error("Pairing state too large");
+          const next = { ...latest, snapshot };
+          current();
+          await transact(origin, accountId, next, latest);
+          latest = next;
+        });
+        return {
+          accountId, controller,
+          async renew(secret: string) {
+            await controller.canReplace();
+            await approvalKey(secret);
+            await storeApplicant(origin, identity.enrollment, secret, argon, current, latest);
+          },
+          grant: () => device.status === "active" ? grant : controller.grant(),
+          writer() {
+            if (device.status !== "active") throw Error("First writer required");
+            return createWriter(device.identity, attempts(latest, key));
+          },
+        };
+      },
+    };
+  }
+  if (saved.status !== "pending") return unlocked(saved, row);
 
   const { verifier, ...identity } = saved.identity;
   return {
@@ -212,7 +276,7 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
       const snapshot = await seal(key, scope, "snapshot", utf8.encode(JSON.stringify(active)));
       const updated = { ...row, snapshot };
       await transact(origin, accountId, updated, row);
-      return { grant, writer: createWriter(identity, attempts(updated, key)) };
+      return unlocked(active, updated);
     },
   };
 }

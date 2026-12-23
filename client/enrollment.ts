@@ -1,9 +1,12 @@
 import { createIdentity } from "./identity.js";
 import type { Hpke } from "./revision.js";
 import type { createSession } from "./session.js";
-import { hasVault, storePending, unlockVault } from "./vault.js";
+import { hasVault, storeApplicant, storePending, unlockVault } from "./vault.js";
 import type { Argon2id, Grant } from "./vault.js";
-import type { createWriter } from "./writer.js";
+import type { Enrollment } from "./exchange.js";
+import { hash } from "./exchange.js";
+
+type Unlocked = Extract<Awaited<ReturnType<typeof unlockVault>>, { status: "active" }>;
 
 type Draft = Pick<Awaited<ReturnType<typeof createIdentity>>, "identity" | "approvalKey"> &
   { accountPart: string; contentPart: string };
@@ -13,7 +16,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
   const { origin } = session;
   const tabs = new BroadcastChannel("mood-observer:lock:" + origin);
   let draft: Draft | undefined;
-  let active: { grant: Grant; writer: ReturnType<typeof createWriter> } | undefined;
+  let active: ReturnType<Unlocked["connect"]> | undefined;
   let epoch = 0;
   function lock() {
     ++epoch;
@@ -33,7 +36,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
 
   // All personal writes enter here. Recheck the same unlock before each dispatch and local write.
   function authorized(accountId: string) {
-    if (!active || active.grant.accountId !== accountId || !session.allowsLocal(accountId))
+    if (!active || active.accountId !== accountId || !session.allowsLocal(accountId))
       throw Error("Recording locked");
     const start = epoch;
     return { ...active, check: () => current(start, accountId) };
@@ -64,8 +67,6 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     async confirm(accountPart: string, contentPart: string, passphrase: string) {
       if (!draft || accountPart !== draft.accountPart || contentPart !== draft.contentPart)
         throw Error("Check both answers in the saved document");
-      if (passphrase.length < 15 || passphrase.length > 1024 || /[\ud800-\udfff]/u.test(passphrase))
-        throw Error("Choose a long local passphrase");
       const start = epoch;
       const { identity, approvalKey } = draft;
       await storePending(origin, identity, approvalKey, passphrase, argon,
@@ -92,7 +93,17 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       if (vault.status !== "pending") throw Error("Already activated");
       const activated = await vault.activate(session);
       current(start, accountId);
-      active = activated;
+      active = activated.connect(session, hpke, () => current(start, accountId));
+    },
+    async join(invitation: Enrollment, passphrase: string) {
+      lockTabs();
+      const start = epoch;
+      const enrollment = structuredClone(invitation);
+      const accountId = await session.account();
+      if (!accountId || accountId !== enrollment.root[4]) throw Error("Wrong account");
+      await session.checkInvitation(accountId, await hash(enrollment.root));
+      current(start, accountId);
+      await storeApplicant(origin, enrollment, passphrase, argon, () => current(start, accountId));
     },
     async unlock(accountId: string, passphrase: string) {
       lockTabs();
@@ -101,24 +112,33 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const vault = await unlockVault(origin, accountId, passphrase, argon);
       current(start, accountId);
       if (vault.status !== "active") throw Error("Finish activation online");
-      active = vault;
+      active = vault.connect(session, hpke, () => current(start, accountId));
+    },
+    pairing(accountId: string) {
+      return authorized(accountId).controller;
+    },
+    async renewPairing(accountId: string, passphrase: string) {
+      const { renew, check } = authorized(accountId);
+      await renew(passphrase);
+      check();
+      lockTabs();
     },
     save<T>(accountId: string, write: (grant: Grant) => T): T {
-      return write(authorized(accountId).grant);
+      return write(authorized(accountId).grant());
     },
     async stageRevision(accountId: string, intent: string, operation?: string) {
       const { writer, check } = authorized(accountId);
-      return writer.stage(hpke, intent, check, operation);
+      return writer().stage(hpke, intent, check, operation);
     },
     async pendingRevisions(accountId: string) {
       const { writer, check } = authorized(accountId);
-      const operations = await writer.pending();
+      const operations = await writer().pending();
       check();
       return operations;
     },
     async commitRevision(accountId: string, operation: string) {
       const { writer, check } = authorized(accountId);
-      return writer.commit(hpke, session, operation, check);
+      return writer().commit(hpke, session, operation, check);
     },
   };
 }
