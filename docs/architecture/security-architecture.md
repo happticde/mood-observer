@@ -380,6 +380,11 @@ expiry and limits on remote erasure before shipping deletion.
 
 ## Metadata and security review
 
+The [B1 review](protection-review.md) traces what each actor can learn,
+including account linkage during a switch. It separates the observed
+session traffic from the proposed encrypted relay and identifies fixture
+behaviors to exclude from enrollment.
+
 | Audience | Minimum proposed visibility |
 | --- | --- |
 | Service and privileged operators | Instance and account identifiers, username, credential verifiers, device public keys, status, full or limited role for last-device checks, opaque operation and parent identifiers, recipient relationships, encrypted sizes, network addresses and request timing. These can reveal activity and link edits. |

@@ -10,6 +10,54 @@ static const OSSL_HPKE_SUITE suite = {
 };
 static const unsigned char info[] = "mood/1/copy";
 
+static int decode(unsigned char *out, size_t length, const char *hex)
+{
+    size_t written;
+    return OPENSSL_hexstr2buf_ex(out, length, &written, hex, 0) == 1 && written == length;
+}
+
+/* RFC 9180 A.3.1 and A.3.1.1. Use the published receiver seed only here. */
+static int check_vector(void)
+{
+    static const unsigned char context[] = "Ode on a Grecian Urn";
+    static const unsigned char expected[] = "Beauty is truth, truth beauty";
+    unsigned char seed[32], point[65], enc[65], ciphertext[45], clear[sizeof(ciphertext)];
+    size_t point_len = sizeof(point);
+    EVP_PKEY *recipient = NULL;
+    OSSL_HPKE_CTX *receiver = NULL;
+    int ok = 0;
+
+    if (!decode(seed, sizeof(seed), "668b37171f1072f3cf12ea8a236a45df23fc13b82af3609ad1e354f6ef817550")
+        || !decode(enc, sizeof(enc),
+            "04a92719c6195d5085104f469a8b9814d5838ff72b60501e2c4466e5e67b325ac9"
+            "8536d7b61a1af4b78e5b7f951c0900be863c403ce65c9bfcb9382657222d18c4")
+        || !decode(ciphertext, sizeof(ciphertext),
+            "5ad590bb8baa577f8619db35a36311226a896e7342a6d836d8b7bcd2f20b6c7f9076ac232e3ab2523f39513434")
+        || OSSL_HPKE_keygen(suite, point, &point_len, &recipient, seed, sizeof(seed), NULL, NULL) != 1)
+        goto done;
+
+    /* A fresh sequence-zero context must accept only the original associated data. */
+    static const unsigned char bindings[][8] = { "Count-1", "Count-0" };
+    for (int trial = 0; trial < 2; ++trial) {
+        receiver = OSSL_HPKE_CTX_new(OSSL_HPKE_MODE_BASE, suite, OSSL_HPKE_ROLE_RECEIVER, NULL, NULL);
+        if (!receiver || OSSL_HPKE_decap(receiver, enc, sizeof(enc), recipient, context, sizeof(context)-1) != 1)
+            goto done;
+        size_t length = sizeof(clear);
+        int opened = OSSL_HPKE_open(receiver, clear, &length, bindings[trial], sizeof(bindings[trial])-1,
+                                    ciphertext, sizeof(ciphertext));
+        if (opened != trial || (opened && (length != sizeof(expected)-1 || CRYPTO_memcmp(clear, expected, length))))
+            goto done;
+        OSSL_HPKE_CTX_free(receiver);
+        receiver = NULL;
+        ERR_clear_error();
+    }
+    ok = 1;
+done:
+    OSSL_HPKE_CTX_free(receiver);
+    EVP_PKEY_free(recipient);
+    return ok;
+}
+
 static size_t read_hex(unsigned char *out, size_t capacity)
 {
     size_t n = 0;
@@ -80,6 +128,10 @@ done:
 
 int main(void)
 {
+    if (!check_vector()) {
+        fputs("RFC 9180 A.3.1 sequence zero failed\n", stderr);
+        return 1;
+    }
     EVP_PKEY *private_key = NULL;
     unsigned char point[65];
     size_t length = sizeof(point);

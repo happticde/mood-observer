@@ -10,6 +10,8 @@ static test shell, ASP.NET Core and an independent OpenSSL peer.
 The [device trust experiment](device-trust-experiment.md) covers initial
 setup, limited pairing, recovery and signed conflicts with independently
 generated keys.
+The [protection review](protection-review.md) compares published vectors,
+local unlock costs and observed session traffic against the proposal.
 
 ## Client strategy
 
