@@ -26,8 +26,8 @@ generated keys.
 
 The [technology comparison](technology-options.md) explains the alternatives.
 Browser sessions, device enrollment protocols, content encryption and the boundary between
-shared and native code remain open. The database experiment covers a synthetic
-policy only.
+shared and native code remain open. The [pooled isolation test](../agents/dev-env.md#pooled-account-isolation)
+exercises the first migration with synthetic principals and a retried worker.
 
 | Stage | Goal | Evidence |
 | --- | --- | --- |

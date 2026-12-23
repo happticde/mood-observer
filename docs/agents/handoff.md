@@ -1,12 +1,13 @@
 # Mood Observer handoff
 
-**Next session · F-016.** Review [A1](../architecture/implementation-plan.md#a1)
-as the first v0.1.0 implementation package. Define the first account-owned
-row and a repeatable [PostgreSQL isolation test](../architecture/decisions/002-server-database.md#acceptance-evidence-for-v010)
-through the ASP.NET Core runtime role. The existing policy experiment
-does not exercise application migrations, pooling or worker retries.
-Use synthetic accounts only. No production dependencies have been selected
-by the plan.
+**Next session · F-016.** Confirm the merge and evidence for
+[A1](https://github.com/happticde/mood-observer/issues/3) before starting
+[A2](../architecture/implementation-plan.md#a2). Can two competing requests
+redeem one invitation or bypass a concurrent closure? Check the
+[registration policy](../architecture/decisions/005-instance-registration.md)
+against both responses and committed accounts. Extend the
+[pooled isolation checks](dev-env.md#pooled-account-isolation) as ownership
+boundaries grow. Keep test identities synthetic.
 
 **Security boundary.** Chrome and Brave passed the [signed conflict checks](../architecture/device-trust-experiment.md#signed-conflicts).
 The service committed one history. The [security architecture](../architecture/security-architecture.md)

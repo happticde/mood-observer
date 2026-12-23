@@ -55,4 +55,6 @@ has little value because the server has no plaintext observations.
    the [isolation cases](002-server-database.md#acceptance-evidence-for-v010)
    through the service. Replay an operation after a lost response and revoke
    a device before retrying. Verify both the stored rows and what each client
-   receives. These tests are planned.
+   receives. The [A1 integration test](../../agents/dev-env.md#pooled-account-isolation)
+   covers the first migration and a worker retry after rollback. Lost
+   responses and device revocation still need service-level checks.
