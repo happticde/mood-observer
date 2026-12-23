@@ -34,8 +34,8 @@ has little value because the server has no plaintext observations.
   across container replacement. These keys must be separate from user content keys.
 - Identity's [built-in bearer tokens](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/identity-api-authorization?view=aspnetcore-10.0)
   are proprietary. Keep the choice of session transport separate from external
-  sign-in. Registration policy, device approval and content recovery still
-  require a security design.
+  sign-in. Enforce the [registration policy](005-instance-registration.md).
+  Device approval and content recovery still require a security design.
 - Keep account state out of reusable [database contexts](https://learn.microsoft.com/en-us/ef/core/performance/advanced-performance-topics#managing-state-in-pooled-contexts).
   Prefer a fresh context per operation initially. Connection pooling is
   independent. Make each [retry](https://learn.microsoft.com/en-us/ef/core/miscellaneous/connection-resiliency)

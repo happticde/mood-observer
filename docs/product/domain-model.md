@@ -20,6 +20,25 @@ After syncing twice, both devices should still show seven events.
 A later model can distinguish spaced breaks from
 clustered ones. No fixed number of breaks defines success.
 
+## Calendar days and corrections
+
+Use the same time zone for each user's observations, daily signals and
+device authorization dates. Suggest the local zone at setup and let the
+user change it. Traveling or changing a device's local settings alone
+does not change the user's zone. A new zone applies prospectively.
+Preserve assigned calendar dates and each device's first accessible day.
+
+If a device captures offline during a zone change, keep the day shown
+at capture. Use the new zone for captures after the device verifies it.
+If the dates differ, offer a [deliberate correction](user-journeys.md#record-offline-during-a-time-zone-change)
+within the user's permissions. Sync and retry never move an observation.
+
+An explicit date correction changes the effective day. Recompute the
+affected days under the [daily signal rules](#daily-signal). A device
+needs write access to both days to make that move. Use the corrected
+day to determine who may read the current version. Earlier versions
+retain their original [access boundaries](../architecture/decisions/008-device-identity-and-recovery.md#date-corrections).
+
 ## Daily signal
 
 Start each calendar day with no observations. Recompute after an addition,
@@ -36,6 +55,14 @@ Explain the result using the contributing indicators. Seven green events and
 one red event still yield red. A self-check has no effect on this calculation.
 When comparing with an earlier impression, preserve the result as seen at
 that time so later entries do not silently change the comparison.
+
+**Incomplete delivery.** A new device with verified current configuration
+can record while eligible entries are still arriving. Apply the same rules
+to available evidence and label the result provisional until known gaps
+close. This also applies to an unknown result. Keep the label with a
+comparison as seen. Recompute the live result after delivery. Missing keys
+are no evidence of inactivity. Respect the self-check before revealing any
+result, including a provisional one.
 
 Missing entries can trigger a separate yellow reminder and eventually a red
 warning. Label the cause explicitly. The observed status remains unknown.

@@ -3,6 +3,8 @@
 Accepted. Use ASP.NET Core Identity for local accounts by default.
 Operators may enable OpenID Connect (OIDC) for external sign-in. A fresh
 installation must support local accounts without an external provider.
+See [ADR-005](005-instance-registration.md) for registration and
+[ADR-006](006-local-account-recovery.md) for local credentials and recovery.
 
 ## Trust boundaries
 
@@ -31,7 +33,6 @@ local accounts or prevent an enrolled device from unlocking its offline data.
 
 ## Open decisions
 
-Determine who may create an account on a fresh instance, how an existing
-user authorizes linking or unlinking, and what happens on first external
-sign-in. Confirm browser session handling and the OIDC delivery milestone
-separately. No provider, registration policy or linking flow has been selected.
+Determine how an existing user authorizes linking or unlinking and how
+the registration policy applies on first external sign-in. Provider choice,
+browser session handling and the OIDC delivery milestone remain open.

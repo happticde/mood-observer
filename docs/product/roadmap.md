@@ -35,8 +35,10 @@ and where time was lost.
   and define the threat model, trusted clients, metadata limits, device
   enrollment and recovery. Review export, migration, deletion and offline
   conflicts. Define [account creation and linking](../architecture/decisions/004-account-sign-in.md#open-decisions).
-- **Before daily use.** Define local day boundaries across travel, when to offer
-  the self-check and how to keep the result hidden until the user chooses.
+- **Before daily use.** Verify the [offline zone change](user-journeys.md#record-offline-during-a-time-zone-change)
+  and [provisional signal](user-journeys.md#request-access-to-earlier-observations)
+  journeys. Define when to offer the self-check and how to keep the result
+  hidden until the user chooses.
 - **Before trend scoring.** Choose rolling or calendar windows, gap handling,
   event credit limits, weights and thresholds. Revisit the [domain examples](domain-model.md).
 - **Before distribution.** Choose the open-source license and document supported

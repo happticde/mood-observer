@@ -9,11 +9,12 @@ Dates and delivery commitments remain open. See the [roadmap](roadmap.md).
 | ID | Capability | Target | Acceptance example | Depends on |
 | --- | --- | --- | --- | --- |
 | F-016 | Private accounts on a self-hosted instance | v0.1.0 | Local accounts work by default without an external provider. A second account cannot read, change or receive the first account's records through interactive or background operations. Verify the [database isolation tests](../architecture/decisions/002-server-database.md#acceptance-evidence-for-v010). | None |
-| F-017 | End-to-end encryption and recovery | v0.1.0 | Only authorized devices can read test content. Operator access to storage, backups and logs reveals no content. Test recovery and an explicitly confirmed fresh start separately. | F-016 |
-| F-018 | Offline recording and device sync | v0.1.0 | Record offline and reconnect twice. The second device receives each test event once. | F-017 |
+| F-017 | End-to-end encryption and recovery | v0.1.0 | Operator access to storage, backups and logs reveals no content. A revoked device cannot read content encrypted with the replacement key. Test [withheld revocation and rollback](../architecture/decisions/007-device-revocation.md#accepted-risk-of-a-withheld-revocation), [recovery after total loss](user-journeys.md#recover-after-losing-all-trusted-device-state) and an explicitly confirmed fresh start separately. | F-016 |
+| F-018 | Offline recording and device sync | v0.1.0 | Record offline, reconnect twice and close the app. Open the other device later. It receives each uploaded event once. Repeat in reverse without overlapping sessions and [across a zone change](user-journeys.md#record-offline-during-a-time-zone-change). | F-017 |
+| F-023 | Personal security log and notices | Unscheduled | Review a [device conflict](user-journeys.md#review-a-device-conflict). Important changes appear on reachable authorized devices for the affected account. Entries and notices contain no observations or secrets. | F-016, F-017 |
 | F-001 | Personal indicators | v0.2.0 | Create and edit a color and mode. Past observations retain their original meaning. | F-017 |
 | F-002 | Quick capture and correction | v0.2.0 | Record seven breaks independently, undo one and see six. A daily selection toggles instead. Verify the [speed target](product-spec.md) on phone and desktop. | F-001, F-018 |
-| F-003 | Explainable daily signal | v0.2.0 | Match every row of the [daily rules](domain-model.md) and name the determining indicators. | F-002 |
+| F-003 | Explainable daily signal | v0.2.0 | Match every row of the [daily rules](domain-model.md#daily-signal) and name the determining indicators. Recompute a [provisional result](user-journeys.md#request-access-to-earlier-observations) when the missing entry arrives. | F-002 |
 | F-015 | Optional self-check | v0.2.0 | Before revealing the daily result, accept a first impression or skip. Compare both perspectives without changing the result. Disabling the prompt leaves quick capture intact. | F-003 |
 
 ## Later increments

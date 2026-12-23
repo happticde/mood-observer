@@ -57,9 +57,15 @@ home screen with the app closed. Use this baseline to evaluate mobile shortcuts.
 - Require end-to-end encryption from the first release. Operators must be
   unable to read personal content, including self-checks, actions, derived
   signals and shared observations. Calculate signals on authorized devices.
-  Document unavoidable metadata separately.
+  Explain the [risk of a hidden revocation](../architecture/decisions/007-device-revocation.md#accepted-risk-of-a-withheld-revocation)
+  when a device still holds an older key. Document unavoidable metadata separately.
 - Give each user a personal recovery key, a way to authorize another device
   and encrypted backup and restore. Support export, migration and deletion.
+- Give the first device full history after recovery verification. Additional
+  devices receive the current configuration and access from the start of
+  their authorization day in the [user's time zone](domain-model.md#calendar-days-and-corrections).
+  Offer a separate
+  [request for earlier history](user-journeys.md#request-access-to-earlier-observations).
 - Keep decisions with the user. Recommendations, reminders, sharing and
   automatic interface changes require user choice.
 - Provide calm, accessible light and dark views with limited motion.
@@ -73,7 +79,13 @@ The approval covers the [journeys](user-journeys.md), [feature catalog](feature-
 and [initial roadmap](roadmap.md) as the basis for engineering. Later targets
 remain provisional. Revisit both outcomes after first daily use.
 
-After approval, [D-026 through D-028](product-decisions.md#clarification-after-product-validation)
-clarified browser access, mobile strategy and control over lock-screen actions. The
-[architecture proposal](../architecture/overview.md) is under discussion.
+After approval, [D-026 through D-041](product-decisions.md#clarification-after-product-validation)
+clarified browser access, mobile strategy, lock-screen actions and the
+recovery check before the first personal observation. Enrolled devices
+can work offline indefinitely and sync at different times. Users can
+review security changes and continue local work during device conflicts.
+Offline entries keep their assigned day. New devices can record with
+verified settings while results are provisional. After total loss of
+trusted device state, recovery requires fresh approval of returning devices.
+The [architecture proposal](../architecture/overview.md) is under discussion.
 Engineering verification and release approval are separate steps.
