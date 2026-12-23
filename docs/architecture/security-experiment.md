@@ -70,7 +70,9 @@ Hybrid Public Key Encryption (HPKE), base mode, suite `0010/0001/0001`,
 sequence zero and context `mood/1/copy`. It also reproduces the first
 [published ciphertext](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.3.1.1)
 starting at the published shared secret. The OpenSSL round trip separately
-exercises key encapsulation with fresh keys. Keep the fixture encoders and
+exercises key encapsulation with fresh keys. The [B1 check](protection-review.md#what-the-implementations-verified)
+also starts the OpenSSL receiver with the published seed and encapsulation.
+Keep the fixture encoders and
 key schedule out of production. Evaluate maintained implementations before
 choosing a library.
 
@@ -127,8 +129,9 @@ those checks with fresh keys, an independent comparison and a saved document.
 
 The fixture starts after enrollment and uses one account, one tab, a fixed
 grant and an in-memory relay. It uses browser-native PBKDF2 with SHA-256
-and 600,000 iterations to test unlocking. The proposed Argon2id parameters
-remain untested. The next checks need the actual SvelteKit build, Android,
+and 600,000 iterations to test unlocking. See the separate
+[local unlock comparison](protection-review.md#local-unlock).
+The next checks need the actual SvelteKit build, Android,
 session expiry and reset, concurrent tabs, [conflict resolution](security-protocol.md#concurrent-device-changes), storage
 eviction and the [migrated PostgreSQL service](decisions/002-server-database.md#acceptance-evidence-for-v010).
 These results do not authorize personal data use.

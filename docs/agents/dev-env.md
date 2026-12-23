@@ -31,16 +31,49 @@ uses only built-in modules and was run on v24.24.0.
 | --- | --- |
 | `python3 tests/devices/check_content_access.py` | Synthetic permissions, delivery in either order, provisional results, preserved comparisons, calendar changes and repeated local times. |
 | `python3 tests/devices/check_recovery_transition.py` | Total loss with a stale snapshot, proof scope, competing recoveries, replay after pairing and explicit import. |
-| `node tests/devices/check_webcrypto.mjs` | Real encryption and signatures on synthetic bytes. Check wrong keys, changed header fields and [signature format](https://nodejs.org/docs/latest-v24.x/api/crypto.html#cryptoverifyalgorithm-data-key-signature-callback) across two interfaces in Node.js. |
+| `node tests/devices/check_webcrypto.mjs` | Match published AES-256-GCM and P-256 examples. Reject truncation, wrong keys and changed header fields. Check [signature format](https://nodejs.org/docs/latest-v24.x/api/crypto.html#cryptoverifyalgorithm-data-key-signature-callback) across two interfaces in Node.js. |
 
 The Python checks assume verified proofs and atomic updates. The Node.js
 check uses simple test bytes instead of the [proposed encoding](../architecture/security-protocol.md#encoding-and-key-roles).
 It does not exercise key distribution, browser storage, the server or
 interoperability with another runtime.
 
+## Local unlock
+
+Use Node.js 24.24.0 with [Argon2id support](https://nodejs.org/docs/latest-v24.x/api/crypto.html#cryptoargon2syncalgorithm-parameters).
+Run the [B1 probe](../../tests/devices/check_unlock.mjs) on synthetic data.
+
+```sh
+node tests/devices/check_unlock.mjs
+probe=$(mktemp -d)
+node tests/devices/check_unlock.mjs --html > "$probe/unlock.html"
+```
+
+The first command verifies the published vector and measures native
+Argon2id. The page measures the browser's built-in PBKDF2 baseline.
+For the Argon2id comparison, unpack [hash-wasm 4.13.0](https://registry.npmjs.org/hash-wasm/-/hash-wasm-4.13.0.tgz)
+from the npm registry in a separate temporary directory. Set `package` to
+the unpacked package directory and run
+`node tests/devices/check_unlock.mjs --html "$package" > "$probe/unlock.html"`.
+The script checks the pinned digests of the license and Argon2 bundle
+before including them. Keep the package and page outside the repository.
+
+Open the same page in a desktop browser and on an Android device. The
+test runs offline and requires Web Crypto. If local files lack access,
+serve only the page directory over loopback with
+`python3 -m http.server 8080 --bind 127.0.0.1 --directory "$probe"`.
+Use [Android port forwarding](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server)
+and visit `http://127.0.0.1:8080/unlock.html`.
+Keep the page in the foreground. Expect five unlocks after rejection
+of a wrong passphrase, a changed account and a foreign snapshot. Report
+only platform, browser version, algorithm, median and range or the failure.
+See [timing scope and limitations](../architecture/protection-review.md#local-unlock).
+
 ## Browser and service experiment
 
-Run `node tests/interop/run.mjs` from the repository root. Expect four
+Run `node tests/interop/run.mjs` from the repository root. The OpenSSL peer
+must open the [published receiver example](../architecture/protection-review.md#what-the-implementations-verified)
+and reject changed associated data before the live exchange. Expect four
 successful cold starts and the final line reporting one active break and
 no pending operations. The persistence result is reported separately.
 See the [observations and limits](../architecture/security-experiment.md).
@@ -172,9 +205,12 @@ publisher and redirects, local lock after a failed account switch, and
 server revocation after retrying an offline logout. A service restart
 keeps a valid session. A browser restart requires sign-in.
 
-The probe checks cookies, web storage, IndexedDB, Cache Storage, response
-headers and browser diagnostics. The driver scans database rows and
-service and database logs for plaintext test secrets. See the
+The probe compares forwarded requests and responses for both accounts
+in memory, including the previous handle on a failed switch and its retry.
+It checks cookies, web storage, IndexedDB, Cache Storage, headers and
+browser diagnostics. See the [traffic review](../architecture/protection-review.md#two-accounts-across-the-session-boundary).
+The driver scans database rows and service and database logs for
+plaintext test secrets. See the
 [session review](../architecture/security-architecture.md#browser-session-review)
 for trust and deployment limits. The test advances the account generation
 directly. Password recovery, device proof and offline data remain separate.

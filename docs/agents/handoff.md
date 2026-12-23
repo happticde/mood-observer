@@ -1,16 +1,14 @@
 # Mood Observer handoff
 
-**Next session · F-017.** Confirm the merge and [session checks](dev-env.md#browser-sessions)
-for [A3](https://github.com/happticde/mood-observer/issues/5) before starting
-[B1](https://github.com/happticde/mood-observer/issues/6). What can each
-publisher, relay, administrator, limited device and backup reader learn?
-Include the [session boundary](../architecture/security-architecture.md#browser-session-review).
-Check synthetic traffic, published vectors and desktop and Android unlock
-costs before choosing production mechanisms.
+**Next session · F-017.** Check [B1](https://github.com/happticde/mood-observer/issues/6)
+for [local unlock evidence](dev-env.md#local-unlock) on desktop and Android.
+Confirm review and merge before [B2](https://github.com/happticde/mood-observer/issues/7).
+How can interrupted enrollment resume only the committed setup and keep
+every save locked until both document answers are verified?
 
 **Security boundary.** Chrome and Brave passed the [signed conflict checks](../architecture/device-trust-experiment.md#signed-conflicts).
 The service committed one history. The [security architecture](../architecture/security-architecture.md)
-remains a proposal. Review the mechanisms in [B1](../architecture/implementation-plan.md#b1)
+remains a proposal. Follow the [key boundaries](../architecture/protection-review.md#key-boundaries-for-enrollment)
 and prove safe resumption in [B9](../architecture/implementation-plan.md#b9).
 Both browsers declined persistence in the [offline experiment](../architecture/security-experiment.md#offline-restart-sequence).
 

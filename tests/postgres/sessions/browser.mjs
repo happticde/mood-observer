@@ -48,8 +48,39 @@ export async function startBrowserFixture() {
   async function check({ service, alice, bob, expire, restart, remember }) {
     assert.match(service, /^http:\/\/127\.0\.0\.1:\d+$/);
     const secrets = [alice.password, bob.password];
+    const failedSwitch = { ...bob, password: alice.password };
     let diagnostics = "", redirect = false, redirects = 0, forwarded = false, rejected = false, unsafe = false;
-    let previous, status;
+    let active, previous, status;
+
+    // Compare the exact synthetic JSON in memory. Never print a mismatched body or credential.
+    function validExchange({ method, url, headers }, sent, code, received) {
+      if (method === "OPTIONS") return !headers.authorization && !sent && !received;
+      if (headers.origin !== origin || headers.authorization !== (active ? "Bearer " + previous : undefined))
+        return false;
+      if (url === "/login") {
+        if (method !== "POST" || headers["content-type"] !== "application/json") return false;
+        const matches = ({ username, password }) => sent === JSON.stringify({ username, password });
+        // Even a rejected switch presents the prior account's bearer for rotation.
+        if (code === 401) return active === alice && matches(failedSwitch) && !received;
+        const user = [alice, bob].find(matches);
+        const handle = /^\{"handle":"([a-f0-9]{64})"\}$/.exec(received)?.[1];
+        if (code !== 200 || !user || !handle || secrets.includes(handle)) return false;
+        secrets.push(handle);
+        remember(handle);
+        active = user;
+        previous = handle;
+        return true;
+      }
+      if (!active || sent) return false;
+      if (url === "/session") {
+        if (method !== "GET") return false;
+        if (code === 200) return received === JSON.stringify({ accountId: active.accountId });
+        if (code !== 401) return false;
+      } else if (method !== "POST" || code !== 204) return false;
+      active = undefined;
+      return !received;
+    }
+
     // Terminate HTTPS on loopback and forward only to the fixture's fixed instance.
     proxy.on("request", (req, res) => {
       const { method, url, headers } = req;
@@ -65,17 +96,19 @@ export async function startBrowserFixture() {
         ++redirects;
         return res.writeHead(307, { "Access-Control-Allow-Origin": origin, Location: api + "/trap" }).end();
       }
-      if (headers.authorization && url === "/session") {
-        previous = headers.authorization.slice("Bearer ".length);
-        secrets.push(previous);
-        remember(previous);
-      }
+      diagnostics += JSON.stringify({ ...headers, authorization: undefined });
+      let sent = "", received = "";
+      req.on("data", chunk => { sent += chunk; });
       const upstream = request(service + url, { method, headers }, response => {
         status = response.statusCode;
         if (headers.origin !== origin && method === "OPTIONS" && !response.headers["access-control-allow-origin"])
           rejected = true;
         if (response.headers["set-cookie"]) unsafe = true;
         diagnostics += JSON.stringify(response.headers);
+        response.on("data", chunk => { received += chunk; });
+        response.on("end", () => {
+          if (!validExchange(req, sent, response.statusCode, received)) unsafe = true;
+        });
         response.pipe(res.writeHead(status, response.headers));
       });
       upstream.on("error", () => res.writeHead(502).end());
@@ -121,7 +154,7 @@ export async function startBrowserFixture() {
         await account(alice.accountId);
         const old = previous;
         // A failed switch must hide Alice immediately and still rotate her session on retry.
-        await assert.rejects(evaluate(signIn({ ...bob, password: alice.password })));
+        await assert.rejects(evaluate(signIn(failedSwitch)));
         assert.equal(status, 401);
         await account(null);
         await evaluate(signIn(bob));
@@ -147,11 +180,12 @@ export async function startBrowserFixture() {
         assert.ok(await evaluate("session.account()") === null, "Session survived browser restart");
         await clean(evaluate, page);
       }, options);
-      assert.ok(!unsafe && secrets.every(value => !diagnostics.includes(value)), "Unexpected browser diagnostics");
+      assert.ok(!unsafe, "Unexpected session traffic");
+      assert.ok(secrets.every(value => !diagnostics.includes(value)), "Unexpected browser diagnostics");
     } finally {
       rmSync(profile, { recursive: true, force: true });
     }
-    console.log("Separate HTTPS origins, rejected redirects, browser sessions and empty storage passed.");
+    console.log("Separate HTTPS origins, rejected redirects, two-account session traffic and empty storage passed.");
   }
   return { origin, check, close };
 }
