@@ -157,7 +157,9 @@ Until resolution, enforce [restricted sync](decisions/007-device-revocation.md#c
 on uploads, retries, approvals and key deliveries. Keep local work,
 evidence review and the separate resolution path available. The
 [browser experiment](device-trust-experiment.md#signed-conflicts) tests
-detection and suspension. Verifying a common successor remains open.
+detection and suspension. The [B9 implementation](security-architecture.md#competing-device-changes)
+checks common successors and confirmed recovery against the account
+transaction and the evidence known on each browser.
 
 ## Delivery and provisional results
 

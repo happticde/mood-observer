@@ -1,3 +1,4 @@
+import { dispatch } from "./conflicts.js";
 import { encode, hash, same } from "./exchange.js";
 import { sign } from "./identity.js";
 import type { createSession } from "./session.js";
@@ -40,7 +41,11 @@ export async function changeAccess(session: ReturnType<typeof createSession>, ac
   current();
   const proof = authority ? await sign(await authority.unlock(), encode([...fields, challenge])) : "";
   current();
-  const result = await session.changeAccess(accountId, fields, challenge, proof);
+  const send = async () => {
+    current();
+    return session.changeAccess(accountId, fields, challenge, proof);
+  };
+  const result = action === "block" ? await send() : await dispatch(session.origin, accountId, send, false);
   current();
   if (!same(scope, result.scope) || result.entries.find(entry => entry.id === target)?.blocked !== (action === "block"))
     throw Error("Unconfirmed access change");

@@ -1,3 +1,4 @@
+import { coverage, covers, grantDigest, parseCoverage } from "./conflicts.js";
 import { createIdentity, digest, hex, sign, unhex, verifyEnrollment } from "./identity.js";
 import type { Identity } from "./identity.js";
 import { encode, hash, nonce, same, signed, verifies } from "./exchange.js";
@@ -38,14 +39,21 @@ async function verifyMaterial(value: unknown, account: string, store: RecoverySt
   const generations = new Map<string, { enrollment: Enrollment; writerTips: string[] }>();
   const tips: string[] = [];
   const excluded = new Set<string>(), revoked: string[] = [];
+  const known = await store.conflict();
+  let unresolved = false;
   let parent: string[] = [];
   for (const [i, source] of sources.entries()) {
     await verifyEnrollment(source.enrollment);
     const { root } = source.enrollment;
     check(root[4] === account && !generations.has(root[6]));
+    if (known?.generation === root[6]) {
+      unresolved = true;
+      tips.push(...known.tips);
+    }
     const verified = await verifyConfirmations(await verifyChanges(root, source.state));
     tips.push(...verified.tips);
-    const removed = verified.changes.findIndex(row => row[8] === root[7]);
+    const removed = verified.changes.findIndex(row => row[2] === "resolve"
+      ? [...row[12].split(","), ...row[13].split(",")].includes(root[7]) : row[8] === root[7]);
     generations.set(root[6], { enrollment: source.enrollment,
       writerTips: removed < 0 ? verified.tips : verified.tips.slice(0, removed + 1) });
     for (const member of verified.members) {
@@ -57,14 +65,29 @@ async function verifyMaterial(value: unknown, account: string, store: RecoverySt
       check(!excluded.has(point));
       excluded.add(point);
     }
-    const grants = await digest(new TextEncoder().encode(JSON.stringify(verified.grants)));
+    for (const id of [...verified.exclusions.revoked, ...verified.exclusions.suspended]) excluded.add(id);
+    const grants = await grantDigest(verified.grants);
     parent = [...verified.scope, verified.tip, grants];
     if (i === archives.length) break;
     const change = archives[i].transition, next = sources[i + 1].enrollment.root;
     check(same(root.slice(3, 6), next.slice(3, 6)) && same(root.slice(12, 14), next.slice(12, 14)) &&
-      same(change.slice(0, 10), [...profile, "recover", ...parent]) && change.length === 14 &&
+      same(change.slice(0, 10), [...profile, "recover", ...parent]) && [14, 17].includes(change.length) &&
       /^[0-9a-f]{32}$/.test(change[10]) && change[11] === await hash(next) &&
-      change[12] === await digest(new Uint8Array(32)) && await verifies(root[12], change.slice(0, -1), change[13]));
+      change[12] === await digest(new Uint8Array(32)) && await verifies(root[12], change.slice(0, -1), change.at(-1)!));
+    if (change.length === 17) {
+      const resolved = parseCoverage(change.slice(13, 16));
+      check(covers(resolved, verified.exclusions));
+      for (const id of [...resolved.revoked, ...resolved.suspended]) excluded.add(id);
+      if (known && unresolved) {
+        check(covers(resolved, known));
+        for (const key of known.excludedKeys) excluded.add(key);
+        unresolved = false;
+      }
+    } else if (known && unresolved) {
+      // The service may already have committed one of the competing
+      // recoveries. It remains evidence, never authority to resume.
+      check(known.tips.includes(await hash(change)) && known.suspended.includes(next[7]));
+    }
   }
   if (archives.length) check(!!transition && same(archives.at(-1)!.transition, transition));
   else if (transition !== null) {
@@ -76,7 +99,9 @@ async function verifyMaterial(value: unknown, account: string, store: RecoverySt
   }
   const pins = (remember: boolean) => store.checkPins(enrollment.root, tips, remember);
   await pins(false);
-  return { enrollment, first: sources[0].enrollment.root, generations, parent, transition, revoked, pins };
+  const conflict = unresolved ? known : undefined;
+  if (known && transition?.[2] !== "fresh-start") check(generations.has(known.generation));
+  return { enrollment, first: sources[0].enrollment.root, generations, parent, transition, revoked, pins, conflict };
 }
 
 type Verified = Awaited<ReturnType<typeof verifyMaterial>>;
@@ -89,7 +114,7 @@ async function unlock(material: Verified, document: RecoveryDocument) {
 }
 
 export function recovery(session: Session, hpke: Hpke, account: string, unlocked: () => void, store: RecoveryStore) {
-  let reviewed: { parent: string[]; receipts: string[] } | undefined, draft: Draft | undefined;
+  let reviewed: { parent: string[]; receipts: string[]; branches: string[] } | undefined, draft: Draft | undefined;
   let cancelled = false;
   function current() {
     unlocked();
@@ -143,15 +168,16 @@ export function recovery(session: Session, hpke: Hpke, account: string, unlocked
     current();
     await stage?.();
     current();
-    const saved = await session.recoveryCommit(account, { enrollment, verifier, transition, challenge, proof });
+    const saved = await store.submit(transition, () =>
+      session.recoveryCommit(account, { enrollment, verifier, transition, challenge, proof }));
     check(Array.isArray(saved) && same(transition, saved));
     return { transition, notice: again };
   }
 
   async function commit(action: "recover" | "fresh-start", parent: string[], { identity, approvalKey }: Setup,
-      authority: CryptoKey, passphrase: string, receipts: string[] = []) {
+      authority: CryptoKey, passphrase: string, receipts: string[] = [], branches: string[] = []) {
     const transition = await signed(authority, [...profile, action, ...parent, nonce(16),
-      await hash(identity.enrollment.root), await digest(unhex(identity.verifier))]);
+      await hash(identity.enrollment.root), await digest(unhex(identity.verifier)), ...branches]);
     return submit(identity, transition, authority,
       () => store.stage(passphrase, identity, approvalKey, transition, current, receipts));
   }
@@ -166,19 +192,27 @@ export function recovery(session: Session, hpke: Hpke, account: string, unlocked
       const saved = structuredClone(document);
       const material = await inspect();
       const preview = await read(material, saved, await unlock(material, saved), "");
-      reviewed = { parent: material.parent, receipts: preview.records.map(record => record.receipt) };
+      const { conflict } = material;
+      reviewed = { parent: material.parent, receipts: preview.records.map(record => record.receipt),
+        branches: conflict ? coverage(conflict) : [] };
       return { notice: gaps + " " + impact, available: preview.records.length, more: !preview.completed,
-        revoked: material.revoked };
+        revoked: material.revoked, conflict: conflict && {
+          tips: [...conflict.tips], revoked: [...conflict.revoked], suspended: [...conflict.suspended],
+        } };
     },
     async recover(document: RecoveryDocument, passphrase: string, confirmLoss: boolean) {
       if (!reviewed || confirmLoss !== true) throw Error("Review and confirm the loss of all trusted devices.");
       const saved = structuredClone(document), material = await inspect();
       check(!!reviewed && same(reviewed.parent, material.parent));
-      const { receipts } = reviewed;
+      const { receipts, branches } = reviewed;
+      check(same(branches, material.conflict ? coverage(material.conflict) : []));
       clear();
       const authority = await unlock(material, saved);
       const setup = await recoverWriter(saved, material.enrollment);
-      return commit("recover", material.parent, setup, authority, passphrase, receipts);
+      const { root } = setup.identity.enrollment;
+      if (material.conflict) check(!root.slice(8, 12).some(point => material.conflict!.excludedKeys.includes(point)) &&
+        ![...material.conflict.revoked, ...material.conflict.suspended].includes(root[7]));
+      return commit("recover", material.parent, setup, authority, passphrase, receipts, branches);
     },
     async prepareFreshStart(confirmLoss: boolean) {
       clear();
@@ -219,7 +253,7 @@ export function recovery(session: Session, hpke: Hpke, account: string, unlocked
       check(!!material.transition && same(transition, material.transition) && same(root, material.enrollment.root));
       const authority = await unlock(material, saved);
       current();
-      check(!material.revoked.includes(root[7]));
+      check(!material.conflict && !material.revoked.includes(root[7]));
       if (!local.active) await local.activate(material.parent[5]);
       if (transition[2] === "fresh-start")
         return { completed: true, restored: 0, notice: "New history ready. Keep the new document." };

@@ -100,14 +100,14 @@ internal static class ContentRecovery
         });
     }
 
-    [RequestSizeLimit(8192)]
+    [RequestSizeLimit(32 * 1024)]
     public static async Task<IResult> Commit(CommitRequest request, HttpRequest http, DbDataSource database,
         CancellationToken cancellation)
     {
         await using var connection = await database.OpenConnectionAsync(cancellation);
         return await Session.RunAsync(connection, http.Headers.Authorization.ToString(), async (account, session) =>
         {
-            if (request.Transition is not { Length: 14 } transition ||
+            if (request.Transition is not { Length: 14 or 17 } transition ||
                 transition is not ["mood-observer", "1", "recover" or "fresh-start", ..] ||
                 !Hex(transition[10], 32) || !Hex(request.Verifier, 64) ||
                 !Hex(request.Challenge, 64) || !Hex(request.Proof, 128) || request.Enrollment is not { } enrollment ||
@@ -131,6 +131,8 @@ internal static class ContentRecovery
             if (!transition.AsSpan(3, 4).SequenceEqual(previous.AsSpan(3, 4)) || transition[7] != fingerprint ||
                 transition[8] != tip || transition[9] != Digest(JsonSerializer.SerializeToUtf8Bytes(state.Grants)) ||
                 transition[11] != Digest(body) || transition[12] != Digest(verifier) ||
+                transition.Length == 17 && (fresh || !DeviceResolution.Covers(transition[13..16], state, root[7])) ||
+                (await DeviceAccess.Check(connection, account, root[7], cancellation)).Unavailable ||
                 root[3] != previous[3] || root[14] != Digest(package) ||
                 fresh == (root[5] == previous[5]) || fresh == verifier.All(b => b == 0) ||
                 !fresh && (root[12] != previous[12] || root[13] != previous[13]) ||

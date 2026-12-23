@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { matchKey, sign } from "../../../client/identity.ts";
 import { recoverWriter, recoveryAuthorization, proveRevision } from "../../devices/revision-client.mjs";
 import { deviceReset, rejectReset } from "./resets.mjs";
+import { checkConflicts } from "./conflicts.mjs";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const hash = fields => digest(JSON.stringify(fields));
@@ -56,7 +57,7 @@ export async function checkRecovery({ request, login, sql, remember, restore, pe
   const outstanding = await deviceReset(request, remember, root, pairing.limited);
 
   const { identity, approvalKey } = await recoverWriter(pending.document, pending.enrollment);
-  const { enrollment, verifier } = identity, next = enrollment.root;
+  const { verifier, ...active } = identity, { enrollment } = active, next = enrollment.root;
   for (const secret of [approvalKey, identity.serviceKey, identity.recordKey, identity.recipientKey]) remember(secret);
   const fields = [...profile, "recover", ...scope, hash(changes.at(-1)), hash(grants), randomBytes(16).toString("hex"),
     hash(next), digest(Buffer.from(verifier, "hex"))];
@@ -145,4 +146,6 @@ export async function checkRecovery({ request, login, sql, remember, restore, pe
       "mood_migration", name), "f|f|f");
   }
   console.log("Recovery proofs, stale grants, interrupted worker, retained history and isolated archive restore passed.");
+  await checkConflicts({ request, login, sql, remember, restore, activated, authority,
+    document: pending.document, active, approvalKey });
 }

@@ -25,9 +25,22 @@ function certificate() {
 export async function startBrowserFixture(bundle) {
   const scripts = new Map();
   for (const name of ["session", "identity", "vault", "enrollment", "revision", "writer",
-    "delivery", "exchange", "pairing", "device-access", "revocation", "recovery"])
+    "delivery", "exchange", "pairing", "device-access", "revocation", "recovery", "conflicts", "storage"])
     scripts.set("/" + name + ".js", stripTypeScriptTypes(readFileSync("client/" + name + ".ts", "utf8")));
   if (bundle) scripts.set("/hpke.js", readFileSync("tests/interop/web/hpke.mjs", "utf8"));
+  // A retry worker has neither a vault key nor a session. Probe entry to
+  // dispatch with a marker instead of handing the worker any credentials.
+  if (bundle) scripts.set("/retry.js", `
+    import { dispatch } from "./conflicts.js";
+    onmessage = async ({ data: [origin, account] }) => {
+      let entered = false;
+      try {
+        await dispatch(origin, account, async () => { entered = true; });
+        postMessage(entered ? "entered" : "skipped");
+      } catch {
+        postMessage(entered ? "failed after dispatch" : "restricted");
+      }
+    };`);
   if (bundle) scripts.set("/derive.js", checkedArgon(bundle) + `
     onmessage = async ({ data }) => postMessage(await hashwasm.argon2id({ ...data, outputType: "binary" }));
     postMessage("ready");`);

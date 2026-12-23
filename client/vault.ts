@@ -1,3 +1,6 @@
+import { coverage, covers, dispatch, parseCoverage, pendingKey, review, serialize } from "./conflicts.js";
+import type { Coverage, Ledger } from "./conflicts.js";
+import { transaction } from "./storage.js";
 import { hex, matchKey, sign, unhex, verifyActiveIdentity, verifyIdentity } from "./identity.js";
 import { encode, hash, newApplicant, same, verifyApplicant } from "./exchange.js";
 import type { Applicant, Enrollment } from "./exchange.js";
@@ -26,6 +29,8 @@ type Row = {
   snapshot: string;
   recoveryTip?: string;
   observedTip?: string;
+  rotating?: boolean;
+  conflict?: Coverage & { excludedKeys: string[] };
 };
 type Approval = { salt: string; sealed: string };
 export type Grant = Readonly<{
@@ -34,7 +39,10 @@ export type Grant = Readonly<{
 }>;
 type Device = { status: "active"; identity: ActiveIdentity } | { status: "applicant"; identity: Applicant };
 type Restore = { transition: Transition; cursor: string; completed: boolean; remaining: string[] };
-type LocalState = { pairing?: PairState; tip?: string; retiring?: string[]; restore?: Restore };
+type LocalState = {
+  rotating?: boolean; ledger?: Ledger; pairing?: PairState; tip?: string; retiring?: string[]; restore?: Restore;
+  excludedKeys?: string[];
+};
 type Setup = ({ status: "pending"; identity: Identity } | Device) & LocalState;
 type Snapshot = Setup & { approval: Approval };
 
@@ -82,32 +90,6 @@ async function encryptSnapshot(key: CryptoKey, scope: string[], data: Snapshot) 
   return snapshot;
 }
 
-function transaction<T>(write: boolean, start: (tx: IDBTransaction) => IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open("mood-observer", 3);
-    request.onupgradeneeded = event => {
-      if (event.oldVersion === 0) request.result.createObjectStore("vaults");
-      if (event.oldVersion < 2) request.result.createObjectStore("attempts");
-      request.result.createObjectStore("recovery");
-    };
-    request.onerror = () => reject(Error("Vault unavailable"));
-    request.onsuccess = () => {
-      const db = request.result;
-      try {
-        const tx = db.transaction(["vaults", "attempts", "recovery"], write ? "readwrite" : "readonly",
-          { durability: "strict" });
-        const result = start(tx);
-        tx.oncomplete = () => resolve(result.result);
-        tx.onabort = () => reject(Error("Vault changed or unavailable"));
-      } catch {
-        return reject(Error("Vault unavailable"));
-      } finally {
-        db.close();
-      }
-    };
-  });
-}
-
 const queue = (scope: string[]) => IDBKeyRange.bound([...scope, "0".repeat(32)], [...scope, "f".repeat(32)]);
 const unchanged = (row: Row | undefined, previous: Row) =>
   row?.snapshot === previous.snapshot && row.recoveryTip === previous.recoveryTip &&
@@ -115,12 +97,13 @@ const unchanged = (row: Row | undefined, previous: Row) =>
 
 // Never overwrite another tab's setup or recreate a vault deleted during an online attempt.
 function transact(origin: string, accountId: string, next?: Row, previous?: Row,
-    pending?: string[]): Promise<Row | undefined> {
+    pending?: string[], finishConflict = false): Promise<Row | undefined> {
   return transaction(!!next, tx => {
     const store = tx.objectStore("vaults"), key = [origin, accountId];
     const read = store.get(key);
     read.onsuccess = () => {
       if (!next) return;
+      if (finishConflict) tx.objectStore("recovery").delete(pendingKey(origin, accountId));
       if (!previous) store.add(next, key);
       else if (!unchanged(read.result, previous)) tx.abort();
       else if (!pending) store.put(next, key);
@@ -233,9 +216,10 @@ export async function storePending(origin: string, identity: Identity, approvalK
 }
 
 export async function storeApplicant(origin: string, enrollment: Enrollment,
-    passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row, tip?: string) {
+    passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row, tip?: string, ledger?: Ledger) {
   const { identity, approvalKey } = await newApplicant(enrollment);
-  await storeDevice(origin, { status: "applicant", identity, tip }, approvalKey, passphrase, argon, checkCurrent, previous);
+  await storeDevice(origin, { status: "applicant", identity, tip, ledger }, approvalKey, passphrase,
+    argon, checkCurrent, previous);
 }
 
 async function storeDevice(origin: string, device: Setup,
@@ -328,7 +312,26 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
     current();
   }
 
+  async function conflict() {
+    const row = await transact(origin, accountId);
+    if (await transaction(false, tx => tx.objectStore("recovery").count(pendingKey(origin, accountId))))
+      throw Error("Unlock and verify interrupted device changes first");
+    current();
+    if (row?.conflict) return { ...row.conflict, generation: row.scope[4] };
+  }
+
   return {
+    conflict,
+    submit<T>(transition: Transition, send: () => Promise<T>) {
+      return serialize(origin, accountId, async () => {
+        const known = await conflict();
+        if (known && transition[2] === "recover" &&
+            !same(coverage(known), transition.slice(13, 16)))
+          throw Error("Review all conflicting changes before recovery");
+        current();
+        return send();
+      });
+    },
     async checkPins(root: string[], tips: string[], remember: boolean) {
       if (root[4] !== accountId) throw Error("Wrong recovery account");
       // Only a public tip survives a cancelled preview. Check archived generations
@@ -371,11 +374,16 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
         // exact pending enrollment if its outcome is still in question.
         const { saved } = await unlockSnapshot(origin, accountId, passphrase, argon, previous);
         if (saved.status !== "pending" || !saved.restore ||
-            same(saved.restore.transition.slice(7, 10), transition.slice(7, 10)) ||
-            saved.restore.transition[11] === transition[7]) throw Error("Resume pending recovery");
+            (same(saved.restore.transition.slice(7, 10), transition.slice(7, 10)) &&
+              same(saved.restore.transition.slice(13, -1), transition.slice(13, -1))) ||
+            (saved.restore.transition[11] === transition[7] &&
+              !transition[13].split(",").includes(await hash(saved.restore.transition))))
+          throw Error("Resume pending recovery");
       }
       const restore = { transition, cursor: "", completed: false, remaining };
-      const next = await prepareDevice(origin, { status: "pending", identity, restore }, approvalKey, passphrase, argon);
+      const excludedKeys = transition[2] === "recover" ? (await conflict())?.excludedKeys : undefined;
+      const next = await prepareDevice(origin, { status: "pending", identity, restore, excludedKeys },
+        approvalKey, passphrase, argon);
       await update(previous, true, (_, recovery) => {
         confirmed();
         if (previous) recovery.add(previous, previous.scope);
@@ -385,7 +393,7 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
     async rejoin(enrollment: Enrollment, passphrase: string) {
       const old = await transact(origin, accountId);
       const { root } = enrollment;
-      if (!old || !same(old.scope.slice(0, 3), [origin, root[3], root[4]]) || old.scope[4] === root[6])
+      if (!old || await conflict() || !same(old.scope.slice(0, 3), [origin, root[3], root[4]]) || old.scope[4] === root[6])
         throw Error("Expected an invitation for a new generation");
       const { identity, approvalKey } = await newApplicant(enrollment);
       const next = await prepareDevice(origin, { status: "applicant", identity }, approvalKey, passphrase, argon);
@@ -415,9 +423,14 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
           if (state.status !== "pending") throw Error("Already activated");
           const { verifier, ...identity } = state.identity;
           const progress = { ...restore, completed: restore.transition[2] === "fresh-start" };
-          const active: Snapshot = { status: "active", identity, tip, restore: progress, approval: state.approval };
+          const active: Snapshot = { status: "active", identity, tip, restore: progress, approval: state.approval,
+            excludedKeys: state.excludedKeys };
           const next = { ...row, observedTip: tip, snapshot: await encryptSnapshot(key, scope, active) };
           await update(row, true, (vaults, recovery, old) => {
+            const change = restore.transition;
+            if (old?.conflict && change[2] === "recover" &&
+                (change.length !== 17 || !covers(parseCoverage(change.slice(13, 16)), old.conflict)))
+              throw Error("Recovery does not cover all device changes");
             // The old queue stays bound to its old keys. Never move an attempt.
             if (old) recovery.add(old, old.scope);
             vaults.put(next, id);
@@ -492,16 +505,70 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           const previous = latest;
           const snapshot = await encryptSnapshot(key, scope, { ...device, ...change });
           const next = { ...previous, snapshot };
+          if (change.rotating) next.rotating = true;
+          else if (change.rotating === false) delete next.rotating;
           if (change.tip) next.observedTip = change.tip;
+          const ledger = change.ledger;
+          if (ledger) {
+            if (review(ledger).restricted) {
+              const { tips, revoked, suspended, excludedKeys } = ledger;
+              // Recovery can review public exclusions without a device passphrase.
+              next.conflict = { tips, revoked, suspended, excludedKeys };
+              // A failed snapshot write must not permit a worker (or a new
+              // tab after restart) to use the previous unrestricted state.
+              if (!await interrupted()) {
+                const bytes = utf8.encode(JSON.stringify(ledger));
+                const sealed = await seal(key, scope, "membership", bytes);
+                current();
+                await transaction(true, tx => {
+                  const before = tx.objectStore("vaults").get([origin, accountId]);
+                  before.onsuccess = () => {
+                    if (!unchanged(before.result, previous)) return tx.abort();
+                    tx.objectStore("recovery").add(sealed, pendingKey(origin, accountId));
+                  };
+                  return before;
+                });
+              }
+            } else delete next.conflict;
+          }
           current();
-          await transact(origin, accountId, next, previous, pending);
+          await transact(origin, accountId, next, previous, pending, !!ledger && (!!previous.conflict || !!next.conflict));
           Object.assign(device, change);
           latest = next;
         }
-        const changes = revocations(identity, session, approvalKey, guard, () => device.tip,
-          tip => persist({ tip }), latest.recoveryTip);
-        const controller = pairing(identity, session, hpke, available, approvalKey, device.pairing,
-          pairing => persist({ pairing }), changes.sync, guard);
+        async function interrupted(): Promise<Ledger | undefined> {
+          const value = await transaction(false, tx => tx.objectStore("recovery").get(pendingKey(origin, accountId)));
+          if (value === undefined) return;
+          return JSON.parse(new TextDecoder().decode(await open(key, scope, "membership", value)));
+        }
+        async function pin(tip: string | undefined, ledger: Ledger) {
+          const resolved = ledger.covered.length > (device.ledger?.covered.length ?? 0);
+          if (!resolved && !review(ledger).restricted) return persist({ tip, ledger });
+          const pairing = invalidate([...ledger.revoked, ...ledger.suspended]);
+          await persist({ tip, ledger, pairing, rotating: device.status === "active" && (resolved || device.rotating) });
+        }
+        const membership = revocations(identity, session, approvalKey, guard, () => device.tip,
+          pin, latest.recoveryTip, device.ledger, interrupted);
+        async function sync(fields?: string[], request?: string[]): Promise<string[]> {
+          if (request?.slice(10, 14).some(point => device.excludedKeys?.includes(point)))
+            throw Error("Pair again with fresh device keys");
+          const tips = await membership.sync(fields, request);
+          if (device.rotating && device.status === "active") {
+            await serialize(origin, accountId, async () => {
+              await guard(tips);
+              if (!device.rotating || latest.conflict || !device.ledger) throw Error("Review device changes");
+              // Only local attempts may originate on a covered sibling.
+              // Server receipts must still belong to the live linear history.
+              const writer = createWriter(device.identity, attempts(latest, key), device.tip);
+              await writer.recheck(hpke, current, device.ledger.seen, tips.at(-1)!);
+              await persist({ rotating: false });
+            });
+          }
+          return tips;
+        }
+        const { invalidate, ...controller } = pairing(identity, session, hpke, available, approvalKey, device.pairing,
+          pairing => persist({ pairing }), sync, guard);
+        const changes = { ...membership, sync };
         const authorized = () => {
           available();
           return device.status === "active" ? grant : controller.grant();
@@ -551,7 +618,10 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
             const message = encode([...fields, challenge, hex(utf8.encode(password))]);
             const proof = await sign(key, message).finally(() => message.fill(0));
             current();
-            return session.submitDeviceReset(fields, challenge, password, proof);
+            return dispatch(origin, accountId, async () => {
+              await guard();
+              return session.submitDeviceReset(fields, challenge, password, proof);
+            });
           },
           async approveAccess(action: AccessChange, target: string, secret: string) {
             return changeAccess(session, accountId, action, target, current, {
@@ -559,9 +629,10 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
             });
           },
           async renew(secret: string) {
+            if (latest.conflict || await interrupted()) throw Error("Resolve device changes first");
             await controller.canReplace();
             await approvalKey(secret);
-            await storeApplicant(origin, identity.enrollment, secret, argon, current, latest, device.tip);
+            await storeApplicant(origin, identity.enrollment, secret, argon, current, latest, device.tip, device.ledger);
           },
           grant: authorized,
           async restoredRevision(operation: string) {

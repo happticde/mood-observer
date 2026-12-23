@@ -10,7 +10,7 @@ const signature = (key, fields) => sign(key, Buffer.from(json(fields)));
 const signed = async (key, fields) => [...fields, await signature(key, fields)];
 
 // Independently sign the wire arrays so a rejected request can still have a valid outer proof.
-async function comparison(root, approver, remember) {
+export async function comparison(root, approver, remember) {
   const keys = await deviceKeys(), target = nonce(16);
   for (const key of keys) remember(hex(key.scalar));
   const [serviceKey, recordKey, approval] = keys.map(key => key.privateKey);
