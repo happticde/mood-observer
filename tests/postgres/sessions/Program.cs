@@ -18,18 +18,4 @@ var app = builder.Build();
 app.UseBrowserSessions(origin);
 app.MapRegistration();
 app.MapIsolation(pool);
-// Only this probe substitutes a session nonce for the future reset transaction.
-app.MapPost("/probe/device-reset", async (DeviceAccess.Request request, HttpRequest http, CancellationToken token) =>
-{
-    await using var connection = await pool.OpenConnectionAsync(token);
-    return await Session.RunAsync(connection, http.Headers.Authorization.ToString(), async (account, session) =>
-    {
-        if (request.Fields is null || request.Proof is null || !EnrollmentKey.Hex(request.Challenge, 64) ||
-            !await DeviceAccess.Lock(connection, account, exclusive: false, token) ||
-            await DeviceChallenge.Consume(connection, account, session, request.Challenge, token) is null ||
-            !await DeviceAccess.VerifyResetProof(connection, account, request.Fields, request.Challenge, request.Proof, token))
-            return Results.BadRequest();
-        return Results.NoContent();
-    });
-});
 await app.RunAsync($"http://0.0.0.0:{port}");

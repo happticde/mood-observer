@@ -135,8 +135,8 @@ account, generation and absolute expiry. A service restart preserves valid
 sessions. Each attempt [locks](https://www.postgresql.org/docs/17/explicit-locking.html#LOCKING-ROWS)
 the session and account through the operation and checks expiry after
 the lock wait. A generation change invalidates earlier sessions and
-prevents issuance from an earlier credential check. Both [reset paths](decisions/006-local-account-recovery.md#after-a-password-reset)
-must advance it in the reset transaction in [B6](implementation-plan.md#b6).
+prevents issuance from an earlier credential check. Both [password resets](#password-reset)
+advance the generation in the reset transaction.
 Keep live sessions out of backup restoration.
 
 The runtime has no direct table grants on accounts or sessions. Its
@@ -539,20 +539,65 @@ challenges for that account so earlier proofs cannot resume sync. After
 a lost response read the list again before attempting another change.
 
 The [tests](../agents/dev-env.md#device-blocks) cover blocked reads,
-deliveries, approvals, writes and device reset proofs. The test host uses
-a session challenge for the reset check. [B6](implementation-plan.md#b6)
-still needs a dedicated reset transaction and password change. A temporary
+deliveries, approvals, writes and device reset proofs. A temporary
 block preserves grants, keys and encrypted local work. An operator can
 bypass it. [Permanent revocation](implementation-plan.md#b7) remains separate.
 
-## Recovery and continuity
+## Password reset
 
-Keep the account code verifier separate from the encrypted content
-recovery package. Consume the code and register its replacement in one
-transaction. If delivery fails, allow a freshly authenticated user to
-invalidate the inaccessible replacement and issue another. Retain the
-previous document for its still-valid content key. A device reset never
-needs to rotate that key.
+The [B6 service](../../server/sessions/PasswordReset.cs) accepts either
+[recovery path](decisions/006-local-account-recovery.md#forgotten-passwords)
+without a session. It applies the registration password policy and uses
+Identity to hash the new password. The [transaction](../../server/migrations/009_password_reset.sql)
+locks the account before its sessions. It commits the password, advances
+the session generation and deletes that account's sessions and outstanding
+challenges together. No reset issues a session or changes a device grant.
+
+### Single-use account code
+
+Send the account ID, code and new password to `POST /reset-code`. Only
+the first matching request can install a new password and a replacement
+verifier. The response carries the new random 32-byte code once. Keep the
+original verifier for the [registration commitment](#first-enrollment),
+including retries before activation. Once replaced it can never redeem
+again. Store only digests of the code bytes, separate from content recovery.
+
+If the reply is lost, try the new password. If it works, confirm that
+password at `POST /recovery-code` to invalidate the missing code and
+issue another. Require a live session from a sign-in within five minutes
+and after the most recent replacement. Another interruption requires
+another sign-in. If the reset never committed, the old code still works.
+The [client](../../client/session.ts) asks the user to keep the old
+document for its content key and offers device review after sign-in.
+
+### Fresh device approval
+
+The [client](../../client/enrollment.ts) requires the local passphrase
+again, even on an unlocked device. It requests a one-minute challenge at
+`POST /reset-challenge` and opens the separately protected approval key
+for this action. The signature covers the reset purpose, instance,
+account, history, generation, root fingerprint, device, challenge and
+new password encoded as hexadecimal UTF-8 bytes. Keep the request and
+signature out of logs. Neither the passphrase nor the content key travels
+to the service.
+
+Only a configured, unblocked enrollment can hold a usable challenge.
+Blocking it or requesting a new challenge invalidates the previous one.
+`POST /reset-device` checks the current grant and signature under lock,
+then consumes the challenge with a final expiry check. A failed signature
+also spends the challenge. This path leaves the account code unchanged.
+After either reset, offline work remains available with a local unlock.
+Sync requires a new sign-in and fresh device proof.
+
+The [checks](../agents/dev-env.md#password-reset) trust the client to
+request fresh local input and the service to verify signatures. They
+cannot attest to either on a compromised host. The four routes share a
+separate provisional limit of 30 requests per minute per address and
+process. Someone who knows both identifiers could interrupt an attempt
+by requesting a newer challenge. Review throttling across instances
+and protection of diagnostics before deployment.
+
+## Recovery and continuity
 
 To recover, reauthenticate, fetch only the encrypted recovery package
 and signed evidence through the recovery path, unlock locally using the saved

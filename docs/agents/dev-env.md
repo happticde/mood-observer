@@ -213,7 +213,7 @@ The driver scans database rows and service and database logs for
 plaintext test secrets. See the
 [session review](../architecture/security-architecture.md#browser-session-review)
 for trust and deployment limits. The test advances the account generation
-directly. Password recovery, device proof and offline data remain separate.
+directly. The [password reset checks](#password-reset) exercise the real transitions.
 
 ## First enrollment
 
@@ -269,7 +269,7 @@ lock. Both must return the same evidence for the second account. Check
 foreign requests, replay, expiry, logout and substituted signatures.
 The [driver](../../tests/postgres/sessions/check.mjs) restores a dump into
 another database in the disposable cluster. It excludes live sessions and
-challenges and verifies both tables are empty after restore. Compare both
+challenges and verifies all three tables are empty after restore. Compare both
 accounts' bytes, recovery opens and runtime isolation before and after.
 Scan traffic, logs, database rows and the dump for synthetic plaintext.
 See [coverage and limits](../architecture/security-architecture.md#one-writer-and-a-lost-reply).
@@ -317,9 +317,9 @@ Run the three [enrollment checks](#first-enrollment) and the
   account-only block in each race. Exercise the last full-history device
   and the last remaining limited reader separately.
 - Reject stale, substituted, foreign and self-return proofs. Check all
-  devices blocked, recovery and return with a limited peer. The
-  [reset probe](../../tests/postgres/sessions/Program.cs) checks a signed
-  device proof without changing a password. Block a writer between
+  devices blocked, recovery and return with a limited peer. Reject
+  [password reset](#password-reset) proofs from before and during a block.
+  Block a writer between
   [worker attempts](../../tests/postgres/sessions/revisions.mjs) and expect
   no new row. Check the unaffected account and compare the block, grants
   and copies after restoring the dump.
@@ -329,6 +329,32 @@ Run the three [enrollment checks](#first-enrollment) and the
   After peer approval the next retry commits once. The recovery variant
   also blocks both devices and restores the first with the saved document
   and encrypted backup.
+
+## Password reset
+
+Run the three [enrollment checks](#first-enrollment) and the
+[recovery variant](#limited-pairing). Use only synthetic credentials.
+
+- The [service checks](../../tests/postgres/sessions/resets.mjs) queue two
+  redemptions on the same account row. Expect one winner. Reject spent
+  codes, foreign accounts, expired challenges, changed passwords and
+  replayed signatures. A configured limited reader can reset without
+  receiving older history. A fresh sign-in and password confirmation
+  can replace a lost code once.
+- Interrupt a [worker](../../tests/postgres/sessions/revisions.mjs)
+  after rollback on each path. The old session must fail on retry.
+  The other account can still upload its prepared edit. Check the
+  original grants, blocks, copies, password generation and verifiers
+  after restore. Exclude sessions, revision challenges and reset
+  challenges from the dump.
+- The [browser checks](../../tests/postgres/sessions/reset-browser.mjs)
+  discard a committed replacement reply and interrupt local device
+  approval. Compare the encrypted vault and queued edit across restart.
+  Both paths invalidate the peer session. Expect one upload after
+  sign-in, unlock and a fresh device proof. A reset in a different
+  account's tab leaves the current writer unlocked. Inspect synthetic
+  traffic, local storage, database rows and logs for unexpected secrets.
+  See [service limits](../architecture/security-architecture.md#password-reset).
 
 ## PostgreSQL isolation experiment
 

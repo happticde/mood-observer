@@ -21,15 +21,18 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
   let draft: Draft | undefined;
   let active: ReturnType<Unlocked["connect"]> | undefined;
   let epoch = 0;
-  function lock() {
+  function lock(resetAccount?: string) {
+    // Resetting one account does not switch accounts in another tab.
+    const local = active?.accountId ?? draft?.identity.enrollment.root[4];
+    if (resetAccount && local && local !== resetAccount) return;
     ++epoch;
     draft = undefined;
     active = undefined;
   }
-  tabs.onmessage = lock;
-  function lockTabs() {
-    lock();
-    tabs.postMessage("lock");
+  tabs.onmessage = ({ data }) => lock(data?.resetAccount);
+  function lockTabs(resetAccount?: string) {
+    lock(resetAccount);
+    tabs.postMessage(resetAccount ? { resetAccount } : "lock");
   }
   const unsubscribe = session.onLock(lockTabs);
 
@@ -46,7 +49,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
   }
 
   return {
-    lock: lockTabs,
+    lock: () => lockTabs(),
     close() {
       lock();
       unsubscribe();
@@ -116,6 +119,22 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       current(start, accountId);
       if (vault.status !== "active") throw Error("Finish activation online");
       active = vault.connect(session, hpke, () => current(start, accountId));
+    },
+    async resetWithDevice(accountId: string, passphrase: string, password: string) {
+      if (typeof passphrase !== "string" || typeof password !== "string" || !password ||
+          password === passphrase || /[\ud800-\udfff]/u.test(password))
+        throw Error("Choose a separate new password");
+      // Start from a fresh local unlock. Do not retain it or require a working login.
+      session.checkResetAccount(accountId);
+      lock(accountId);
+      const start = epoch;
+      const check = () => {
+        if (start !== epoch) throw Error("Reset interrupted");
+      };
+      const vault = await unlockVault(origin, accountId, passphrase, argon);
+      check();
+      if (vault.status !== "active") throw Error("Authorized device required");
+      return vault.connect(session, hpke, check).resetPassword(passphrase, password);
     },
     pairing(accountId: string) {
       return authorized(accountId).controller;
