@@ -1,5 +1,16 @@
 # Architecture proposal for first daily use
 
+Use the [v0.1.0 implementation plan](implementation-plan.md) to review
+the first account isolation task and the evidence required for encrypted sync.
+The [security architecture](security-architecture.md) applies the accepted
+[D-029 through D-041](../product/product-decisions.md#clarification-after-product-validation).
+The [prototype protocol](security-protocol.md) remains a proposal.
+[Initial interoperability evidence](security-experiment.md) covers a
+static test shell, ASP.NET Core and an independent OpenSSL peer.
+The [device trust experiment](device-trust-experiment.md) covers initial
+setup, limited pairing, recovery and signed conflicts with independently
+generated keys.
+
 ## Client strategy
 
 | Architecture decision record | State |
@@ -8,9 +19,13 @@
 | [ADR-002 · Server database](decisions/002-server-database.md) | Accepted |
 | [ADR-003 · Backend framework](decisions/003-backend-framework.md) | Accepted |
 | [ADR-004 · Account sign-in](decisions/004-account-sign-in.md) | Accepted |
+| [ADR-005 · Instance setup and registration](decisions/005-instance-registration.md) | Accepted |
+| [ADR-006 · Local sign-in and account recovery](decisions/006-local-account-recovery.md) | Accepted |
+| [ADR-007 · Device access and revocation](decisions/007-device-revocation.md) | Accepted |
+| [ADR-008 · Device identity and content recovery](decisions/008-device-identity-and-recovery.md) | Accepted |
 
 The [technology comparison](technology-options.md) explains the alternatives.
-Browser sessions, device approval, content encryption and the boundary between
+Browser sessions, device enrollment protocols, content encryption and the boundary between
 shared and native code remain open. The database experiment covers a synthetic
 policy only.
 
@@ -68,8 +83,10 @@ The following safeguards are proposed for [F-021](../product/user-journeys.md#ch
 
 On an enrolled phone or desktop browser, a user can record a break, undo it, view
 the reason for today's signal and optionally compare it with a self-check.
-The device can do all of this with its local records. The interface shows
-when changes are pending or the other device may have newer observations.
+The device can do all of this with its local records
+[without periodic server checks](decisions/007-device-revocation.md#what-revocation-protects).
+The interface shows when changes are pending or the other device may
+have newer observations.
 First enrollment, recovery from the server and cross-device updates require
 connectivity. A fully standalone installation remains a separate future option.
 
@@ -109,32 +126,50 @@ Avoid a separate analytics service for the first two releases.
 2. Recalculate locally. A previously recorded red indicator still determines
    the signal. The optional self-check can hide the result without blocking
    the tap. A comparison already seen retains its original result.
-3. On reconnect, send the protected change over an authenticated connection.
-   The server checks account and device permissions. Retrying the same change
+3. On reconnect, [validate available key changes](decisions/007-device-revocation.md#reconnecting-after-a-key-change)
+   and re-encrypt pending edits locally after rotation. Upload over an
+   authenticated connection while the desktop is offline. The server checks
+   account and device permissions. Retrying the same change
    after a lost acknowledgment must leave one event. A second tap has a
    different identity, even if both taps occurred in the same minute.
-4. The desktop browser validates and applies the change, then recomputes its view.
+4. Later, with the phone offline, the desktop browser validates and applies
+   the change, then recomputes its view.
    Undo targets the individual event. Replaying a prior delivery must never
    restore an undone break.
 
-We still need rules for simultaneous edits to a daily selection, concurrent
-indicator changes, local day boundaries across travel and deletion while a
-device is offline. Test these cases before trusting the result across devices.
+During an [unresolved device conflict](decisions/007-device-revocation.md#conflicting-device-changes),
+the client pauses uploads and new device approvals. Users can review the
+[security log](decisions/007-device-revocation.md#personal-security-log)
+and keep working locally.
+
+Keep the [assigned day](../product/domain-model.md#calendar-days-and-corrections)
+when the account zone changes during offline use. Show a provisional result
+while eligible entries arrive. Verify [concurrent edits and deletion](security-architecture.md#calendar-and-write-authority)
+before trusting the result across devices.
 
 ## Who can read the content?
 
 [D-018 and D-019](../product/product-decisions.md) require end-to-end encryption
-and recovery controlled by the user. An account login or operator password
-reset alone must never authorize decryption. A new device needs approval from
-an authorized device or user-held recovery material. The server cannot grant
-itself this authority by changing a device record.
+and recovery controlled by the user. Neither sign-in nor
+[account recovery](decisions/006-local-account-recovery.md) alone authorizes
+decryption. Each enrollment has an [independent cryptographic identity](decisions/008-device-identity-and-recovery.md).
+The first device gets full history after setup and recovery verification.
+[Additional devices](decisions/007-device-revocation.md#who-can-change-device-access)
+need account access plus approval from an authorized device or the user's
+content recovery key. Ordinary enrollment grants the current configuration
+and observations from the start of the authorization day. Earlier records
+require [full history access](decisions/008-device-identity-and-recovery.md#history-access).
+The server cannot grant itself this authority by changing a device record.
 
 Assume the sync operator can read storage, inspect traffic reaching the service,
 change server responses and withhold updates. Keep content and usable decryption
 keys off the server, including backups and diagnostics. Minimize metadata and
 review how identifiers, request timing, sizes and network addresses could reveal
-activity. An operator can disrupt availability. An unlocked, compromised device
-or a compromised client publisher requires separate safeguards.
+activity. An operator can disrupt availability. If the operator
+[hides a revocation](decisions/007-device-revocation.md#accepted-risk-of-a-withheld-revocation),
+a revoked device with its old key may still read new uploads from devices
+that missed the change. An unlocked, compromised device or a compromised
+client publisher requires separate safeguards.
 
 ### Who publishes the browser code?
 

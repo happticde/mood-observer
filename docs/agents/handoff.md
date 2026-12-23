@@ -1,19 +1,21 @@
-# Engineering discovery handoff
+# Mood Observer handoff
 
-**Next topic.** Security architecture. Start with the first account and
-registration policy on a new instance. Read [ADR-004](../architecture/decisions/004-account-sign-in.md)
-and the [trust boundaries](../architecture/overview.md#who-can-read-the-content).
-Linking, browser sessions, device enrollment and recovery remain open.
+**Next session · F-016.** Review [A1](../architecture/implementation-plan.md#a1)
+as the first v0.1.0 implementation package. Define the first account-owned
+row and a repeatable [PostgreSQL isolation test](../architecture/decisions/002-server-database.md#acceptance-evidence-for-v010)
+through the ASP.NET Core runtime role. The existing policy experiment
+does not exercise application migrations, pooling or worker retries.
+Use synthetic accounts only. No production dependencies have been selected
+by the plan.
 
-**Accepted.** The [product scope](../product/product-spec.md) passed validation.
-The [decision index](../architecture/overview.md#client-strategy) covers
-SvelteKit, PostgreSQL with row-level security, ASP.NET Core and local accounts
-with optional OpenID Connect. External sign-in has no release target yet.
-The [first daily use](../product/product-spec.md#first-daily-use) target is v0.2.0.
+**Security boundary.** Chrome and Brave passed the [signed conflict checks](../architecture/device-trust-experiment.md#signed-conflicts).
+The service committed one history. The [security architecture](../architecture/security-architecture.md)
+remains a proposal. Review the mechanisms in [B1](../architecture/implementation-plan.md#b1)
+and prove safe resumption in [B9](../architecture/implementation-plan.md#b9).
+Both browsers declined persistence in the [offline experiment](../architecture/security-experiment.md#offline-restart-sequence).
 
-**Current boundary.** Work is local on `codex/product-discovery`. The private
-[board](https://github.com/orgs/happticde/projects/3) has no tasks yet.
-Publishing the branch or opening public issues and pull requests is deferred.
-The [database experiment](../architecture/decisions/002-server-database.md#initial-evidence)
-passed. The [application checks](../architecture/overview.md#evidence-required-before-daily-use)
-still require a real service and migrations.
+**Tracking.** Use the [Mood Observer project](https://github.com/orgs/happticde/projects/3)
+and [v0.1.0 issues](https://github.com/happticde/mood-observer/issues?q=is%3Aissue+milestone%3Av0.1.0)
+for current work and dependencies. Keep progress in the linked issue.
+Use the [local checks](dev-env.md) and [acceptance criteria](../architecture/implementation-plan.md#final-acceptance).
+First daily use targets [v0.2.0](../product/roadmap.md).
