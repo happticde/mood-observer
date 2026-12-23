@@ -5,15 +5,16 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const chrome = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-export async function inBrowser(profile, origin, offline, test, { requireWorker = true } = {}) {
+export async function inBrowser(profile, origin, offline, test, { requireWorker = true, pin, observe } = {}) {
   const child = spawn(chrome, [
     "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`,
     "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
-    "--disable-sync", "--disable-extensions", "--disable-component-update", "about:blank",
+    "--disable-sync", "--disable-extensions", "--disable-component-update",
+    ...(pin ? [`--ignore-certificate-errors-spki-list=${pin}`] : []), "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   const closed = once(child, "close");
   let diagnostics = "";
-  child.stderr.on("data", data => { diagnostics = (diagnostics + data).slice(-600); });
+  child.stderr.on("data", observe ?? (data => { diagnostics = (diagnostics + data).slice(-600); }));
   let sequence = 0, buffer = "";
   const pending = new Map();
   child.stdio[4].setEncoding("utf8").on("data", chunk => {
@@ -21,7 +22,9 @@ export async function inBrowser(profile, origin, offline, test, { requireWorker 
     const messages = buffer.split("\0");
     buffer = messages.pop();
     for (const raw of messages) {
-      const { id, result, error } = JSON.parse(raw);
+      const { id, result, error, method } = JSON.parse(raw);
+      if (observe && ["Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Log.entryAdded"].includes(method))
+        observe(raw);
       if (pending.has(id)) pending.get(id)(error, result);
     }
   });
@@ -53,17 +56,22 @@ export async function inBrowser(profile, origin, offline, test, { requireWorker 
       const { result, exceptionDetails } = await page("Runtime.evaluate", {
         expression, awaitPromise: true, returnByValue: true,
       });
-      if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      if (exceptionDetails)
+        throw Error(observe ? "Browser evaluation failed" : exceptionDetails.exception?.description ?? exceptionDetails.text);
       return result.value;
     };
     await page("Network.enable");
+    if (observe) {
+      await page("Runtime.enable");
+      await page("Log.enable");
+    }
     await page("Network.setCookieControls", { enableThirdPartyCookieRestriction: true });
     await setOffline(offline);
     const navigation = await page("Page.navigate", { url: origin + "/" });
     if (navigation.errorText) throw Error(navigation.errorText);
     for (let i = 0; i < 100; ++i) {
       if (await evaluate(`!!window.fixture && (!${requireWorker} || !!navigator.serviceWorker.controller)`)) {
-        return await test(evaluate, setOffline);
+        return await test(evaluate, setOffline, page);
       }
       await delay(100);
     }

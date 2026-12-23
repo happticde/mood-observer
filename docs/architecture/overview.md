@@ -26,8 +26,9 @@ generated keys.
 
 The [technology comparison](technology-options.md) explains the alternatives.
 Browser sessions, device enrollment protocols, content encryption and the boundary between
-shared and native code remain open. The [pooled isolation test](../agents/dev-env.md#pooled-account-isolation)
-exercises the first migration with synthetic principals and a retried worker.
+shared and native code remain open. The [browser session review](security-architecture.md#browser-session-review)
+describes the local sign-in implementation. The [authenticated checks](../agents/dev-env.md#browser-sessions)
+repeat pooled isolation and worker retries with synthetic accounts.
 
 | Stage | Goal | Evidence |
 | --- | --- | --- |

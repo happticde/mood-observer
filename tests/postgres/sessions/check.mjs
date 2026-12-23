@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { startBrowserFixture } from "./browser.mjs";
+import { checkIsolation } from "./isolation.mjs";
+
+const [database, builder, sdk] = process.argv.slice(2);
+const fixture = await startBrowserFixture();
+const services = [], secrets = new Set();
+const remember = value => secrets.add(value);
+const digest = value => createHash("sha256").update(value).digest("hex");
+
+// Keep both streams private even if an inspection or command fails.
+function docker(args, input, logs = false) {
+  const result = spawnSync("docker", args, { input, encoding: "utf8", timeout: 20000 });
+  assert.equal(result.status, 0, "Docker " + args[0] + " failed");
+  return logs ? result.stdout + result.stderr : result.stdout.trim();
+}
+const sql = (query, user = "mood_migration", name = "first") => docker([
+  "exec", "-i", database, "psql", "-XqAt", "-h", "/tmp", "-v", "ON_ERROR_STOP=1",
+  "-U", user, "-d", name,
+], query);
+
+async function ready(service) {
+  for (let attempt = 0; attempt < 60; ++attempt) {
+    const response = await fetch(service + "/session", {
+      headers: { Origin: fixture.origin }, redirect: "error", signal: AbortSignal.timeout(1000),
+    }).catch(() => null);
+    if (response?.status === 401) return;
+    await delay(200);
+  }
+  throw Error("Session service unavailable");
+}
+
+async function start(name, port) {
+  const id = docker(["run", "--rm", "-d", "--init", "--ulimit", "core=0", "--pull=never",
+    "--network=container:" + database, "--volumes-from", builder + ":ro", "-w", "/out", sdk,
+    "dotnet", "Sessions.dll", name, fixture.origin]);
+  services.push(id);
+  const service = "http://" + docker(["port", database, port + "/tcp"]);
+  assert.match(service, /^http:\/\/127\.0\.0\.1:\d+$/);
+  await ready(service);
+  async function restart() {
+    docker(["restart", "-t", "3", id]);
+    await ready(service);
+  }
+  async function request(path, handle, body, extra = {}) {
+    const headers = { Origin: fixture.origin, ...extra };
+    if (handle) headers.Authorization = "Bearer " + handle;
+    if (body) headers["Content-Type"] = "application/json";
+    const response = await fetch(service + path, {
+      method: body ? "POST" : "GET", headers, body: JSON.stringify(body),
+      redirect: "error", signal: AbortSignal.timeout(20000),
+    });
+    assert.ok(!response.headers.has("set-cookie") && !response.headers.has("access-control-allow-credentials"));
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("access-control-allow-origin"),
+      headers.Origin === fixture.origin ? fixture.origin : null);
+    for (const value of response.headers.values())
+      assert.ok(!Array.from(secrets).some(secret => value.includes(secret)), "Secret in response headers");
+    return response;
+  }
+  async function register(username) {
+    const code = sql("SELECT code FROM mood.issue_invitation()", "mood_admin", name);
+    const password = "Aa1!" + randomBytes(24).toString("hex");
+    remember(code);
+    remember(password);
+    assert.equal((await request("/register", "", { username, password, code })).status, 201);
+    const accountId = sql("SELECT account_id FROM mood.local_accounts WHERE username = '" + username + "'",
+      "mood_migration", name);
+    assert.ok(/^[a-f0-9-]{36}$/.test(accountId));
+    return { username, password, accountId };
+  }
+  async function login({ username, password }, previous) {
+    const response = await request("/login", previous, { username: username.toLowerCase(), password });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.ok(Object.keys(data).length === 1 && /^[a-f0-9]{64}$/.test(data.handle), "Unexpected login grant");
+    remember(data.handle);
+    assert.equal(sql("SELECT count(*) FROM mood.sessions WHERE verifier = decode('" + digest(data.handle) +
+      "', 'hex') AND expires_at BETWEEN clock_timestamp() + interval '14 minutes' AND clock_timestamp() + interval '15 minutes'",
+      "mood_migration", name), "1");
+    return data.handle;
+  }
+  return { service, restart, request, register, login };
+}
+
+function inspect() {
+  const rows = "COPY mood.local_accounts TO STDOUT; COPY mood.sessions TO STDOUT;";
+  const samples = [sql(rows), sql(rows, "mood_migration", "second"),
+    docker(["exec", database, "cat", "/tmp/server.log"], null, true),
+    ...services.map(id => docker(["logs", id], null, true))];
+  for (const secret of secrets)
+    assert.ok(secret && samples.every(sample => !sample.includes(secret)), "Plaintext secret retained");
+}
+
+try {
+  const { service, restart, request, register, login } = await start("first", 8080);
+  const other = await start("second", 8081);
+  const alice = await register("Alice"), bob = await register("Bob");
+  const foreign = await other.register("Alice");
+  sql("SELECT mood.set_registration(false)", "mood_admin");
+  assert.equal(sql("SELECT is_open FROM mood.registration_policy", "mood_admin"), "f");
+  for (const role of ["mood_runtime", "mood_admin"]) {
+    assert.equal(sql("SELECT has_table_privilege('" + role +
+      "', 'mood.sessions', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')"), "f");
+  }
+  for (const fn of ["local_credential(text)", "start_session(uuid,bigint,bytea,bytea)",
+    "session_account(bytea)", "end_session(bytea)"])
+    assert.equal(sql("SELECT has_function_privilege('mood_admin', 'mood." + fn + "', 'EXECUTE')"), "f");
+
+  const credentials = { username: alice.username, password: alice.password };
+  const account = async (handle, expected) => {
+    const response = await request("/session", handle);
+    assert.equal(response.status, expected ? 200 : 401);
+    if (expected) {
+      const data = await response.json();
+      assert.ok(Object.keys(data).length === 1 && data.accountId === expected, "Unexpected account grant");
+    } else assert.ok(await response.text() === "");
+  };
+  for (const Origin of ["", "null", "https://untrusted.invalid", fixture.origin + ".invalid"]) {
+    assert.equal((await request("/login", "", credentials, { Origin })).status, 403);
+  }
+  assert.equal((await request("/login", "", { ...credentials, accountId: bob.accountId })).status, 400);
+  assert.equal((await request("/login", "", { ...credentials, username: "A\0lice" })).status, 400);
+  for (const body of [{ ...credentials, username: "Absent" }, { ...credentials, password: bob.password }]) {
+    const failure = await request("/login", "", body);
+    assert.equal(failure.status, 401);
+    assert.ok(await failure.text() === "");
+  }
+  assert.equal(sql("SELECT count(*) FROM mood.sessions"), "0");
+  alice.handle = await login(alice);
+  bob.handle = await login(bob);
+  const wrongInstance = await other.login(foreign);
+  await account(wrongInstance);
+  assert.equal((await other.request("/session", alice.handle)).status, 401);
+  // The second service has used one of its 30 attempts. Limit before password verification.
+  for (let attempt = 2; attempt <= 31; ++attempt)
+    assert.equal((await other.request("/login", "", {})).status, attempt <= 30 ? 400 : 429);
+  assert.equal((await request("/session", alice.handle, undefined, { "X-Account-Id": bob.accountId })).status, 400);
+  assert.equal((await request("/session?accountId=" + bob.accountId, alice.handle)).status, 400);
+  const queryCanary = randomBytes(32).toString("hex");
+  remember(queryCanary);
+  assert.equal((await request("/session?token=" + queryCanary)).status, 400);
+  assert.equal((await request("/logout", alice.handle, {}, { Origin: "null" })).status, 403);
+  await account(alice.handle, alice.accountId);
+  await account("G" + alice.handle.slice(1));
+  await account(alice.handle + "x");
+  for (const path of ["/content", "/devices/approve", "/admin"])
+    assert.equal((await request(path, alice.handle, {})).status, 404);
+  inspect();
+  console.log("Closed registration, credential checks, rejected origins, forged IDs and separate instances passed.");
+
+  async function isolation(phase, invalid) {
+    await checkIsolation({ request, sql, alice, bob, invalid, retrySession: await login(alice), phase });
+  }
+  await isolation("after rejected requests", wrongInstance);
+  const rotated = alice.handle;
+  alice.handle = await login(alice, rotated);
+  await account(rotated);
+  const loggedOut = alice.handle;
+  assert.equal((await request("/logout", loggedOut, {})).status, 204);
+  assert.equal((await request("/logout", loggedOut, {})).status, 401);
+  alice.handle = await login(alice);
+  await isolation("after logout", loggedOut);
+
+  const expire = () => sql("UPDATE mood.sessions SET expires_at = clock_timestamp() WHERE account_id = '" +
+    alice.accountId + "'");
+  const expired = alice.handle;
+  expire();
+  await account(expired);
+  await account(bob.handle, bob.accountId);
+  alice.handle = await login(alice);
+  await isolation("after expiry", expired);
+  const stale = alice.handle;
+  sql("UPDATE mood.local_accounts SET session_generation = session_generation + 1 WHERE username = 'Alice'");
+  await account(stale);
+  assert.equal(sql("SELECT mood.start_session('" + alice.accountId +
+    "', 0, sha256('stale'), ''::bytea)", "mood_runtime"), "f");
+  await restart();
+  for (const handle of [rotated, loggedOut, expired, stale]) await account(handle);
+  await account(bob.handle, bob.accountId);
+  alice.handle = await login(alice);
+  await isolation("after generation change and service restart", stale);
+  await fixture.check({ service, alice, bob, expire, restart, remember });
+  inspect();
+  console.log("Session rotation, expiry, logout, generation, restart and diagnostic checks passed.");
+} finally {
+  fixture.close();
+  for (const id of services) docker(["stop", "-t", "3", id]);
+}
