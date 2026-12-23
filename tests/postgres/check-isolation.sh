@@ -1,23 +1,26 @@
 #!/bin/sh
-# The database listens only on container loopback. A2 also publishes the HTTP test host.
+# Only HTTP test hosts get random host loopback ports. PostgreSQL stays inside Docker.
 set -eu
 case "${1:-18}" in
     17|18) major=${1:-18} ;;
-    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--registration]" >&2; exit 2 ;;
+    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--registration|--sessions]" >&2; exit 2 ;;
 esac
 
 sdk=mcr.microsoft.com/dotnet/sdk:10.0-noble
 case "${2:-}" in
     "") host=tests/postgres/isolation; set -- --network=none ;;
     --registration) host=tests/postgres/registration; set -- -p 127.0.0.1::8080 ;;
+    --sessions) host=tests/postgres/sessions; set -- -p 127.0.0.1::8080 -p 127.0.0.1::8081 ;;
     *) echo "Unknown check" >&2; exit 2 ;;
 esac
 database=
 service=
 builder=$(docker run --rm -d --pull=never -v /out \
     -v "$PWD/$host:/repo/$host:ro" \
+    -v "$PWD/tests/postgres/isolation/Runtime.cs:/repo/tests/postgres/isolation/Runtime.cs:ro" \
     -v "$PWD/server/AccountTransaction.cs:/repo/server/AccountTransaction.cs:ro" \
     -v "$PWD/server/registration:/repo/server/registration:ro" \
+    -v "$PWD/server/sessions:/repo/server/sessions:ro" \
     -w "/repo/$host" -e DOTNET_CLI_TELEMETRY_OPTOUT=1 "$sdk" sleep infinity)
 cleanup() {
     status=$?
@@ -58,6 +61,10 @@ if [ "$host" = tests/postgres/isolation ]; then
 else
     create_instance first
     create_instance second
+    if [ "$host" = tests/postgres/sessions ]; then
+        node tests/postgres/sessions/check.mjs "$database" "$builder" "$sdk"
+        exit
+    fi
     service=$(docker run --rm -d --init --ulimit core=0 --pull=never --network="container:$database" \
         --volumes-from "$builder:ro" -w /out "$sdk" dotnet Registration.dll)
     address=$(docker port "$database" 8080/tcp)

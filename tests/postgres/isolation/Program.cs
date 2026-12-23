@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using Npgsql;
+using static Operations;
 
 const string Database = "Host=127.0.0.1;Database=mood_isolation_test;";
 var settings = new NpgsqlConnectionStringBuilder(Database) { Username = "mood_runtime", MaxPoolSize = 1 };
@@ -142,43 +143,4 @@ static void ExpectRows(string step, IEnumerable<Operation> actual, IEnumerable<O
     static (Guid, Guid) Key(Operation row) => (row.AccountId, row.OperationId);
     if (!actual.OrderBy(Key).SequenceEqual(expected.OrderBy(Key)))
         throw new InvalidOperationException($"Unexpected rows in {step}");
-}
-
-static async Task<Operation[]> ReadAll(NpgsqlConnection db)
-{
-    await using var command = new NpgsqlCommand("SELECT account_id, operation_id FROM mood.account_operations", db);
-    await using var reader = await command.ExecuteReaderAsync();
-    var rows = new List<Operation>();
-    while (await reader.ReadAsync()) rows.Add(new(reader.GetGuid(0), reader.GetGuid(1)));
-    return rows.ToArray();
-}
-
-static Task<int> Insert(NpgsqlConnection db, Operation row) =>
-    Write(db, "INSERT INTO mood.account_operations (account_id, operation_id) VALUES ($1, $2)",
-        row.AccountId, row.OperationId);
-
-static async Task<int> Write(NpgsqlConnection db, string sql, params Guid[] values)
-{
-    await using var command = new NpgsqlCommand(sql, db);
-    foreach (var value in values) command.Parameters.AddWithValue(value);
-    return await command.ExecuteNonQueryAsync();
-}
-
-record Operation(Guid AccountId, Guid OperationId);
-
-sealed class RetryWorker(Func<int, Task> run, Func<Task> afterRollback) : BackgroundService
-{
-    public sealed class Interrupted : Exception;
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        try { await run(1); }
-        catch (Interrupted)
-        {
-            await afterRollback();
-            await run(2);
-            return;
-        }
-        throw new InvalidOperationException("Expected the first attempt to roll back");
-    }
 }

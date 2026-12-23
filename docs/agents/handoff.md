@@ -1,13 +1,12 @@
 # Mood Observer handoff
 
-**Next session · F-016.** Confirm the merge and evidence for
-[A2](https://github.com/happticde/mood-observer/issues/4) before starting
-[A3](../architecture/implementation-plan.md#a3). Can a separately hosted browser
-sign in while [registration](dev-env.md#invitation-registration) is closed?
-Review the [session proposal](../architecture/security-architecture.md#account-and-local-unlock).
-Repeat the [pooled isolation checks](dev-env.md#pooled-account-isolation) using
-authenticated requests, including after logout, expiry and restart. Keep
-test identities synthetic.
+**Next session · F-017.** Confirm the merge and [session checks](dev-env.md#browser-sessions)
+for [A3](https://github.com/happticde/mood-observer/issues/5) before starting
+[B1](https://github.com/happticde/mood-observer/issues/6). What can each
+publisher, relay, administrator, limited device and backup reader learn?
+Include the [session boundary](../architecture/security-architecture.md#browser-session-review).
+Check synthetic traffic, published vectors and desktop and Android unlock
+costs before choosing production mechanisms.
 
 **Security boundary.** Chrome and Brave passed the [signed conflict checks](../architecture/device-trust-experiment.md#signed-conflicts).
 The service committed one history. The [security architecture](../architecture/security-architecture.md)

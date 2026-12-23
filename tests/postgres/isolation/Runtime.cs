@@ -5,7 +5,10 @@ sealed class Runtime(NpgsqlDataSource pool)
 {
     private int? backend;
 
-    public async Task<T> RunAsync<T>(ClaimsPrincipal principal, Func<NpgsqlConnection, Task<T>> operation)
+    public Task<T> RunAsync<T>(ClaimsPrincipal principal, Func<NpgsqlConnection, Task<T>> operation) =>
+        LeaseAsync(db => AccountTransaction.RunAsync(db, principal, () => operation(db)));
+
+    public async Task<T> LeaseAsync<T>(Func<NpgsqlConnection, Task<T>> operation)
     {
         await using var db = await pool.OpenConnectionAsync();
         if (backend is null)
@@ -16,7 +19,7 @@ sealed class Runtime(NpgsqlDataSource pool)
         if (backend != db.ProcessID) throw new InvalidOperationException("Physical connection changed");
         try
         {
-            return await AccountTransaction.RunAsync(db, principal, () => operation(db));
+            return await operation(db);
         }
         finally
         {
@@ -47,5 +50,47 @@ sealed class Runtime(NpgsqlDataSource pool)
             """, db);
         if (await check.ExecuteScalarAsync() is not true)
             throw new InvalidOperationException("Unexpected runtime privileges or inactive row security");
+    }
+}
+
+static class Operations
+{
+    public static async Task<Operation[]> ReadAll(NpgsqlConnection db)
+    {
+        await using var command = new NpgsqlCommand("SELECT account_id, operation_id FROM mood.account_operations", db);
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<Operation>();
+        while (await reader.ReadAsync()) rows.Add(new(reader.GetGuid(0), reader.GetGuid(1)));
+        return rows.ToArray();
+    }
+
+    public static Task<int> Insert(NpgsqlConnection db, Operation row) =>
+        Write(db, "INSERT INTO mood.account_operations (account_id, operation_id) VALUES ($1, $2)",
+            row.AccountId, row.OperationId);
+
+    public static async Task<int> Write(NpgsqlConnection db, string sql, params Guid[] values)
+    {
+        await using var command = new NpgsqlCommand(sql, db);
+        foreach (var value in values) command.Parameters.AddWithValue(value);
+        return await command.ExecuteNonQueryAsync();
+    }
+}
+
+record Operation(Guid AccountId, Guid OperationId);
+
+sealed class RetryWorker(Func<int, Task> run, Func<Task> afterRollback) : BackgroundService
+{
+    public sealed class Interrupted : Exception;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try { await run(1); }
+        catch (Interrupted)
+        {
+            await afterRollback();
+            await run(2);
+            return;
+        }
+        throw new InvalidOperationException("Expected the first attempt to roll back");
     }
 }

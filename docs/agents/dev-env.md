@@ -110,8 +110,8 @@ other requests reuse the connection and retries the entire
 [transaction](../../server/AccountTransaction.cs). A changed PostgreSQL
 backend process or leaked account setting fails the run.
 
-This covers synthetic principals and one table. Repeat with authenticated
-browser sessions in [A3](../architecture/implementation-plan.md#a3).
+This covers synthetic principals and one table. Repeat with
+[authenticated sessions](#browser-sessions).
 Device revocation, lost responses and restoration of the complete schema
 remain part of [release verification](../architecture/implementation-plan.md#final-acceptance).
 
@@ -142,7 +142,42 @@ invitation digests and scans stored rows and service and database logs for
 plaintext test secrets without printing them. The browser checks replay and
 empty storage. This uses the [console policy](../architecture/decisions/005-instance-registration.md#registration-console)
 and a same-origin fixture. Identity's default password rules are provisional.
-Sign-in and browser sessions remain in [A3](../architecture/implementation-plan.md#a3).
+
+## Browser sessions
+
+Use the [registration setup](#invitation-registration) and an `openssl`
+executable supporting `req -addext`. Node.js 24 strips TypeScript types for
+the static fixture and may print an experimental feature warning.
+
+```sh
+sh tests/postgres/check-isolation.sh 17 --sessions
+sh tests/postgres/check-isolation.sh 18 --sessions
+CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" sh tests/postgres/check-isolation.sh 18 --sessions
+```
+
+The [A3 driver](../../tests/postgres/sessions/check.mjs) starts two disposable
+[service instances](../../tests/postgres/sessions/Program.cs) on random
+loopback ports. Only the test hosts expose the isolation probes. Expect
+four [authenticated isolation](../../tests/postgres/sessions/isolation.mjs)
+passes after rejected requests, logout, expiry and restart. Each repeats
+the one-connection checks with the same operation ID on two accounts.
+Inspect committed rows separately. One worker retries successfully after
+rollback. A worker signed out between attempts must receive 401.
+
+The [browser probe](../../tests/postgres/sessions/browser.mjs) serves the
+client on `localhost` and the API on `127.0.0.1` with third-party cookies
+restricted. It pins a temporary certificate key in a disposable profile.
+HTTPS terminates at the loopback proxy. Expect rejection of a second
+publisher and redirects, local lock after a failed account switch, and
+server revocation after retrying an offline logout. A service restart
+keeps a valid session. A browser restart requires sign-in.
+
+The probe checks cookies, web storage, IndexedDB, Cache Storage, response
+headers and browser diagnostics. The driver scans database rows and
+service and database logs for plaintext test secrets. See the
+[session review](../architecture/security-architecture.md#browser-session-review)
+for trust and deployment limits. The test advances the account generation
+directly. Password recovery, device proof and offline data remain separate.
 
 ## PostgreSQL isolation experiment
 

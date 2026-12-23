@@ -113,6 +113,42 @@ A first unlinked sign-in must satisfy registration policy to create an
 account. Never match by email. Before unlinking, verify a remaining
 sign-in method. Invalidate affected sessions and log the change.
 
+### Browser session review
+
+[A3](implementation-plan.md#a3) tests local sign-in while registration is
+closed. The [static client](../../client/session.ts) accepts one exact HTTPS
+service origin. It omits cookies, [refuses redirects before following them](https://developer.mozilla.org/en-US/docs/Web/API/Response/redirected)
+and keeps its bearer handle in page memory. The [service](../../server/sessions/BrowserSessions.cs)
+rejects missing and untrusted origins before dispatch. It also limits
+[cross-origin responses](https://learn.microsoft.com/en-us/aspnet/core/security/cors?view=aspnetcore-10.0)
+to the configured client. A direct caller can claim that origin. Each
+protected operation still requires the handle.
+
+| Request | Authority and lifetime |
+| --- | --- |
+| `POST /login` | Verify a username and password with Identity. Return a fresh random 32-byte handle and retire any presented handle atomically. No device grant, content key or administrator access follows. |
+| `GET /session` | Return only the internal account ID. The [session verifier](../../server/sessions/Session.cs) hashes the bearer handle and resolves the account inside the same transaction that scopes database access. |
+| `POST /logout` | Delete the presented session. A failed switch or interrupted logout locks the previous session locally. Retry online to rotate or revoke it. Closing the page loses the handle without revoking a copy held elsewhere. |
+
+The [migration](../../server/migrations/003_sessions.sql) stores the digest,
+account, generation and absolute expiry. A service restart preserves valid
+sessions. Each attempt [locks](https://www.postgresql.org/docs/17/explicit-locking.html#LOCKING-ROWS)
+the session and account through the operation and checks expiry after
+the lock wait. A generation change invalidates earlier sessions and
+prevents issuance from an earlier credential check. Both [reset paths](decisions/006-local-account-recovery.md#after-a-password-reset)
+must advance it in the reset transaction in [B6](implementation-plan.md#b6).
+Keep live sessions out of backup restoration.
+
+The runtime has no direct table grants on accounts or sessions. Its
+functions can retrieve a password hash by normalized name and issue
+sessions. This trusts the service with account authentication. A stolen
+handle can be replayed until revocation or expiry. The 15-minute lifetime
+and [limit](https://learn.microsoft.com/en-us/aspnet/core/performance/rate-limit?view=aspnetcore-10.0)
+of 30 attempts per minute per peer address and service process are
+provisional. Review proxy addressing, publisher control, logging and
+password policy before deployment. The [local checks](../agents/dev-env.md#browser-sessions)
+do not establish those deployment guarantees.
+
 ## Establishing device trust
 
 1. **Create once.** Bind initial setup to the successful registration
