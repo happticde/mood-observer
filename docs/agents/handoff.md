@@ -1,13 +1,13 @@
 # Mood Observer handoff
 
-**Next session · F-017.** Check [B3](https://github.com/happticde/mood-observer/issues/8)
-and the [revision evidence](dev-env.md#encrypted-revisions).
-Confirm review and merge before [B4](https://github.com/happticde/mood-observer/issues/9).
-How can a [second browser](../architecture/security-architecture.md#a-new-phone-at-noon)
-verify its configuration and open today's entries while yesterday stays private?
+**Next session · F-017.** Check [B4](https://github.com/happticde/mood-observer/issues/9)
+and the [pairing evidence](dev-env.md#limited-pairing).
+Confirm review and merge before [B5](https://github.com/happticde/mood-observer/issues/10).
+How can concurrent blocks protect both the last authorized device and
+the [last full-history device](../architecture/decisions/007-device-revocation.md#who-can-change-device-access)?
 
 **Security boundary.** Route every personal write through the
-[verified grant](../architecture/security-architecture.md#first-enrollment).
+[verified grant](../architecture/security-architecture.md#limited-pairing-and-a-separate-upgrade).
 The [first writer](../architecture/security-architecture.md#one-writer-and-a-lost-reply)
 uses a test encryption provider. The [protocol](../architecture/security-protocol.md#interrupted-enrollment)
 remains a proposal. Check [history access](../architecture/decisions/008-device-identity-and-recovery.md#history-access).

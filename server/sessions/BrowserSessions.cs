@@ -52,8 +52,10 @@ internal static class BrowserSessions
         });
         app.MapPost("/login", Login).RequireRateLimiting("login");
         app.MapPost("/enrollment", FirstEnrollment.Activate);
-        app.MapPost("/revision-challenge", Revisions.Challenge);
+        app.MapPost("/revision-challenge", DeviceChallenge.Issue);
         app.MapPost("/revisions", Revisions.Commit);
+        app.MapPost("/pairing-root", Pairing.Root);
+        app.MapPost("/pairing", Pairing.Exchange);
         app.MapGet("/session", async (HttpRequest request, DbDataSource database) =>
         {
             await using var connection = await database.OpenConnectionAsync(request.HttpContext.RequestAborted);

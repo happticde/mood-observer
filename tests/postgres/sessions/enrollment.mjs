@@ -12,7 +12,7 @@ export async function prepareEnrollment(request, code, remember) {
     identity.serviceKey, identity.recordKey, identity.recipientKey]) remember(secret);
   const { verifier, ...active } = identity;
   return { enrollment: active.enrollment, registration: { commitment: active.commitment, verifier },
-    identity: active, document };
+    identity: active, document, approvalKey };
 }
 
 // Commit malformed synthetic roots up front so the service must check more than the digest.

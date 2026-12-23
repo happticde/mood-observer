@@ -3,8 +3,9 @@ import type { ActiveIdentity, Identity } from "./identity.js";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 type Purpose = "device-copy" | "recovery-copy";
-type RecoveryDocument = { root: string[]; fingerprint: string; contentKey: string };
+export type RecoveryDocument = { root: string[]; fingerprint: string; contentKey: string };
 export type Revision = { record: string[]; device: string[]; recovery: string[] };
+export type DeviceRevision = Pick<Revision, "record" | "device">;
 
 // Experimental single-shot HPKE base mode. The trusted publisher supplies
 // one implementation of P-256 / HKDF-SHA256 / AES-128-GCM for both recipients.
@@ -99,7 +100,7 @@ async function verifySigned(writer: CryptoKey, fields: string[], expected: strin
   return body;
 }
 
-async function verifyRecord(root: string[], writer: CryptoKey, operation: string, record: string[]) {
+export async function verifyRecord(root: string[], writer: CryptoKey, operation: string, record: string[]) {
   check(validId(operation) && Array.isArray(record) && record.length === 15 && validId(record[10]) &&
     typeof record[12] === "string" && /^[0-9a-f]{24}$/.test(record[12]) && typeof record[13] === "string" &&
     record[13].length >= 34 && record[13].length <= 2 * (65536 + 16) &&
@@ -131,18 +132,21 @@ export async function verifyAttempt(identity: ActiveIdentity, operation: string,
   return verifyBoth(identity.enrollment.root, writer, operation, revision);
 }
 
-async function decrypt(hpke: Hpke, scalar: Bytes, record: string[], copy: string[]) {
-  const recipient = await hpke.receiver(privateJwk(scalar, copy[10]));
-  check(hex(recipient.point) === copy[10]);
-  const raw = new Uint8Array(await recipient.open(unhex(copy[11]), unhex(copy[12]),
-    encode(copy.slice(0, 11)), info(copy)));
+// Both original and subsequent copies end with the recipient, encapsulation,
+// wrapped key and signature. Verify the signed fields before calling this.
+export async function decryptVerified<T>(hpke: Hpke, scalar: Bytes, record: string[], copy: string[],
+    consume: (intent: string, raw: Bytes) => T | Promise<T>): Promise<T> {
+  const [point, enc, wrapped] = copy.slice(-4);
+  const recipient = await hpke.receiver(privateJwk(scalar, point));
+  check(hex(recipient.point) === point);
+  const raw = new Uint8Array(await recipient.open(unhex(enc), unhex(wrapped), encode(copy.slice(0, -3)), info(copy)));
   try {
     check(raw.length === 32);
     const key = await subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
     const clear = new Uint8Array(await subtle.decrypt(cipher(record), key, unhex(record[13])));
     try {
       // Preserve a leading byte order mark when comparing exact intents.
-      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(clear);
+      return await consume(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(clear), raw);
     } finally {
       clear.fill(0);
     }
@@ -159,23 +163,77 @@ export async function openDevice(hpke: Hpke, identity: ActiveIdentity, operation
   check(reference === verified.receipt);
   await verified.verifyCopy(device, "device-copy");
   const scalar = unhex(identity.recipientKey);
-  return decrypt(hpke, scalar, record, device).finally(() => scalar.fill(0));
+  return decryptVerified(hpke, scalar, record, device, intent => intent).finally(() => scalar.fill(0));
 }
 
 // Local recovery uses the document and encrypted package, never device private keys.
-export async function openRecovery(hpke: Hpke, document: RecoveryDocument, enrollment: Identity["enrollment"],
-    operation: string, revision: Revision) {
-  const { body, writer } = await verifyEnrollment(enrollment);
+async function recoveryKeys(document: RecoveryDocument, enrollment: Identity["enrollment"], body: Bytes) {
   const { root } = enrollment;
   check(Array.isArray(document.root) && document.root.length === root.length &&
     root.every((field, i) => document.root[i] === field) && document.fingerprint === await digest(body) &&
     typeof document.contentKey === "string" && /^[0-9a-f]{64}$/.test(document.contentKey));
-  await verifyBoth(root, writer, operation, revision);
   const sealed = unhex(enrollment.package), secret = unhex(document.contentKey);
   const key = await subtle.importKey("raw", secret, "AES-GCM", false, ["decrypt"]).finally(() => secret.fill(0));
   const additionalData = encode(["mood-observer", "1", "recovery", ...root.slice(3, 14)]);
-  const pair = new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: sealed.subarray(0, 12), additionalData },
+  return new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: sealed.subarray(0, 12), additionalData },
     key, sealed.subarray(12)));
+}
+
+function authorizationKey(pair: Bytes, root: string[]) {
+  return subtle.importKey("jwk", privateJwk(pair.subarray(0, 32), root[12]),
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+}
+
+export async function recoveryAuthorization(document: RecoveryDocument, enrollment: Identity["enrollment"]) {
+  const { body } = await verifyEnrollment(enrollment);
+  const pair = await recoveryKeys(document, enrollment, body);
+  try {
+    return await authorizationKey(pair, enrollment.root);
+  } finally {
+    pair.fill(0);
+  }
+}
+
+export async function openRecovery(hpke: Hpke, document: RecoveryDocument, enrollment: Identity["enrollment"],
+    operation: string, revision: Revision) {
+  const { writer, body } = await verifyEnrollment(enrollment);
+  await verifyBoth(enrollment.root, writer, operation, revision);
+  const pair = await recoveryKeys(document, enrollment, body);
   pair.fill(0, 0, 32);
-  return decrypt(hpke, pair.subarray(32), revision.record, revision.recovery).finally(() => pair.fill(0));
+  return decryptVerified(hpke, pair.subarray(32), revision.record, revision.recovery, intent => intent)
+    .finally(() => pair.fill(0));
+}
+
+// Inspect the authenticated plaintext before deciding whether to wrap this key for a new grant.
+export async function withRevisionKey<T>(hpke: Hpke, enrollment: Identity["enrollment"],
+    revision: DeviceRevision | Revision, source: ActiveIdentity | RecoveryDocument,
+    consume: (intent: string, raw: Bytes, receipt: string, signer: CryptoKey) => Promise<T>) {
+  const { root } = enrollment, { record, device } = revision;
+  const { writer, body } = await verifyEnrollment(enrollment);
+  const operation = record[9];
+  let receipt: string;
+  if ("recovery" in revision) receipt = await verifyBoth(root, writer, operation, revision);
+  else {
+    check(Object.keys(revision).length === 2);
+    const verified = await verifyRecord(root, writer, operation, record);
+    await verified.verifyCopy(device, "device-copy");
+    receipt = verified.receipt;
+  }
+  if ("enrollment" in source) {
+    const { recordKey } = await verifyActiveIdentity(source);
+    check(root.every((field, i) => source.enrollment.root[i] === field));
+    const scalar = unhex(source.recipientKey);
+    return decryptVerified(hpke, scalar, record, device,
+      (intent, raw) => consume(intent, raw, receipt, recordKey)).finally(() => scalar.fill(0));
+  }
+  if (!("recovery" in revision)) throw Error("Missing recovery copy");
+  const pair = await recoveryKeys(source, enrollment, body);
+  try {
+    const signer = await authorizationKey(pair, root);
+    pair.fill(0, 0, 32);
+    return await decryptVerified(hpke, pair.subarray(32), record, revision.recovery,
+      (intent, raw) => consume(intent, raw, receipt, signer));
+  } finally {
+    pair.fill(0);
+  }
 }

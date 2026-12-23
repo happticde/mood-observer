@@ -1,0 +1,144 @@
+import { check, encode, hash, prefix, same, signed, verifyRequest } from "./exchange.js";
+import { hex, privateJwk, unhex, verifyEnrollment } from "./identity.js";
+import type { ActiveIdentity, Identity } from "./identity.js";
+import { decryptVerified, verifyRecord, withRevisionKey } from "./revision.js";
+import type { DeviceRevision, Hpke, RecoveryDocument, Revision } from "./revision.js";
+
+export type Configuration = {
+  zone: string; calendar: string; indicators: string[]; scoring: string[]; recommendations: string[]; settings: string[];
+};
+// The pairing controller supplies the verified chain and its decrypted, fixed boundary.
+export type Delivery = { enrollment: Identity["enrollment"]; request: string[]; grant: string[]; firstDay: string };
+
+const { subtle } = crypto;
+const utf8 = new TextEncoder();
+const text = (value: unknown) => typeof value === "string" && value.length > 0 && !/[\ud800-\udfff]/u.test(value);
+const exact = (object: object, names: string[]) => !!object && Object.keys(object).length === names.length &&
+  names.every(name => Object.hasOwn(object, name));
+const day = (value: string) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+
+function parse(value: string) {
+  // Avoid copying sensitive excerpts from a decoder error into diagnostics.
+  try { return JSON.parse(value); } catch { throw Error("Invalid encrypted content"); }
+}
+
+function validate(firstDay: string, configuration: Configuration) {
+  const { zone, calendar, indicators, scoring, recommendations, settings } = configuration;
+  check(day(firstDay) && exact(configuration, ["zone", "calendar", "indicators", "scoring", "recommendations", "settings"]) &&
+    text(zone) && !/^[+-]/.test(zone) && text(calendar) &&
+    [indicators, scoring, recommendations, settings].every(values => Array.isArray(values) && values.every(text)));
+  try { new Intl.DateTimeFormat("en", { timeZone: zone }); } catch { throw Error("Invalid calendar"); }
+}
+
+async function configurationBinding(request: string[]) {
+  check(Array.isArray(request) && request.length === 18 && request.every(field => typeof field === "string") &&
+    request[0] === "mood-observer" && request[1] === "1" && request[2] === "pair-request" &&
+    /^[a-f0-9]{32}$/.test(request[8]) && /^04[a-f0-9]{128}$/.test(request[13]) &&
+    new Set(request.slice(10, 14)).size === 4);
+  const fields = ["mood-observer", "1", "pair-config", await hash(request), request[13]];
+  return { additionalData: encode(fields), info: encode(fields.slice(0, 3)) };
+}
+
+// Commit to the randomized encrypted snapshot. Never publish a hash of the plaintext settings or day.
+export async function sealConfiguration(hpke: Hpke, request: string[], firstDay: string, configuration: Configuration) {
+  validate(firstDay, configuration);
+  const clear = utf8.encode(JSON.stringify({ firstDay, configuration }));
+  const raw = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  try {
+    check(clear.length <= 16384 - 16);
+    const { additionalData, info } = await configurationBinding(request);
+    const key = await subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+    const ciphertext = await subtle.encrypt({ name: "AES-GCM", iv, additionalData }, key, clear);
+    const { enc, wrapped } = await hpke.seal(unhex(request[13]), raw, additionalData, info);
+    check(enc.length === 65 && wrapped.length === 48);
+    return [hex(enc), hex(wrapped), hex(iv), hex(new Uint8Array(ciphertext))];
+  } finally {
+    raw.fill(0);
+    clear.fill(0);
+  }
+}
+
+export async function openConfiguration(hpke: Hpke, request: string[], recipientKey: string, sealed: string[]) {
+  const { additionalData, info } = await configurationBinding(request);
+  check(Array.isArray(sealed) && sealed.length === 4 && sealed.every(value => typeof value === "string") &&
+    /^04[a-f0-9]{128}$/.test(sealed[0]) && sealed[1].length === 96 && sealed[2].length === 24 &&
+    sealed[3].length >= 34 && sealed[3].length <= 32768);
+  const scalar = unhex(recipientKey);
+  const receiver = await hpke.receiver(privateJwk(scalar, request[13])).finally(() => scalar.fill(0));
+  check(hex(receiver.point) === request[13]);
+  const raw = new Uint8Array(await receiver.open(unhex(sealed[0]), unhex(sealed[1]), additionalData, info));
+  try {
+    check(raw.length === 32);
+    const key = await subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+    const clear = new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: unhex(sealed[2]), additionalData },
+      key, unhex(sealed[3])));
+    try {
+      const state: { firstDay: string; configuration: Configuration } =
+        parse(new TextDecoder("utf-8", { fatal: true }).decode(clear));
+      check(exact(state, ["firstDay", "configuration"]));
+      validate(state.firstDay, state.configuration);
+      return state;
+    } finally {
+      clear.fill(0);
+    }
+  } finally {
+    raw.fill(0);
+  }
+}
+
+// Only the signed, encrypted observation's assigned day determines eligibility.
+// Withhold the key for unknown payloads, ambiguous encodings or invalid calendar dates.
+function eligible(intent: string, { grant, firstDay }: Delivery) {
+  const value: { day: string; calendar: string; observation: string } = parse(intent);
+  check(exact(value, ["day", "calendar", "observation"]) && JSON.stringify(value) === intent &&
+    day(value.day) && text(value.calendar) && text(value.observation));
+  return grant[2] !== "pair-approve" || value.day >= firstDay;
+}
+
+async function copyHeader({ enrollment: { root }, request, grant, firstDay }: Delivery) {
+  await verifyRequest(root, request);
+  check(day(firstDay) && same(grant.slice(0, 9), prefix(request, grant[2])));
+  if (grant[2] === "pair-approve") check(grant.length === 15 && grant[9] === await hash(request));
+  else check(grant.length === 12 && ["pair-peer-full", "pair-recover-full"].includes(grant[2]));
+  return [...prefix(request, "pair-copy"), await hash(grant)];
+}
+
+export async function deliverRevision(hpke: Hpke, delivery: Delivery, revision: DeviceRevision | Revision,
+    source: ActiveIdentity | RecoveryDocument) {
+  // Keep the eligibility decision and addressed key bound to the same scope across asynchronous opens.
+  delivery = structuredClone(delivery);
+  const header = await copyHeader(delivery);
+  check("enrollment" in source || delivery.grant[2] === "pair-recover-full");
+  return withRevisionKey(hpke, delivery.enrollment, revision, source, async (intent, raw, receipt, signer) => {
+    if (!eligible(intent, delivery)) return null;
+    const recipient = delivery.request[13];
+    const fields = [...header, receipt, recipient];
+    const { enc, wrapped } = await hpke.seal(unhex(recipient), raw, encode(fields), encode(fields.slice(0, 3)));
+    check(enc.length === 65 && wrapped.length === 48);
+    return signed(signer, [...fields, hex(enc), hex(wrapped)]);
+  });
+}
+
+export async function openDelivery(hpke: Hpke, delivery: Delivery, record: string[], copy: string[], recipientKey: string) {
+  const { enrollment, request, grant } = delivery;
+  const { writer } = await verifyEnrollment(enrollment);
+  const { receipt } = await verifyRecord(enrollment.root, writer, record[9], record);
+  const expected = [...await copyHeader(delivery), receipt, request[13]];
+  check(Array.isArray(copy) && copy.length === 15 && copy.every(value => typeof value === "string") &&
+    expected.every((field, i) => copy[i] === field) && /^04[a-f0-9]{128}$/.test(copy[12]) &&
+    copy[13].length === 96 && copy[14].length === 128);
+  const verify = (key: CryptoKey) => subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key,
+    unhex(copy[14]), encode(copy.slice(0, -1)));
+  if (!await verify(writer)) {
+    check(grant[2] === "pair-recover-full");
+    const authority = await subtle.importKey("raw", unhex(enrollment.root[12]),
+      { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    check(await verify(authority));
+  }
+  const scalar = unhex(recipientKey);
+  return decryptVerified(hpke, scalar, record, copy, intent => {
+    check(eligible(intent, delivery));
+    return intent;
+  }).finally(() => scalar.fill(0));
+}

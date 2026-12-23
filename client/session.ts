@@ -20,7 +20,7 @@ export function createSession(origin: string) {
     locks.dispatchEvent(new Event("lock"));
   }
   type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment" |
-    "/revision-challenge" | "/revisions";
+    "/revision-challenge" | "/revisions" | "/pairing" | "/pairing-root";
 
   function requireAccount(accountId: string) {
     if (!session || session.locked || session.accountId !== accountId) throw Error("Sign in first");
@@ -109,6 +109,17 @@ export function createSession(origin: string) {
     async commit(accountId: string, revision: Revision, challenge: string, proof: string) {
       requireAccount(accountId);
       return (await request("/revisions", { ...revision, challenge, proof }))?.receipt;
+    },
+    async checkInvitation(accountId: string, fingerprint: string) {
+      requireAccount(accountId);
+      if ((await request("/pairing-root", {}))?.fingerprint !== fingerprint) throw Error("Wrong enrollment");
+    },
+    async pair(accountId: string, fields: string[], challenge: string, proof: string): Promise<string[][]> {
+      requireAccount(accountId);
+      const result = (await request("/pairing", { fields, challenge, proof }))?.result;
+      if (!Array.isArray(result) || !result.every(row => Array.isArray(row) &&
+          row.every(value => typeof value === "string"))) throw Error("Invalid pairing response");
+      return result;
     },
   };
 }
