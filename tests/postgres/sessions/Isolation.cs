@@ -42,18 +42,23 @@ static class Isolation
         // Pause one worker after rollback, with no connection held. Let the driver
         // interleave requests or invalidate the session before retrying the job.
         var paused = Channel.CreateBounded<TaskCompletionSource>(1);
-        endpoints.MapPost("/probe/worker", async (HttpRequest request, Operation row, CancellationToken token) =>
+        async Task<IResult> Retry(HttpRequest request, CancellationToken token,
+            Func<NpgsqlConnection, Guid, byte[], Task<IResult>> operation)
         {
             var authorization = request.Headers.Authorization.ToString();
             IResult? result = null;
             using var worker = new RetryWorker(async attempt =>
             {
-                result = await runtime.LeaseAsync(db => Session.RunAsync(db, authorization, async accountId =>
+                result = await runtime.LeaseAsync(db => Session.RunAsync(db, authorization, async (account, session) =>
                 {
-                    if (await Insert(db, new Operation(accountId, row.OperationId)) != 1)
-                        throw new InvalidOperationException("Worker insert failed");
-                    if (attempt == 1) throw new RetryWorker.Interrupted();
-                    return Results.NoContent();
+                    var response = await operation(db, account, session);
+                    if (attempt == 1)
+                    {
+                        if (response is not IStatusCodeHttpResult { StatusCode: 200 or 204 })
+                            throw new InvalidOperationException("Expected successful initial write");
+                        throw new RetryWorker.Interrupted();
+                    }
+                    return response;
                 }));
             }, async () =>
             {
@@ -64,7 +69,17 @@ static class Isolation
             await worker.StartAsync(token);
             await worker.ExecuteTask!;
             return result!;
-        });
+        }
+        endpoints.MapPost("/probe/worker", (HttpRequest request, Operation row, CancellationToken token) =>
+            Retry(request, token, async (db, account, _) =>
+            {
+                if (await Insert(db, new Operation(account, row.OperationId)) != 1)
+                    throw new InvalidOperationException("Worker insert failed");
+                return Results.NoContent();
+            }));
+        endpoints.MapPost("/probe/revision-worker", (HttpRequest request, Revisions.Request body, CancellationToken token) =>
+            Retry(request, token, (db, account, session) =>
+                Revisions.AuthorizeAndStore(db, account, session, body, token)));
         endpoints.MapGet("/probe/paused", async (CancellationToken token) =>
         {
             await paused.Reader.WaitToReadAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(5));

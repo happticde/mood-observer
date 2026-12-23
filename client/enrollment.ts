@@ -1,5 +1,8 @@
 import { createIdentity } from "./identity.js";
-import type { Hpke } from "./revision.js";
+import { recoveryAuthorization } from "./revision.js";
+import type { Hpke, RecoveryDocument } from "./revision.js";
+import { changeAccess } from "./device-access.js";
+import type { AccessChange } from "./device-access.js";
 import type { createSession } from "./session.js";
 import { hasVault, storeApplicant, storePending, unlockVault } from "./vault.js";
 import type { Argon2id, Grant } from "./vault.js";
@@ -116,6 +119,16 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     },
     pairing(accountId: string) {
       return authorized(accountId).controller;
+    },
+    async changeDeviceAccess(accountId: string, action: AccessChange, target: string,
+        proof?: string | { enrollment: Enrollment; document: RecoveryDocument }) {
+      if (typeof proof === "string") return authorized(accountId).approveAccess(action, target, proof);
+      const start = epoch, check = () => current(start, accountId);
+      if (proof === undefined) return changeAccess(session, accountId, action, target, check);
+      const { enrollment, document } = structuredClone(proof);
+      return changeAccess(session, accountId, action, target, check, {
+        actor: "recovery", root: enrollment.root, unlock: () => recoveryAuthorization(document, enrollment),
+      });
     },
     async renewPairing(accountId: string, passphrase: string) {
       const { renew, check } = authorized(accountId);

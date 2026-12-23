@@ -36,14 +36,22 @@ internal static class Pairing
         await using var connection = await database.OpenConnectionAsync(cancellation);
         return await Session.RunAsync(connection, http.Headers.Authorization.ToString(), async (account, session) =>
         {
-            if (request.Fields is not { Length: >= 9 and <= 18 } fields ||
-                !Hex(request.Challenge, 64) || !Hex(request.Proof, 128)) return Results.BadRequest();
+            if (request.Fields is not { Length: >= 9 and <= 18 } fields || !Hex(fields[8], 32) ||
+                !Hex(request.Challenge, 64) || !Hex(request.Proof, 128) ||
+                !await DeviceAccess.Lock(connection, account, exclusive: true, cancellation)) return Results.BadRequest();
 
-            var state = await Load(connection, account, session, cancellation);
+            var target = fields[8];
+            var state = await Load(connection, account, session, target, cancellation);
             var body = await DeviceChallenge.Consume(connection, account, session, request.Challenge, cancellation);
+            var root = body is null ? null : JsonSerializer.Deserialize<string[]>(body);
+            if (!FirstEnrollment.ValidRoot(root, account)) return Results.BadRequest();
+            // Only the writer's own reads are independent of the target's block.
+            if (fields[2] is not ("pair-inspect" or "pair-source") &&
+                await DeviceAccess.Blocked(connection, account, target, cancellation)) return Results.BadRequest();
+            var writerBlocked = await DeviceAccess.Blocked(connection, account, root[7], cancellation);
             try
             {
-                if (body is null || !PairingProof.Valid(account, body, fields, request.Challenge, request.Proof, state))
+                if (!PairingProof.Valid(root, fields, request.Challenge, request.Proof, state, writerBlocked))
                     return Results.BadRequest();
             }
             catch (CryptographicException)
@@ -54,8 +62,8 @@ internal static class Pairing
             switch (fields[2])
             {
                 case "pair-request":
-                    if ((state is null || !state.Request.SequenceEqual(fields)) &&
-                        !await Begin(connection, account, fields, cancellation)) return Results.BadRequest();
+                    if (state is null && !await Begin(connection, account, fields, cancellation))
+                        return Results.BadRequest();
                     return Results.Ok(new { result = new[] { fields } });
                 case "pair-source":
                 case "pair-record":
@@ -68,7 +76,7 @@ internal static class Pairing
                     break;
                 default:
                     if (!await Append(connection, account, fields, cancellation)) return Results.BadRequest();
-                    state = await Load(connection, account, session, cancellation);
+                    state = await Load(connection, account, session, target, cancellation);
                     break;
             }
             if (state is null) throw new InvalidOperationException("Missing pairing");
@@ -78,8 +86,8 @@ internal static class Pairing
             if (state.FullRequest is not null) result.Add(state.FullRequest);
             if (state.FullGrant is not null) result.Add(state.FullGrant);
             await using var copies = connection.CreateCommand();
-            copies.CommandText = "SELECT copy FROM mood.pairing_copies WHERE account_id = $1";
-            Session.Bind(copies, account);
+            copies.CommandText = "SELECT copy FROM mood.pairing_copies WHERE account_id = $1 AND device_id = $2";
+            Session.Bind(copies, account, target);
             await using var reader = await copies.ExecuteReaderAsync(cancellation);
             while (await reader.ReadAsync(cancellation)) result.Add(Decode(reader[0]));
             return Results.Ok(new { result });
@@ -89,21 +97,17 @@ internal static class Pairing
     private static string[] Decode(object data) =>
         JsonSerializer.Deserialize<string[]>((byte[])data) ?? throw new InvalidOperationException("Missing evidence");
 
-    // Every change after the initial insert holds this row through proof consumption,
-    // the transition and the read of committed evidence. A retry sees the winner.
-    private static async Task<State?> Load(DbConnection connection, Guid account, byte[] session,
+    // Load in a separate statement after taking the account lock so a retry sees the winner.
+    private static async Task<State?> Load(DbConnection connection, Guid account, byte[] session, string target,
         CancellationToken cancellation)
     {
         await using var read = connection.CreateCommand();
         read.CommandText = """
-            WITH locked AS MATERIALIZED (
-                SELECT * FROM mood.pairings WHERE account_id = $1 FOR UPDATE
-            )
             SELECT request, approval, configuration, full_request, full_grant,
                 expires_at <= clock_timestamp(), mood.reauthenticated($2, approved_at)
-            FROM locked
+            FROM mood.pairings WHERE account_id = $1 AND device_id = $3
             """;
-        Session.Bind(read, account, session);
+        Session.Bind(read, account, session, target);
         await using var row = await read.ExecuteReaderAsync(cancellation);
         if (!await row.ReadAsync(cancellation)) return null;
         string[]? Optional(int index) => row.IsDBNull(index) ? null : Decode(row[index]);
@@ -114,16 +118,27 @@ internal static class Pairing
     private static async Task<bool> Begin(DbConnection connection, Guid account, string[] fields,
         CancellationToken cancellation)
     {
+        // A new identifier must not let a blocked peer reuse a key in any role.
+        // Include the expired request about to be replaced.
+        await using (var read = connection.CreateCommand())
+        {
+            read.CommandText = "SELECT request FROM mood.pairings WHERE account_id = $1";
+            Session.Bind(read, account);
+            var points = fields[10..14];
+            await using var row = await read.ExecuteReaderAsync(cancellation);
+            while (await row.ReadAsync(cancellation))
+                if (Decode(row[0])[10..14].Any(point => points.Contains(point))) return false;
+        }
         var expiry = DateTimeOffset.FromUnixTimeMilliseconds(long.Parse(fields[9])).UtcDateTime;
         await using var insert = connection.CreateCommand();
         insert.CommandText = """
-            INSERT INTO mood.pairings (account_id, request, expires_at)
-            SELECT $1, $2, $3 WHERE $3 > clock_timestamp() AND $3 <= clock_timestamp() + interval '15 minutes'
-            ON CONFLICT (account_id) DO UPDATE SET request = excluded.request, expires_at = excluded.expires_at
-            WHERE mood.pairings.approval IS NULL
-              AND (mood.pairings.expires_at <= clock_timestamp() OR mood.pairings.request = excluded.request)
+            INSERT INTO mood.pairings (account_id, request, expires_at, device_id)
+            SELECT $1, $2, $3, $4 WHERE $3 > clock_timestamp() AND $3 <= clock_timestamp() + interval '15 minutes'
+            ON CONFLICT (account_id) WHERE configuration IS NULL DO UPDATE
+                SET request = excluded.request, expires_at = excluded.expires_at, device_id = excluded.device_id
+            WHERE mood.pairings.approval IS NULL AND mood.pairings.expires_at <= clock_timestamp()
             """;
-        Session.Bind(insert, account, PairingProof.Encode(fields), expiry);
+        Session.Bind(insert, account, PairingProof.Encode(fields), expiry, fields[8]);
         return await insert.ExecuteNonQueryAsync(cancellation) == 1;
     }
 
@@ -135,23 +150,24 @@ internal static class Pairing
         {
             "pair-approve" => """
                 UPDATE mood.pairings SET approval = $2, approved_at = coalesce(approved_at, clock_timestamp())
-                WHERE account_id = $1 AND (approval = $2 OR (approval IS NULL AND expires_at > clock_timestamp()))
+                WHERE account_id = $1 AND device_id = $3
+                    AND (approval = $2 OR (approval IS NULL AND expires_at > clock_timestamp()))
                 """,
             "pair-config" => """
                 UPDATE mood.pairings SET configuration = $2
-                WHERE account_id = $1 AND (configuration IS NULL OR configuration = $2)
+                WHERE account_id = $1 AND device_id = $3 AND (configuration IS NULL OR configuration = $2)
                 """,
             "pair-full-request" => """
                 UPDATE mood.pairings SET full_request = $2
-                WHERE account_id = $1 AND (full_request IS NULL OR full_request = $2)
+                WHERE account_id = $1 AND device_id = $3 AND (full_request IS NULL OR full_request = $2)
                 """,
             "pair-peer-full" or "pair-recover-full" => """
                 UPDATE mood.pairings SET full_grant = $2
-                WHERE account_id = $1 AND (full_grant IS NULL OR full_grant = $2)
+                WHERE account_id = $1 AND device_id = $3 AND (full_grant IS NULL OR full_grant = $2)
                 """,
             _ => throw new InvalidOperationException("Unexpected pairing action")
         };
-        Session.Bind(update, account, PairingProof.Encode(fields));
+        Session.Bind(update, account, PairingProof.Encode(fields), fields[8]);
         return await update.ExecuteNonQueryAsync(cancellation) == 1;
     }
 
@@ -163,19 +179,19 @@ internal static class Pairing
         var copy = PairingProof.Encode(fields);
         await using var insert = connection.CreateCommand();
         insert.CommandText = """
-            INSERT INTO mood.pairing_copies (account_id, grant_digest, receipt, copy)
-            SELECT $1, $2, $3, $4 WHERE EXISTS (
+            INSERT INTO mood.pairing_copies (account_id, grant_digest, receipt, copy, device_id)
+            SELECT $1, $2, $3, $4, $6 WHERE EXISTS (
                 SELECT FROM mood.revisions WHERE account_id = $1 AND history_id = $5 AND receipt = $3
             ) ON CONFLICT DO NOTHING
             """;
-        Session.Bind(insert, account, grant, receipt, copy, Convert.FromHexString(fields[5]));
+        Session.Bind(insert, account, grant, receipt, copy, Convert.FromHexString(fields[5]), fields[8]);
         if (await insert.ExecuteNonQueryAsync(cancellation) == 1) return true;
         await using var retry = connection.CreateCommand();
         retry.CommandText = """
             SELECT copy = $4 FROM mood.pairing_copies
-            WHERE account_id = $1 AND grant_digest = $2 AND receipt = $3
+            WHERE account_id = $1 AND grant_digest = $2 AND receipt = $3 AND device_id = $5
             """;
-        Session.Bind(retry, account, grant, receipt, copy);
+        Session.Bind(retry, account, grant, receipt, copy, fields[8]);
         return await retry.ExecuteScalarAsync(cancellation) is true;
     }
 
@@ -189,9 +205,10 @@ internal static class Pairing
             """ : """
             SELECT record FROM mood.revisions
             WHERE account_id = $1 AND history_id = $2 AND receipt = $3
-              AND EXISTS (SELECT FROM mood.pairing_copies WHERE account_id = $1 AND receipt = $3)
+              AND EXISTS (SELECT FROM mood.pairing_copies WHERE account_id = $1 AND receipt = $3 AND device_id = $4)
             """;
         Session.Bind(read, account, Convert.FromHexString(fields[5]), Convert.FromHexString(fields[9]));
+        if (fields[2] == "pair-record") Session.Bind(read, fields[8]);
         await using var row = await read.ExecuteReaderAsync(cancellation);
         if (!await row.ReadAsync(cancellation)) return Results.BadRequest();
         var result = new List<string[]> { Decode(row[0]) };

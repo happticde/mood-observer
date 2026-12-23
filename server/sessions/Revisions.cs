@@ -15,19 +15,25 @@ internal static class Revisions
         CancellationToken cancellation)
     {
         await using var connection = await database.OpenConnectionAsync(cancellation);
-        return await Session.RunAsync(connection, http.Headers.Authorization.ToString(), async (account, session) =>
-        {
-            if (request.Record is not { Length: 15 } record || request.Device is not { Length: 14 } device ||
-                request.Recovery is not { Length: 14 } recovery || !Hex(request.Challenge, 64) || !Hex(request.Proof, 128))
-                return Results.BadRequest();
+        return await Session.RunAsync(connection, http.Headers.Authorization.ToString(),
+            (account, session) => AuthorizeAndStore(connection, account, session, request, cancellation));
+    }
 
-            var root = await DeviceChallenge.Consume(connection, account, session, request.Challenge, cancellation);
-            if (root is null ||
-                VerifyAttempt(account, root, record, device, recovery, request.Challenge, request.Proof) is not { } digest)
-                return Results.BadRequest();
+    internal static async Task<IResult> AuthorizeAndStore(DbConnection connection, Guid account, byte[] session,
+        Request request, CancellationToken cancellation)
+    {
+        if (request.Record is not { Length: 15 } record || request.Device is not { Length: 14 } device ||
+            request.Recovery is not { Length: 14 } recovery || !Hex(request.Challenge, 64) || !Hex(request.Proof, 128) ||
+            !await DeviceAccess.Lock(connection, account, exclusive: false, cancellation))
+            return Results.BadRequest();
 
-            return await Store(connection, account, record, device, recovery, digest, cancellation);
-        });
+        var root = await DeviceChallenge.Consume(connection, account, session, request.Challenge, cancellation);
+        if (root is null ||
+            VerifyAttempt(account, root, record, device, recovery, request.Challenge, request.Proof) is not { } digest ||
+            await DeviceAccess.Blocked(connection, account, record[7], cancellation))
+            return Results.BadRequest();
+
+        return await Store(connection, account, record, device, recovery, digest, cancellation);
     }
 
     private static byte[] Encode<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value);

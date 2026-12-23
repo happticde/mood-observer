@@ -370,14 +370,14 @@ Each `POST /pairing` action, including reads and retries, signs a new
 [session challenge](../../server/sessions/DeviceChallenge.cs) over the
 scope, target and action digest. The [service](../../server/sessions/Pairing.cs)
 checks the [key role](../../server/sessions/PairingProof.cs) and serializes
-changes on the [account's pairing row](../../server/migrations/006_limited_pairing.sql).
+changes with [device blocks](#temporary-device-blocks).
 It sees device relationships, roles, expiry, approval time, ciphertext
 sizes and receipt references. It cannot classify an observation by day.
 
 The [checks](../agents/dev-env.md#limited-pairing) simulate the independent
 screen comparison. The caller supplies the current configuration and
 source operation IDs. This slice handles synthetic creations, one pending
-delivery at a time and one additional enrollment. The first device remains
+delivery at a time and one paired reader per browser controller. The first device remains
 the only revision writer. Bulk discovery, a second writer, changes to
 configuration, completeness of the day and conflict handling remain open.
 The [protocol](security-protocol.md#interrupted-enrollment) remains a proposal.
@@ -501,6 +501,49 @@ can [suppress a revocation](https://www.rfc-editor.org/rfc/rfc9420.html#section-
 indefinitely. An unaware writer may then send readable updates to the old
 device. Replaying a known superseded state must fail even after restart.
 A missing confirmation cannot distinguish suppression from disconnection.
+
+### Temporary device blocks
+
+[B5](implementation-plan.md#b5) applies the
+[two last-device rules](decisions/007-device-revocation.md#who-can-change-device-access)
+at the service. A signed-in user can call `POST /devices` even with the
+vault locked. The response identifies the instance, account, history,
+generation and root digest. It lists each enrollment ID, full-history
+status and block status. Never use this list to grant a content key.
+
+The [service](../../server/sessions/DeviceAccess.cs) takes an exclusive
+[account row lock](../../server/migrations/008_device_access.sql) for a
+block, return or pairing change. It reads the grants **after** acquiring
+the lock and holds it through commit. Uploads and their retries take a
+shared lock. The initial grant counts as full. Each
+[additional reader](../../server/migrations/007_multiple_pairings.sql)
+counts once the service has the signed configuration. Only a separate
+upgrade counts as full. The service cannot observe local activation or
+whether an offline device is still available. Keep one unfinished exchange
+through configuration delivery. Scope every delivered copy to its reader.
+
+For `POST /device-access`, sign in again within five minutes and after
+the target's enrollment or pairing approval. The [client](../../client/device-access.ts)
+sends the action, scope, target, actor and a single-use session challenge.
+An account-only block needs no device signature. Check that another
+unblocked device remains and, if the target has full history, that another
+unblocked full-history device remains. A last-device block additionally
+requires the target's freshly unlocked approval key or the recovery
+authority opened locally from the saved document and encrypted package.
+
+To lift a block, sign the exact request and challenge with a different
+unblocked device's approval key or the recovery authority. Only recovery
+can lift the first block when all devices are blocked. Issue this challenge
+only for an already blocked target. On return, discard outstanding
+challenges for that account so earlier proofs cannot resume sync. After
+a lost response read the list again before attempting another change.
+
+The [tests](../agents/dev-env.md#device-blocks) cover blocked reads,
+deliveries, approvals, writes and device reset proofs. The test host uses
+a session challenge for the reset check. [B6](implementation-plan.md#b6)
+still needs a dedicated reset transaction and password change. A temporary
+block preserves grants, keys and encrypted local work. An operator can
+bypass it. [Permanent revocation](implementation-plan.md#b7) remains separate.
 
 ## Recovery and continuity
 

@@ -1,3 +1,4 @@
+import { deviceList } from "./device-access.js";
 import type { Identity } from "./identity.js";
 import type { Revision } from "./revision.js";
 
@@ -20,7 +21,7 @@ export function createSession(origin: string) {
     locks.dispatchEvent(new Event("lock"));
   }
   type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment" |
-    "/revision-challenge" | "/revisions" | "/pairing" | "/pairing-root";
+    "/revision-challenge" | "/revisions" | "/pairing" | "/pairing-root" | "/devices" | "/device-access";
 
   function requireAccount(accountId: string) {
     if (!session || session.locked || session.accountId !== accountId) throw Error("Sign in first");
@@ -100,15 +101,27 @@ export function createSession(origin: string) {
       const data = await request("/enrollment", enrollment);
       if (data?.commitment !== commitment) throw new Error("Unconfirmed enrollment");
     },
-    async challenge(accountId: string) {
+    async challenge(accountId: string, unblock?: string) {
       requireAccount(accountId);
-      const challenge = (await request("/revision-challenge", {}))?.challenge;
+      const challenge = (await request("/revision-challenge", { unblock }))?.challenge;
       if (typeof challenge !== "string" || !/^[a-f0-9]{64}$/.test(challenge)) throw Error("Invalid challenge");
       return challenge;
     },
     async commit(accountId: string, revision: Revision, challenge: string, proof: string) {
       requireAccount(accountId);
       return (await request("/revisions", { ...revision, challenge, proof }))?.receipt;
+    },
+    async devices(accountId: string) {
+      requireAccount(accountId);
+      const data = await request("/devices", {});
+      requireAccount(accountId);
+      return deviceList(accountId, data?.devices);
+    },
+    async changeAccess(accountId: string, fields: string[], challenge: string, proof: string) {
+      requireAccount(accountId);
+      const data = await request("/device-access", { fields, challenge, proof });
+      requireAccount(accountId);
+      return deviceList(accountId, data?.devices);
     },
     async checkInvitation(accountId: string, fingerprint: string) {
       requireAccount(accountId);

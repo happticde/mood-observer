@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 
 const json = JSON.stringify;
 
-async function retained() {
+export async function retained() {
   const request = indexedDB.open("mood-observer");
   const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
   const store = db.transaction("attempts").objectStore("attempts");
