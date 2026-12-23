@@ -1,6 +1,7 @@
 import { hex, unhex, verifyActiveIdentity, verifyIdentity } from "./identity.js";
 import type { ActiveIdentity, Identity } from "./identity.js";
 import type { createSession } from "./session.js";
+import { createWriter } from "./writer.js";
 
 // The trusted static client supplies a local Argon2id worker. No fallback or network derivation.
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -59,34 +60,94 @@ async function open(key: CryptoKey, scope: string[], purpose: string, ciphertext
     key, bytes.subarray(12)));
 }
 
-// Never overwrite another tab's setup or recreate a vault deleted during an online attempt.
-function transact(origin: string, accountId: string, next?: Row, previous?: Row): Promise<Row | undefined> {
+function transaction<T>(write: boolean, start: (tx: IDBTransaction) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("mood-observer", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("vaults");
+    const request = indexedDB.open("mood-observer", 2);
+    request.onupgradeneeded = event => {
+      if (event.oldVersion === 0) request.result.createObjectStore("vaults");
+      request.result.createObjectStore("attempts");
+    };
     request.onerror = () => reject(Error("Vault unavailable"));
     request.onsuccess = () => {
       const db = request.result;
-      let tx: IDBTransaction;
       try {
-        tx = db.transaction("vaults", next ? "readwrite" : "readonly", { durability: "strict" });
+        const tx = db.transaction(["vaults", "attempts"], write ? "readwrite" : "readonly", { durability: "strict" });
+        const result = start(tx);
+        tx.oncomplete = () => resolve(result.result);
+        tx.onabort = () => reject(Error("Vault changed or unavailable"));
       } catch {
         return reject(Error("Vault unavailable"));
       } finally {
         db.close();
       }
-      const store = tx.objectStore("vaults"), key = [origin, accountId];
-      const read = store.get(key);
-      read.onsuccess = () => {
-        if (!next) return;
-        if (!previous) store.add(next, key);
-        else if (read.result?.snapshot === previous.snapshot) store.put(next, key);
-        else tx.abort();
-      };
-      tx.oncomplete = () => resolve(read.result);
-      tx.onabort = () => reject(Error("Vault changed or unavailable"));
     };
   });
+}
+
+// Never overwrite another tab's setup or recreate a vault deleted during an online attempt.
+function transact(origin: string, accountId: string, next?: Row, previous?: Row): Promise<Row | undefined> {
+  return transaction(!!next, tx => {
+    const store = tx.objectStore("vaults"), key = [origin, accountId];
+    const read = store.get(key);
+    read.onsuccess = () => {
+      if (!next) return;
+      if (!previous) store.add(next, key);
+      else if (read.result?.snapshot === previous.snapshot) store.put(next, key);
+      else tx.abort();
+    };
+    return read;
+  });
+}
+
+export type Attempts = ReturnType<typeof attempts>;
+
+function attempts(row: Row, key: CryptoKey) {
+  function access(operation: string, current: () => void,
+      change?: (store: IDBObjectStore, id: string[], previous?: string) => void): Promise<string | undefined> {
+    const id = [...row.scope, operation];
+    return transaction(!!change, tx => {
+      const vault = tx.objectStore("vaults").get([row.scope[0], row.scope[2]]);
+      const store = tx.objectStore("attempts"), read = store.get(id);
+      read.onsuccess = () => {
+        try {
+          current();
+          if (vault.result?.snapshot !== row.snapshot) return tx.abort();
+          change?.(store, id, read.result);
+        } catch {
+          tx.abort();
+        }
+      };
+      return read;
+    });
+  }
+  return {
+    async pending() {
+      const range = IDBKeyRange.bound([...row.scope, "0".repeat(32)], [...row.scope, "f".repeat(32)]);
+      const keys = await transaction(false, tx => tx.objectStore("attempts").getAllKeys(range));
+      return keys.map(id => {
+        const operation = Array.isArray(id) && id.length === row.scope.length + 1 && id.at(-1);
+        if (typeof operation !== "string" || !/^[0-9a-f]{32}$/.test(operation)) throw Error("Invalid operation");
+        return operation;
+      });
+    },
+    async retain(operation: string, data: string, current: () => void) {
+      const sealed = await seal(key, [...row.scope, operation], "attempt", utf8.encode(data));
+      await access(operation, current, (store, id) => store.add(sealed, id));
+    },
+    async load(operation: string, current: () => void) {
+      const sealed = await access(operation, current);
+      if (typeof sealed !== "string" || sealed.length > 280000) throw Error("Missing or invalid attempt");
+      const data = await open(key, [...row.scope, operation], "attempt", sealed);
+      return {
+        data: new TextDecoder().decode(data),
+        discard: () => access(operation, current, (store, id, previous) => {
+          // A delayed reply must never delete a replacement with the same operation ID.
+          if (previous !== sealed) return store.transaction.abort();
+          store.delete(id);
+        }),
+      };
+    },
+  };
 }
 
 export async function hasVault(origin: string, accountId: string) {
@@ -138,7 +199,8 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
   if (scope.some((value, i) => value !== expected[i])) throw Error("Invalid vault binding");
   const grant: Grant = Object.freeze({ instanceId: scope[1], accountId, history: scope[3],
     generation: scope[4], enrollment: scope[5], access: "full" });
-  if (saved.status === "active") return { status: "active" as const, grant };
+  if (saved.status === "active")
+    return { status: "active" as const, grant, writer: createWriter(saved.identity, attempts(row, key)) };
 
   const { verifier, ...identity } = saved.identity;
   return {
@@ -148,8 +210,9 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
       await session.activate(accountId, identity.enrollment, identity.commitment);
       const active: Snapshot = { status: "active", identity, approval: saved.approval };
       const snapshot = await seal(key, scope, "snapshot", utf8.encode(JSON.stringify(active)));
-      await transact(origin, accountId, { ...row, snapshot }, row);
-      return grant;
+      const updated = { ...row, snapshot };
+      await transact(origin, accountId, updated, row);
+      return { grant, writer: createWriter(identity, attempts(updated, key)) };
     },
   };
 }

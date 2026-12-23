@@ -242,7 +242,37 @@ The [service check](../../tests/postgres/sessions/enrollment.mjs) compares
 both committed rows, rejects substituted identities and cross-account
 requests, and repeats the session checks. The browser loads the test
 publisher before going offline. This tests [first enrollment](../architecture/security-architecture.md#first-enrollment)
-without a cached shell or personal records.
+without a cached shell. The same runs include the revision checks below.
+
+## Encrypted revisions
+
+Run `node tests/devices/check_revision.mjs` and the three
+[`--enrollment` checks](#first-enrollment) above. The
+[Node check](../../tests/devices/check_revision.mjs) opens the same
+synthetic revision with the device key and the recovery document. It
+changes every signed field, swaps copies and changes associated data.
+The fixture supplies the [test adapter](../../tests/interop/web/hpke.mjs)
+for Hybrid Public Key Encryption. Run the [OpenSSL exchange](#browser-and-service-experiment)
+to check that adapter independently.
+
+The [browser](../../tests/postgres/sessions/revision-browser.mjs) stages
+an edit offline. Expect one server row after losing the reply, restarting
+the browser and retrying. Check failed local transactions, a lock during
+authorization, a changed receipt, fresh encryption of the same edit and
+a different pending edit under the same ID. The last must survive a
+delayed reply and produce a conflict.
+
+The [service test](../../tests/postgres/sessions/revisions.mjs) reuses the
+operation ID in a second account. A third loopback host connects to the
+first database. Wait for two independent inserts at the same PostgreSQL
+lock. Both must return the same evidence for the second account. Check
+foreign requests, replay, expiry, logout and substituted signatures.
+The [driver](../../tests/postgres/sessions/check.mjs) restores a dump into
+another database in the disposable cluster. It excludes live sessions and
+challenges and verifies both tables are empty after restore. Compare both
+accounts' bytes, recovery opens and runtime isolation before and after.
+Scan traffic, logs, database rows and the dump for synthetic plaintext.
+See [coverage and limits](../architecture/security-architecture.md#one-writer-and-a-lost-reply).
 
 ## PostgreSQL isolation experiment
 

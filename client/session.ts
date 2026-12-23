@@ -1,4 +1,5 @@
 import type { Identity } from "./identity.js";
+import type { Revision } from "./revision.js";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
@@ -18,7 +19,12 @@ export function createSession(origin: string) {
     if (session) session.locked = true;
     locks.dispatchEvent(new Event("lock"));
   }
-  type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment";
+  type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment" |
+    "/revision-challenge" | "/revisions";
+
+  function requireAccount(accountId: string) {
+    if (!session || session.locked || session.accountId !== accountId) throw Error("Sign in first");
+  }
 
   async function request(path: Path, payload?: object): Promise<Record<string, unknown> | null> {
     if (pending) throw new Error("A session request is already in progress");
@@ -90,9 +96,19 @@ export function createSession(origin: string) {
       await request("/register", { username, password, code, commitment, verifier });
     },
     async activate(accountId: string, enrollment: Identity["enrollment"], commitment: string) {
-      if (!session || session.locked || session.accountId !== accountId) throw new Error("Sign in first");
+      requireAccount(accountId);
       const data = await request("/enrollment", enrollment);
       if (data?.commitment !== commitment) throw new Error("Unconfirmed enrollment");
+    },
+    async challenge(accountId: string) {
+      requireAccount(accountId);
+      const challenge = (await request("/revision-challenge", {}))?.challenge;
+      if (typeof challenge !== "string" || !/^[a-f0-9]{64}$/.test(challenge)) throw Error("Invalid challenge");
+      return challenge;
+    },
+    async commit(accountId: string, revision: Revision, challenge: string, proof: string) {
+      requireAccount(accountId);
+      return (await request("/revisions", { ...revision, challenge, proof }))?.receipt;
     },
   };
 }

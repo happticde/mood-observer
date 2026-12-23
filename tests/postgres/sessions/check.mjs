@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { startBrowserFixture } from "./browser.mjs";
 import { prepareEnrollment, checkEnrollment, checkMalformedSetups } from "./enrollment.mjs";
 import { checkIsolation } from "./isolation.mjs";
+import { checkRevisions } from "./revisions.mjs";
 
 const [database, builder, sdk, unlockBundle] = process.argv.slice(2);
 const fixture = await startBrowserFixture(unlockBundle);
@@ -91,13 +93,56 @@ async function start(name, port) {
   return { service, restart, request, register, login };
 }
 
-function inspect() {
-  const rows = "COPY mood.local_accounts TO STDOUT; COPY mood.sessions TO STDOUT; COPY mood.first_enrollments TO STDOUT;";
-  const samples = [sql(rows), sql(rows, "mood_migration", "second"),
+const rows = ["local_accounts", "sessions", "first_enrollments", "revisions", "revision_challenges"]
+  .map(table => "COPY mood." + table + " TO STDOUT;").join("\n");
+
+function inspect(...additional) {
+  const samples = [sql(rows), sql(rows, "mood_migration", "second"), ...additional,
     docker(["exec", database, "cat", "/tmp/server.log"], null, true),
     ...services.map(id => docker(["logs", id], null, true))];
-  for (const secret of secrets)
-    assert.ok(secret && samples.every(sample => !sample.includes(secret)), "Plaintext secret retained");
+  for (const secret of secrets) {
+    // PostgreSQL renders bytea values as hex, including any accidentally stored plaintext.
+    const encoded = Buffer.from(secret).toString("hex");
+    assert.ok(secret && samples.every(sample => !sample.includes(secret) && !sample.includes(encoded)),
+      "Plaintext secret retained");
+  }
+}
+
+function restore() {
+  // Restore durable data only. Neither sessions nor their unspent proofs may be revived.
+  const live = "SELECT EXISTS (SELECT FROM mood.sessions), EXISTS (SELECT FROM mood.revision_challenges)";
+  assert.equal(sql(live), "t|t");
+  const dump = docker(["exec", database, "pg_dump", "-h", "/tmp", "-U", "mood_migration",
+    "--exclude-table-data=mood.sessions", "--exclude-table-data=mood.revision_challenges", "first"]);
+  docker(["exec", database, "createdb", "-h", "/tmp", "--owner=mood_migration", "restored"]);
+  sql(dump + "\n", "mood_migration", "restored");
+  assert.equal(sql(live, "mood_migration", "restored"), "f|f");
+  inspect(dump, sql(rows, "mood_migration", "restored"));
+}
+
+// Hold both independent writers at the insert until PostgreSQL confirms the overlap.
+async function race(first, second) {
+  const blocker = spawn("docker", ["exec", "-i", database, "psql", "-XqAt", "-h", "/tmp",
+    "-v", "ON_ERROR_STOP=1", "-U", "mood_migration", "-d", "first"], { timeout: 25000 });
+  const closed = once(blocker, "close");
+  try {
+    blocker.stdin.write("BEGIN; LOCK TABLE mood.revisions IN SHARE MODE; SELECT 1;\n");
+    await once(blocker.stdout, "data", { signal: AbortSignal.timeout(5000) });
+    const uploads = Promise.allSettled([first(), second()]);
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if (sql(`SELECT count(*) FROM pg_locks WHERE relation = 'mood.revisions'::regclass
+            AND mode = 'RowExclusiveLock' AND NOT granted`) === "2") {
+        blocker.stdin.end("COMMIT;\n");
+        assert.equal((await closed)[0], 0);
+        for (const result of await uploads) if (result.status === "rejected") throw result.reason;
+        return;
+      }
+      await delay(50);
+    }
+    throw Error("Both revision inserts must be waiting on the same table");
+  } finally {
+    blocker.stdin.end();
+  }
 }
 
 try {
@@ -112,7 +157,9 @@ try {
   assert.equal(sql("SELECT is_open FROM mood.registration_policy", "mood_admin"), "f");
   if (unlockBundle) {
     await checkEnrollment({ request, sql, pending, activated, handle: await login(bob), other });
-    inspect();
+    const concurrent = await start("concurrent", 8082);
+    await checkRevisions({ request, other, concurrent, race, sql, pending, activated, remember, restore,
+      login: () => login(bob) });
     // Browser restarts leave issued handles behind. Isolate the subsequent session and rate limit checks.
     sql("DELETE FROM mood.sessions");
     await restart();

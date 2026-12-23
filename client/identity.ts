@@ -33,7 +33,7 @@ export function unhex(value: string): Bytes {
   return bytes;
 }
 
-async function digest(bytes: Bytes) {
+export async function digest(bytes: Bytes) {
   return hex(new Uint8Array(await subtle.digest("SHA-256", bytes)));
 }
 
@@ -48,7 +48,7 @@ async function keyPair(algorithm = signing) {
   return { point, scalar, privateKey: pair.privateKey };
 }
 
-async function sign(key: CryptoKey, message: Bytes) {
+export async function sign(key: CryptoKey, message: Bytes) {
   return hex(new Uint8Array(await subtle.sign(signatureAlgorithm, key, message)));
 }
 
@@ -95,12 +95,20 @@ export async function createIdentity(instanceId: string, accountId: string) {
 }
 
 // Import each private scalar with the public coordinates pinned for that role.
+export function privateJwk(scalar: Bytes, point: string): JsonWebKey {
+  check(scalar.length === 32 && /^04[0-9a-f]{128}$/.test(point));
+  const encode = (value: Bytes) => btoa(String.fromCharCode(...value))
+    .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  return { kty: "EC", crv: "P-256", d: encode(scalar),
+    x: encode(unhex(point.slice(2, 66))), y: encode(unhex(point.slice(66))) };
+}
+
 async function matchKey(scalar: string, point: string, algorithm = signing) {
   check(typeof scalar === "string" && scalar.length === 64);
-  const encode = (value: string) => btoa(String.fromCharCode(...unhex(value)))
-    .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-  const jwk = { kty: "EC", crv: "P-256", d: encode(scalar), x: encode(point.slice(2, 66)), y: encode(point.slice(66)) };
-  await subtle.importKey("jwk", jwk, algorithm, false, algorithm === signing ? ["sign"] : ["deriveBits"]);
+  const bytes = unhex(scalar);
+  const jwk = privateJwk(bytes, point);
+  bytes.fill(0);
+  return subtle.importKey("jwk", jwk, algorithm, false, algorithm === signing ? ["sign"] : ["deriveBits"]);
 }
 
 function exactFields(value: object, names: string[]) {
@@ -114,16 +122,29 @@ export async function verifyIdentity(identity: Identity): Promise<void> {
 
 // After activation discard the account verifier. The authenticated vault
 // pins the commitment confirmed by the service together with this root.
-export async function verifyActiveIdentity(identity: ActiveIdentity): Promise<void> {
-  await verifySetup(identity);
+export function verifyActiveIdentity(identity: ActiveIdentity) {
+  return verifySetup(identity);
 }
 
 async function verifySetup(identity: ActiveIdentity, verifier?: string) {
   const names = ["enrollment", "commitment", "serviceKey", "recordKey", "recipientKey"];
   if (verifier !== undefined) names.push("verifier");
   exactFields(identity, names);
-  exactFields(identity.enrollment, ["root", "signature", "package", "proof"]);
-  const { root, signature, package: sealed, proof } = identity.enrollment;
+  const { root, signature, proof } = identity.enrollment;
+  const { body, service, writer } = await verifyEnrollment(identity.enrollment);
+  check(typeof identity.commitment === "string" && /^[0-9a-f]{64}$/.test(identity.commitment));
+  if (verifier !== undefined) check(identity.commitment === await bind(body, signature, verifier));
+  check(await subtle.verify(signatureAlgorithm, service, unhex(proof), activation(identity.commitment)));
+  const serviceKey = await matchKey(identity.serviceKey, root[8]);
+  const recordKey = await matchKey(identity.recordKey, root[9]);
+  await matchKey(identity.recipientKey, root[11], receiving);
+  return { writer, serviceKey, recordKey };
+}
+
+// Recovery authenticates the signed root against the document without any device secret.
+export async function verifyEnrollment(enrollment: Identity["enrollment"]) {
+  exactFields(enrollment, ["root", "signature", "package", "proof"]);
+  const { root, signature, package: sealed, proof } = enrollment;
   check(Array.isArray(root) && root.length === 15 && root.every(value => typeof value === "string"));
   check(root[0] === "mood-observer" && root[1] === "1" && root[2] === "first-full");
   check(uuid.test(root[3]) && uuid.test(root[4]));
@@ -131,18 +152,12 @@ async function verifySetup(identity: ActiveIdentity, verifier?: string) {
   const points = root.slice(8, 14);
   check(new Set(points).size === 6 && points.every(point => /^04[0-9a-f]{128}$/.test(point)));
   check(typeof sealed === "string" && sealed.length === 2 * (12 + 64 + 16) && root[14] === await digest(unhex(sealed)));
-  check([signature, proof].every(value => typeof value === "string" && value.length === 128));
-  check(typeof identity.commitment === "string" && /^[0-9a-f]{64}$/.test(identity.commitment));
+  check([signature, proof].every(value => typeof value === "string" && /^[0-9a-f]{128}$/.test(value)));
   const body = utf8.encode(JSON.stringify(root));
-  if (verifier !== undefined) check(identity.commitment === await bind(body, signature, verifier));
-
-  const [service, , , , authority] = await Promise.all(points.map((point, index) =>
+  const [service, writer, , , authority] = await Promise.all(points.map((point, index) =>
     index === 3 || index === 5
       ? subtle.importKey("raw", unhex(point), receiving, false, [])
       : subtle.importKey("raw", unhex(point), signing, false, ["verify"])));
   check(await subtle.verify(signatureAlgorithm, authority, unhex(signature), body));
-  check(await subtle.verify(signatureAlgorithm, service, unhex(proof), activation(identity.commitment)));
-  await matchKey(identity.serviceKey, points[0]);
-  await matchKey(identity.recordKey, points[1]);
-  await matchKey(identity.recipientKey, points[3], receiving);
+  return { body, service, writer };
 }

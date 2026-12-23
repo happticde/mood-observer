@@ -24,8 +24,9 @@ function certificate() {
 
 export async function startBrowserFixture(bundle) {
   const scripts = new Map();
-  for (const name of ["session", "identity", "vault", "enrollment"])
+  for (const name of ["session", "identity", "vault", "enrollment", "revision", "writer"])
     scripts.set("/" + name + ".js", stripTypeScriptTypes(readFileSync("client/" + name + ".ts", "utf8")));
+  if (bundle) scripts.set("/hpke.js", readFileSync("tests/interop/web/hpke.mjs", "utf8"));
   if (bundle) scripts.set("/derive.js", checkedArgon(bundle) + `
     onmessage = async ({ data }) => postMessage(await hashwasm.argon2id({ ...data, outputType: "binary" }));
     postMessage("ready");`);
@@ -68,7 +69,7 @@ export async function startBrowserFixture(bundle) {
         available = job.then(() => {}, () => {});
         return job;
       };
-      window.setup = createEnrollment(session, argon);
+      window.setup = createEnrollment(session, argon, await import("./hpke.js"));
     }
     window.fixture = createSession;`);
 

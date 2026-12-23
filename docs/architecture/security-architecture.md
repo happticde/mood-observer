@@ -250,9 +250,8 @@ recovery path. An empty device list confers no authority.
 The trusted client enforces document verification. The service cannot
 prove that a person saved the document. An acknowledgment cannot prove
 future availability. The [checks](../agents/dev-env.md#first-enrollment)
-exercise the save boundary with a synthetic callback. Revision storage,
-pairing, recovery, offline shell startup and the production publisher
-remain separate work.
+exercise the save boundary with a synthetic callback and the
+[first encrypted revision](#one-writer-and-a-lost-reply).
 
 ## Revision keys and delivery
 
@@ -272,6 +271,53 @@ Measure long histories before optimizing.
 Evaluate maintained implementations against the [prototype profile](security-protocol.md#encoding-and-key-roles).
 Compromise of a long-lived recipient key can expose earlier copies
 encrypted to it. Do not retain recovery private keys on enrolled devices.
+
+### One writer and a lost reply
+
+[B3](implementation-plan.md#b3) implements a single creation with no parent.
+The [first enrollment](#first-enrollment) is the only writer and the only
+full grant. Its signed root pins both recipients. The digest of the root
+body identifies this membership state. As in enrollment, the signed
+objects use compact UTF-8 JSON arrays of validated ASCII strings.
+All signatures cover the array before appending the signature.
+
+1. The unlocked [writer](../../client/writer.ts) stages a serialized edit.
+   The [client](../../client/revision.ts) encrypts up to 64 KiB with a
+   fresh AES-256-GCM key and 12-byte nonce. The authenticated header binds
+   format, purpose, instance, account, history, generation, enrollment,
+   membership, random operation and attempt identifiers and empty parent.
+   The record key signs the header, nonce and ciphertext including the tag.
+   The receipt is the SHA-256 digest of that body, independent of the signature.
+2. Encrypt the content key separately to the device and recovery keys using
+   [Hybrid Public Key Encryption (HPKE)](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.3).
+   Each copy authenticates its own purpose, scope, distributor, membership,
+   receipt and recipient point. The writer also signs the encapsulated key
+   and encrypted copy. The [vault](../../client/vault.ts) protects the
+   attempt and digest together before transmission. An unlock can find
+   pending operation IDs within that scope after a restart.
+3. For each upload or retry, obtain a one-minute challenge from
+   `POST /revision-challenge`. Only the latest challenge for that session
+   is valid. The service key signs the commit purpose, scope, membership,
+   challenge and digest of all three signed arrays in order. The
+   [service](../../server/sessions/Revisions.cs) checks the authenticated
+   session, consumes the challenge and verifies the grant, both recipients
+   and all signatures before looking up a receipt.
+4. `POST /revisions` commits one [account-owned row](../../server/migrations/005_revisions.sql)
+   containing the record, both copies and receipt. Uniqueness covers
+   account, history and operation across attempts and generations.
+   A retry returns the original receipt, record and device copy. The client
+   verifies and decrypts both attempts. Equal UTF-8 content confirms the
+   operation even after re-encryption. A different edit raises a conflict.
+   Keep the pending attempt on conflict, interrupted confirmation or
+   invalid evidence. Never delete a replacement on a delayed reply.
+
+The [restore check](../agents/dev-env.md#encrypted-revisions) opens the
+recovery copy locally with the matching document and encrypted package.
+The writer endpoint returns neither. This checks access to available bytes.
+It cannot establish that the service kept every revision. The test publisher
+supplies the experimental HPKE adapter. A [maintained browser provider](protection-review.md#what-the-implementations-verified)
+and wire format review remain open. Pairing, revocation, online recovery,
+edit resolution and synchronization across devices require later work.
 
 ### A new phone at noon
 

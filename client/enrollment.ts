@@ -1,16 +1,19 @@
 import { createIdentity } from "./identity.js";
+import type { Hpke } from "./revision.js";
 import type { createSession } from "./session.js";
 import { hasVault, storePending, unlockVault } from "./vault.js";
 import type { Argon2id, Grant } from "./vault.js";
+import type { createWriter } from "./writer.js";
 
 type Draft = Pick<Awaited<ReturnType<typeof createIdentity>>, "identity" | "approvalKey"> &
   { accountPart: string; contentPart: string };
 
-// One controller per session. A session is only required to activate, never to reopen offline.
-export function createEnrollment(session: ReturnType<typeof createSession>, argon: Argon2id) {
+// One controller per session. Reopening and staging can also work offline.
+export function createEnrollment(session: ReturnType<typeof createSession>, argon: Argon2id, hpke: Hpke) {
   const { origin } = session;
   const tabs = new BroadcastChannel("mood-observer:lock:" + origin);
-  let draft: Draft | undefined, active: Grant | undefined;
+  let draft: Draft | undefined;
+  let active: { grant: Grant; writer: ReturnType<typeof createWriter> } | undefined;
   let epoch = 0;
   function lock() {
     ++epoch;
@@ -26,6 +29,14 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
 
   function current(start: number, accountId: string) {
     if (start !== epoch || !session.allowsLocal(accountId)) throw Error("Enrollment locked");
+  }
+
+  // All personal writes enter here. Recheck the same unlock before each dispatch and local write.
+  function authorized(accountId: string) {
+    if (!active || active.grant.accountId !== accountId || !session.allowsLocal(accountId))
+      throw Error("Recording locked");
+    const start = epoch;
+    return { ...active, check: () => current(start, accountId) };
   }
 
   return {
@@ -79,9 +90,9 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const vault = await unlockVault(origin, accountId, passphrase, argon);
       current(start, accountId);
       if (vault.status !== "pending") throw Error("Already activated");
-      const grant = await vault.activate(session);
+      const activated = await vault.activate(session);
       current(start, accountId);
-      active = grant;
+      active = activated;
     },
     async unlock(accountId: string, passphrase: string) {
       lockTabs();
@@ -90,12 +101,24 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const vault = await unlockVault(origin, accountId, passphrase, argon);
       current(start, accountId);
       if (vault.status !== "active") throw Error("Finish activation online");
-      active = vault.grant;
+      active = vault;
     },
-    // All personal writes, including offline queueing, enter through this gate.
     save<T>(accountId: string, write: (grant: Grant) => T): T {
-      if (!active || active.accountId !== accountId || !session.allowsLocal(accountId)) throw Error("Recording locked");
-      return write(active);
+      return write(authorized(accountId).grant);
+    },
+    async stageRevision(accountId: string, intent: string, operation?: string) {
+      const { writer, check } = authorized(accountId);
+      return writer.stage(hpke, intent, check, operation);
+    },
+    async pendingRevisions(accountId: string) {
+      const { writer, check } = authorized(accountId);
+      const operations = await writer.pending();
+      check();
+      return operations;
+    },
+    async commitRevision(accountId: string, operation: string) {
+      const { writer, check } = authorized(accountId);
+      return writer.commit(hpke, session, operation, check);
     },
   };
 }
