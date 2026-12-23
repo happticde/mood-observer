@@ -3,9 +3,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
+import { matchKey } from "../../../client/identity.ts";
 import { startBrowserFixture } from "./browser.mjs";
 import { prepareEnrollment, checkEnrollment, checkMalformedSetups } from "./enrollment.mjs";
 import { checkIsolation } from "./isolation.mjs";
+import { deviceReset, rejectReset } from "./resets.mjs";
 import { checkRevisions } from "./revisions.mjs";
 
 const [database, builder, sdk, unlockBundle] = process.argv.slice(2);
@@ -112,6 +114,15 @@ function inspect(...additional) {
   }
 }
 
+// Compare all durable tables, including empty ones, without printing rows on failure.
+function durableData(name) {
+  return digest(sql(`SELECT format('SELECT %L, jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM mood.%I t',
+      tablename, tablename)
+    FROM pg_tables WHERE schemaname = 'mood'
+      AND tablename NOT IN ('sessions', 'revision_challenges', 'reset_challenges')
+    ORDER BY tablename \\gexec`, "mood_migration", name));
+}
+
 function restore(target = "restored") {
   // Restore durable data only. Neither sessions nor their unspent proofs may be revived.
   const live = `SELECT EXISTS (SELECT FROM mood.sessions), EXISTS (SELECT FROM mood.revision_challenges),
@@ -123,10 +134,25 @@ function restore(target = "restored") {
   docker(["exec", database, "createdb", "-h", "/tmp", "--owner=mood_migration", target]);
   sql(dump + "\n", "mood_migration", target);
   assert.equal(sql(live, "mood_migration", target), "f|f|f");
-  const credentials = name => digest(sql("SELECT to_jsonb(a) FROM mood.local_accounts a ORDER BY account_id",
-    "mood_migration", name));
-  assert.ok(credentials("first") === credentials(target), "Restored credentials or recovery verifiers changed");
+  assert.ok(durableData("first") === durableData(target), "Restored durable data changed");
   inspect(dump, sql(rows, "mood_migration", target));
+}
+
+async function checkRestoredService({ request, alice, bob, activated, pending }) {
+  // The first snapshot includes the retired writer, before recovery replaced its generation.
+  const copy = await start("restored", 8083);
+  const restoredSql = (query, user) => sql(query, user, "restored");
+  assert.equal((await request("/session", activated.handle)).status, 200);
+  assert.equal((await copy.request("/session", activated.handle)).status, 401);
+  const a = { ...alice, handle: await copy.login(alice) };
+  const b = { ...bob, handle: await copy.login(bob) };
+  assert.equal((await request("/session", b.handle)).status, 401);
+  const { root } = pending.enrollment;
+  const retired = { id: root[7], key: await matchKey(pending.approvalKey, root[10]) };
+  await rejectReset(copy.request, await deviceReset(copy.request, remember, root, retired));
+  await checkIsolation({ request: copy.request, sql: restoredSql, alice: a, bob: b,
+    invalid: activated.handle, retrySession: await copy.login(alice), phase: "after database restore" });
+  inspect(restoredSql(rows));
 }
 
 // Wait for the first service to queue before dispatching to the second.
@@ -186,6 +212,7 @@ try {
     const concurrent = await start("concurrent", 8082);
     await checkRevisions({ request, other, concurrent, race, sql, pending, activated, remember, restore, bob, restart,
       login: () => login(bob), raceBlocks: raceRow("device_access"), raceCode: raceRow("local_accounts") });
+    await checkRestoredService({ request, alice, bob, activated, pending });
     // Browser restarts leave issued handles behind. Isolate the subsequent session and rate limit checks.
     sql("DELETE FROM mood.sessions");
     await restart();
