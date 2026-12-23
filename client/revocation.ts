@@ -13,7 +13,7 @@ type Member = {
   id: string; full: boolean; service: string; approval: string; status: "confirmed" | "pending" | "revoked";
 };
 type State = { grants: string[][][]; changes: string[][]; confirmations: string[][] };
-type Verified = Awaited<ReturnType<typeof verifyChanges>>;
+export type Verified = Awaited<ReturnType<typeof verifyChanges>>;
 export type Recovery = { document: RecoveryDocument; enrollment: Enrollment };
 
 function requireProof(ok: boolean): asserts ok {
@@ -235,6 +235,27 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
     return next;
   }
 
+  async function syncState(fields?: string[], request?: string[]) {
+    const state = await confirm(await read());
+    permitted();
+    const target = fields?.[8];
+    const excluded = [...state.exclusions.revoked, ...state.exclusions.suspended];
+    requireProof(!excluded.includes(local) && (!target || !excluded.includes(target)) &&
+      !request?.slice(10, 14).some(point => ledger?.excludedKeys.includes(point)));
+    if (state.members.some(m => (m.id === local || m.id === target) && m.status === "revoked"))
+      throw Error("Device revoked. Sync stopped. Unsent edits stay on this device.");
+    if (fields?.[2] === "pair-copy") {
+      const grant = state.grants.find(([candidate]) => candidate[8] === target);
+      requireProof(!!grant && !!request && same(grant[0], request) && fields[9] === await hash(grant.at(-1)!));
+    }
+    if (fields?.[2] === "pair-approve" || fields?.[2] === "pair-config") {
+      // A new identifier must not recycle a removed enrollment's key in any role.
+      requireProof(!!request && !state.grants.some(([candidate]) =>
+        candidate[8] !== target && candidate.slice(10, 14).some(point => request.slice(10, 14).includes(point))));
+    }
+    return state;
+  }
+
   return {
     review: async () => display(await confirm(await read())),
     conflict: () => serialize(session.origin, account, async () => {
@@ -287,25 +308,9 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
       const next = await revoke(session, state, target, recovery ? "recovery" : local, key, guard, apply);
       return display(await confirm(next));
     },
+    syncState,
     async sync(fields?: string[], request?: string[]) {
-      const state = await confirm(await read());
-      permitted();
-      const target = fields?.[8];
-      const excluded = [...state.exclusions.revoked, ...state.exclusions.suspended];
-      requireProof(!excluded.includes(local) && (!target || !excluded.includes(target)) &&
-        !request?.slice(10, 14).some(point => ledger?.excludedKeys.includes(point)));
-      if (state.members.some(m => (m.id === local || m.id === target) && m.status === "revoked"))
-        throw Error("Device revoked. Sync stopped. Unsent edits stay on this device.");
-      if (fields?.[2] === "pair-copy") {
-        const grant = state.grants.find(([candidate]) => candidate[8] === target);
-        requireProof(!!grant && !!request && same(grant[0], request) && fields[9] === await hash(grant.at(-1)!));
-      }
-      if (fields?.[2] === "pair-approve" || fields?.[2] === "pair-config") {
-        // A new identifier must not recycle a removed enrollment's key in any role.
-        requireProof(!!request && !state.grants.some(([candidate]) =>
-          candidate[8] !== target && candidate.slice(10, 14).some(point => request.slice(10, 14).includes(point))));
-      }
-      return state.tips;
+      return (await syncState(fields, request)).tips;
     },
     async retirement() {
       const { members } = await read();

@@ -69,6 +69,8 @@ internal static class Pairing
                 case "pair-source":
                 case "pair-record":
                     return await Revision(connection, account, fields, cancellation);
+                case "pair-receipt":
+                    return await Receipt(connection, account, fields, cancellation);
                 case "pair-inspect":
                 case "pair-read":
                     break;
@@ -99,7 +101,7 @@ internal static class Pairing
         JsonSerializer.Deserialize<string[]>((byte[])data) ?? throw new InvalidOperationException("Missing evidence");
 
     // Load in a separate statement after taking the account lock so a retry sees the winner.
-    private static async Task<State?> Load(DbConnection connection, Guid account, byte[] session, string target,
+    internal static async Task<State?> Load(DbConnection connection, Guid account, byte[] session, string target,
         CancellationToken cancellation)
     {
         await using var read = connection.CreateCommand();
@@ -207,20 +209,36 @@ internal static class Pairing
         return await retry.ExecuteScalarAsync(cancellation) is true;
     }
 
+    // Let a re-enrolled device compare the digest of its retained attempt
+    // without disclosing any prior enrollment's record or key copy.
+    private static async Task<IResult> Receipt(DbConnection connection, Guid account, string[] fields,
+        CancellationToken cancellation)
+    {
+        await using var read = connection.CreateCommand();
+        read.CommandText = """
+            SELECT encode(receipt, 'hex') FROM mood.revisions
+            WHERE account_id = $1 AND history_id = $2 AND operation_id = $3
+            """;
+        Session.Bind(read, account, Convert.FromHexString(fields[5]), Convert.FromHexString(fields[9]));
+        string[][] result = await read.ExecuteScalarAsync(cancellation) is string receipt ? [[receipt]] : [];
+        return Results.Ok(new { result });
+    }
+
     private static async Task<IResult> Revision(DbConnection connection, Guid account, string[] fields,
         CancellationToken cancellation)
     {
         await using var read = connection.CreateCommand();
         read.CommandText = fields[2] == "pair-source" ? """
-            SELECT record, device FROM mood.revisions
+            SELECT record, coalesce(recipient, device) FROM mood.revisions
             WHERE account_id = $1 AND history_id = $2 AND operation_id = $3
+              AND convert_from(record, 'UTF8')::json ->> 6 = $4
             """ : """
             SELECT record FROM mood.revisions
             WHERE account_id = $1 AND history_id = $2 AND receipt = $3
               AND EXISTS (SELECT FROM mood.pairing_copies WHERE account_id = $1 AND receipt = $3 AND device_id = $4)
             """;
-        Session.Bind(read, account, Convert.FromHexString(fields[5]), Convert.FromHexString(fields[9]));
-        if (fields[2] == "pair-record") Session.Bind(read, fields[8]);
+        Session.Bind(read, account, Convert.FromHexString(fields[5]), Convert.FromHexString(fields[9]),
+            fields[2] == "pair-record" ? fields[8] : fields[6]);
         await using var row = await read.ExecuteReaderAsync(cancellation);
         if (!await row.ReadAsync(cancellation)) return Results.BadRequest();
         var result = new List<string[]> { Decode(row[0]) };

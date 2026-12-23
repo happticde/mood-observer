@@ -1,7 +1,7 @@
 import { check, encode, hash, prefix, same, signed, verifyRequest } from "./exchange.js";
 import { hex, privateJwk, unhex, verifyEnrollment } from "./identity.js";
 import type { ActiveIdentity, Identity } from "./identity.js";
-import { decryptVerified, verifyRecord, withRevisionKey } from "./revision.js";
+import { decryptVerified, verifyPeerRecord, verifyRecord, withPeerRevisionKey, withRevisionKey } from "./revision.js";
 import type { DeviceRevision, Hpke, RecoveryDocument, Revision } from "./revision.js";
 
 export type Configuration = {
@@ -89,11 +89,20 @@ export async function openConfiguration(hpke: Hpke, request: string[], recipient
 
 // Only the signed, encrypted observation's assigned day determines eligibility.
 // Withhold the key for unknown payloads, ambiguous encodings or invalid calendar dates.
-function eligible(intent: string, { grant, firstDay }: Delivery) {
+export function eligible(intent: string, { grant, firstDay }: Pick<Delivery, "grant" | "firstDay">) {
   const value: { day: string; calendar: string; observation: string } = parse(intent);
   check(exact(value, ["day", "calendar", "observation"]) && JSON.stringify(value) === intent &&
     day(value.day) && text(value.calendar) && text(value.observation));
-  return grant[2] !== "pair-approve" || value.day >= firstDay;
+  return grant[2] !== "pair-approve" || day(firstDay) && value.day >= firstDay;
+}
+
+// The first device retains the day it approved even after replacing the pairing.
+// Always apply the grant used to sign this edit, including after a later upgrade.
+export async function checkAuthor(record: string[], intent: string, chain: string[][], firstDay?: string) {
+  const approval = chain[1];
+  if (record[11] === await hash(approval))
+    check(!!firstDay && eligible(intent, { grant: approval, firstDay }));
+  else check(chain.length === 4 && record[11] === await hash(chain[3]));
 }
 
 async function copyHeader({ enrollment: { root }, request, grant, firstDay }: Delivery) {
@@ -105,25 +114,36 @@ async function copyHeader({ enrollment: { root }, request, grant, firstDay }: De
 }
 
 export async function deliverRevision(hpke: Hpke, delivery: Delivery, revision: DeviceRevision | Revision,
-    source: ActiveIdentity | RecoveryDocument) {
+    source: ActiveIdentity | RecoveryDocument, author?: { chain: string[][]; firstDay?: string }) {
   // Keep the eligibility decision and addressed key bound to the same scope across asynchronous opens.
   delivery = structuredClone(delivery);
   const header = await copyHeader(delivery);
   check("enrollment" in source || delivery.grant[2] === "pair-recover-full");
-  return withRevisionKey(hpke, delivery.enrollment, revision, source, async (intent, raw, receipt, signer) => {
+  async function wrap(intent: string, raw: Uint8Array<ArrayBuffer>, receipt: string, signer: CryptoKey) {
     if (!eligible(intent, delivery)) return null;
     const recipient = delivery.request[13];
     const fields = [...header, receipt, recipient];
     const { enc, wrapped } = await hpke.seal(unhex(recipient), raw, encode(fields), encode(fields.slice(0, 3)));
     check(enc.length === 65 && wrapped.length === 48);
     return signed(signer, [...fields, hex(enc), hex(wrapped)]);
-  });
+  }
+  if (author) {
+    check("enrollment" in source && same(source.enrollment.root, delivery.enrollment.root));
+    const { record, device: recipient } = revision;
+    return withPeerRevisionKey(hpke, source, { record, recipient }, author.chain, async (intent, ...args) => {
+      await checkAuthor(record, intent, author.chain, author.firstDay);
+      return wrap(intent, ...args);
+    });
+  }
+  return withRevisionKey(hpke, delivery.enrollment, revision, source, wrap);
 }
 
-export async function openDelivery(hpke: Hpke, delivery: Delivery, record: string[], copy: string[], recipientKey: string) {
+export async function openDelivery(hpke: Hpke, delivery: Delivery, record: string[], copy: string[], recipientKey: string,
+    author?: string[][]) {
   const { enrollment, request, grant } = delivery;
   const { writer } = await verifyEnrollment(enrollment);
-  const { receipt } = await verifyRecord(enrollment.root, writer, record[9], record);
+  const { receipt } = author ? await verifyPeerRecord(enrollment.root, author, record) :
+    await verifyRecord(enrollment.root, writer, record[9], record);
   const expected = [...await copyHeader(delivery), receipt, request[13]];
   check(Array.isArray(copy) && copy.length === 15 && copy.every(value => typeof value === "string") &&
     expected.every((field, i) => copy[i] === field) && /^04[a-f0-9]{128}$/.test(copy[12]) &&

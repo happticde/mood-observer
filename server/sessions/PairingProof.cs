@@ -82,6 +82,8 @@ internal static class PairingProof
         {
             case "pair-source":
                 return fields.Length == 10 && Hex(fields[9], 32) && Service(root[8]);
+            case "pair-receipt":
+                return fields.Length == 10 && Hex(fields[9], 32) && Service(request[10]);
             case "pair-record":
                 return fields.Length == 10 && Hex(fields[9], 64) && Service(request[10]);
             case "pair-copy":

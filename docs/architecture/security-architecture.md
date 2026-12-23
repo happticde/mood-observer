@@ -317,8 +317,8 @@ The writer endpoint returns neither. This checks access to available bytes.
 It cannot establish that the service kept every revision. The test publisher
 supplies the experimental HPKE adapter. A [maintained browser provider](protection-review.md#what-the-implementations-verified)
 and wire format review remain open. [Revocation](#permanent-device-removal)
-advances the signed state for this writer. Online recovery after total
-loss, edit resolution and synchronization require later work.
+advances the signed state for this writer. See [recovery after loss](#content-recovery-and-fresh-start)
+and [alternating writers](#alternating-writers-and-confirmed-import) for later changes.
 
 ### Limited pairing and a separate upgrade
 
@@ -378,9 +378,9 @@ sizes and receipt references. It cannot classify an observation by day.
 The [checks](../agents/dev-env.md#limited-pairing) simulate the independent
 screen comparison. The caller supplies the current configuration and
 source operation IDs. This slice handles synthetic creations, one pending
-delivery at a time and one paired reader per browser controller. The first device remains
-the only revision writer. Bulk discovery, a second writer, changes to
-configuration, completeness of the day and conflict handling remain open.
+delivery at a time and one paired reader per browser controller.
+[C2](#alternating-writers-and-confirmed-import) adds the return path for
+records from that device. Bulk delivery and configuration changes remain open.
 The [protocol](security-protocol.md#interrupted-enrollment) remains a proposal.
 
 ### A new phone at noon
@@ -818,10 +818,65 @@ first writers, a fixed calendar and the experimental encryption adapter.
 The static TypeScript screen exercises the offline boundary before the
 [SvelteKit application](decisions/001-clients.md). It reads the local
 log on unlock and after a save. It does not sign in or sync in the
-background. Test authenticated retries separately. Alternating writers,
-confirmed imports and calendar changes remain [C2 and C3](implementation-plan.md#c2).
+background. Test authenticated retries separately with the
+[enrollment controller](../../client/enrollment.ts).
 The browser can decline persistence. Eviction or clearing site data
 can remove the shell, keys and unsynced work together.
+
+## Alternating writers and confirmed import
+
+[C2](implementation-plan.md#c2) covers two browsers in one generation.
+After pairing, either browser can record offline. The signed-in, unlocked
+page calls [`syncBreaks`](../../client/sync.ts) in the foreground. Each
+client can finish its turn while the other browser is closed.
+
+- **First device to paired device.** Upload pending creations before undo
+  markers. Use the [verified pairing](#limited-pairing-and-a-separate-upgrade)
+  to deliver a key for each eligible revision. Check the current grant and
+  removals again before dispatch. Resume an interrupted copy first.
+- **Paired device to first device.** A paired writer signs its own
+  enrollment ID and the digest of the approval or upgrade used for the edit.
+  For these creations the digest occupies the field left empty by the first
+  writer. Alongside its own retry copy and the recovery copy, the writer
+  signs a separate key copy for the first enrollment. The service proof
+  covers all four arrays. [One insert](../../server/migrations/013_paired_revisions.sql)
+  keeps the existing uniqueness constraint on account, history and operation.
+  Both enrollments must be available. The [service](../../server/sessions/Revisions.cs)
+  requires a fresh proof from the first device for `POST /sync`. It returns
+  only paired records and their addressed copies for this generation.
+- **On receipt.** Check the author and signed state at the recorded revision.
+  The first device retains the approved day in its encrypted vault so it can
+  check delayed writes after an upgrade or removal. Keep historical writes
+  from before removal. Reject a later write or an unknown grant. The
+  [local log](../../client/offline.ts) rejects different edits under one ID.
+  An undo must reference a break on the same assigned day and calendar.
+  Apply new records in one transaction. Replays retain the undo.
+
+For a [returning phone](../product/user-journeys.md#find-a-revoked-phone),
+verify the removal, unlock and archive the previous vault, generate new
+keys and repeat pairing. The old encrypted queue stays separate. Declining
+import makes no request. On explicit confirmation, `importBreaks` checks
+the archived identity, instance, account, history and generation, the grant
+at capture and the replacement's verified day boundary. Skip edits made
+after a known removal and out-of-scope days before disclosing operation IDs.
+
+The new device signs a [receipt lookup](../../server/sessions/Pairing.cs)
+for each eligible operation missing locally. The relay learns which IDs
+the device checks. It returns an opaque digest or an empty result. A match
+to the retained attempt restores the local record without an upload.
+A mismatch stops the import. Re-encrypt missing edits under the new grant
+with their original IDs. Commit the new local records and pending attempts
+together. Repeating confirmation skips identical records already present.
+
+The [checks](../agents/dev-env.md#alternating-writers-and-confirmed-import)
+exercise the browser controller and a disposable service. This slice uses
+the experimental encryption provider and a single configured pairing at
+a time. It reads a full set of available copies. A relay can withhold data.
+General transfers across multiple surviving peers, calendar changes and
+provisional gaps belong to [C3](implementation-plan.md#c3). The recovery
+archive authenticates a paired author's grant and removal history. It
+lacks the original device's local day binding for an independent date
+check. Repeat on Android and review these limits before release.
 
 ## Recovery and continuity
 

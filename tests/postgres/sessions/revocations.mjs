@@ -78,7 +78,7 @@ export async function checkRevocations({ request, concurrent, raceBlocks, sql, l
   await expect();
   await retry(handle, queued, parent());
   assert.equal((await request("/device-access", delayed, { fields, challenge, proof })).status, 400);
-  await pairing.blockedReader(handle);
+  await pairing.blockedReader(handle, parent());
   assert.equal((await request("/revision-challenge", handle, { unblock: peer.id })).status, 400);
   await rejectReset(request, await deviceReset(request, remember, root, peer));
 
@@ -108,7 +108,7 @@ export async function checkRevocations({ request, concurrent, raceBlocks, sql, l
   await rejectReset(request, before);
   await rejectReset(request, await deviceReset(request, remember, root, writer));
   await rejectWriter(handle, parent());
-  await pairing.revokedWriter(handle);
+  await pairing.revokedWriter(handle, parent());
   await submit(await attempt("revoke", limited, writer));
   await submit(await attempt("retire", limited, limited)); // Last remaining enrollment.
   await submit(await attempt("confirm", limited, limited, { previous: tip(changes[0]) }));

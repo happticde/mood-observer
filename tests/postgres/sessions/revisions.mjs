@@ -18,20 +18,21 @@ const receipt = ({ record, device }) => [
 async function checkDatabase(sql, name, writers) {
   const rows = sql(`SELECT account_id, encode(history_id, 'hex'), encode(operation_id, 'hex'), encode(r.receipt, 'hex'),
       convert_from(record, 'UTF8'), convert_from(device, 'UTF8'), convert_from(recovery, 'UTF8'),
-      convert_from(root, 'UTF8'), encode(signature, 'hex'), encode(package, 'hex'), encode(proof, 'hex')
+      convert_from(root, 'UTF8'), encode(signature, 'hex'), encode(package, 'hex'), encode(proof, 'hex'),
+      convert_from(recipient, 'UTF8')
     FROM mood.revisions r JOIN mood.first_enrollments USING (account_id)`, "mood_migration", name).split("\n");
   assert.equal(rows.length, writers.length);
-  for (const { revision, enrollment, document, intent } of writers) {
+  for (const { revision, enrollment, document, intent, grant } of writers) {
     const { root, signature, package: sealed, proof } = enrollment;
     const operation = revision.record[9];
     const row = rows.find(value => value.startsWith([root[4], root[5], operation, ""].join("|")));
     const expected = [root[4], root[5], operation, receipt(revision)[0], json(revision.record),
-      json(revision.device), json(revision.recovery), json(root), signature, sealed, proof];
+      json(revision.device), json(revision.recovery), json(root), signature, sealed, proof, json(revision.recipient)];
     assert.ok(row === expected.join("|"), "Unexpected committed revision or enrollment");
     const [record, device, recovery, savedRoot, savedSignature, savedPackage, savedProof] = row.split("|").slice(4);
     const source = { root: JSON.parse(savedRoot), signature: savedSignature, package: savedPackage, proof: savedProof };
     const stored = { record: JSON.parse(record), device: JSON.parse(device), recovery: JSON.parse(recovery) };
-    assert.ok(await openRecovery(hpke, document, source, operation, stored) === intent, "Recovery mismatch");
+    assert.ok(await openRecovery(hpke, document, source, operation, stored, grant) === intent, "Recovery mismatch");
   }
 
   const [a, b] = writers.map(writer => writer.enrollment.root[4]);
@@ -143,6 +144,7 @@ export async function checkRevisions({ request, other, concurrent, race, raceBlo
   const authority = await recoveryAuthorization(pending.document, pending.enrollment);
   const pairing = await checkPairing({ request, other, sql, pending: { ...pending, authority, revision },
     activated, remember, login });
+  writers.push({ ...pending, ...pairing.stored });
   async function interruptWorker(change, handle = second, status = 400) {
     const queued = await prepareRevision(hpke, identity, randomBytes(16).toString("hex"), intent);
     const body = await signed(handle, queued);

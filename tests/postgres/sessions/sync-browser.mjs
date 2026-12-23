@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { retained } from "./revision-browser.mjs";
+
+const json = JSON.stringify;
+const call = (action, ...args) => `setup.${action}(...${json(args)})`;
+const pair = (action, ...args) => `pair.${action}(...${json(args)})`;
+const matches = (actual, expected) => json([...actual].sort()) === json([...expected].sort());
+
+// Keep two deliberate taps identical down to the millisecond. Restore the
+// clock before checking the next service challenge or membership change.
+async function tapAt(account, calendar, time) {
+  const Clock = Date;
+  window.Date = class extends Clock {
+    constructor(...args) { super(...(args.length ? args : [time])); }
+  };
+  try {
+    return await setup.recordBreak(account, calendar);
+  } finally {
+    window.Date = Clock;
+  }
+}
+
+export async function checkBrowserSync({ browser, applicant, sql, attempts, rows, local, lose, enroll,
+    connect, queue, scan, foreign, abortWrite }) {
+  function secret() {
+    const value = randomBytes(24).toString("hex");
+    local.push(value);
+    return value;
+  }
+  const time = Date.now(), hour = new Date(time).getUTCHours();
+  const calendar = { zone: hour < 6 || hour >= 18 ? "Pacific/Auckland" : "UTC", calendar: secret() };
+  const settings = { ...calendar, indicators: [], scoring: [], recommendations: [], settings: [] };
+  const phoneKey = secret(), replacement = secret();
+  const owner = await browser(async writer => {
+    const enrolled = await enroll(writer, "AlternatingDevices");
+    await writer("session.logout()");
+    return enrolled;
+  });
+  const { account, passphrase, recovery } = owner;
+  const phone = { ...owner, passphrase: phoneKey }, fresh = { ...owner, passphrase: replacement };
+  const sync = call("syncBreaks", account), pending = call("pendingRevisions", account);
+  const tap = call("recordBreak", account, calendar);
+  const at = time => `(${tapAt})(...${json([account, calendar, time])})`;
+  const uploads = () => attempts("/revisions");
+  const lookups = () => attempts("/pairing").map(row => JSON.parse(row.sent).fields)
+    .filter(fields => fields[2] === "pair-receipt" && fields[4] === account).map(fields => fields[9]);
+  function committed(expected) {
+    const ids = sql(`SELECT encode(operation_id,'hex') FROM mood.revisions WHERE account_id = '${account}'`);
+    assert.ok(matches(ids ? ids.split("\n") : [], expected), "Unexpected committed operations");
+  }
+
+  // Only the two comparison screens overlap. Re-enrollment gets a limited
+  // grant, so an earlier edit made with full access must remain archived.
+  async function configure(key, previous) {
+    return browser(writer => applicant(async reader => {
+      await connect(writer, owner);
+      await connect(reader, owner, false);
+      await reader(call("join", recovery.enrollment, key, ...(previous
+        ? [{ archivePrevious: true, previousPassphrase: previous }] : [])));
+      await reader(call("unlock", account, key));
+      await reader(`window.pair = setup.pairing(${json(account)}); void 0`);
+      await assert.rejects(reader(tap));
+      const request = await reader(pair("submit"));
+      const { offer, fingerprint } = await writer(pair("offer", request, settings));
+      const displayed = await reader(pair("compare", offer));
+      await writer(pair("confirm", await reader(pair("answer", fingerprint)), displayed));
+      await writer(pair("approve", passphrase));
+      await writer(pair("configure"));
+      await writer(pair("refresh"));
+      assert.equal((await reader(pair("refresh"))).access, "limited");
+      if (!previous) {
+        await reader(pair("requestFull", key));
+        await writer(pair("upgrade", request[8], passphrase));
+        // Close before fetching the upgrade. The next foreground sync must refresh the grant.
+      }
+      await reader("session.logout()");
+      await writer("session.logout()");
+      return request[8];
+    }));
+  }
+
+  async function visit(device, run) {
+    const launch = device === owner ? browser : applicant;
+    assert.equal(sql(`SELECT count(*) FROM mood.sessions WHERE account_id = '${account}'`), "0");
+    return launch(async (screen, offline, page) => {
+      if (await screen("'SyncManager' in window")) {
+        await page("Browser.setPermission", { origin: await screen("location.origin"),
+          permission: { name: "background-sync" }, setting: "denied" });
+        assert.equal(await screen('navigator.permissions.query({name:"background-sync"}).then(p => p.state)'), "denied");
+      }
+      assert.equal(await screen("navigator.serviceWorker.getRegistrations().then(all => all.length)"), 0);
+      await connect(screen, device);
+      const result = await run(screen, offline);
+      await screen("session.logout()");
+      return result;
+    });
+  }
+
+  async function lost(screen, edits, active) {
+    const before = uploads().length;
+    lose("/revisions");
+    await assert.rejects(screen(sync));
+    const sent = uploads().at(-1);
+    assert.ok(uploads().length === before + 1 && sent.status === 200 && edits.includes(JSON.parse(sent.sent).record[9]));
+    assert.ok(matches(await screen(pending), edits));
+    const view = await screen(call("localBreaks", account));
+    assert.ok(view.pending === edits.length && matches(view.active.map(item => item.operation), active));
+  }
+
+  async function reconnect(screen, offline, operations, active) {
+    for (let retry = 0; retry < 2; ++retry) {
+      await offline(true);
+      await offline(false);
+      const view = await screen(sync);
+      assert.ok(view.pending === 0 && matches(view.operations, operations) &&
+        matches(view.active.map(item => item.operation), active), "Unexpected synchronized view");
+      committed(operations);
+    }
+  }
+
+  const revoked = await configure(phoneKey);
+  const taps = await visit(owner, async (writer, offline) => {
+    await offline(true);
+    const taps = [await writer(at(time)), await writer(at(time))];
+    const { active } = await writer(call("localBreaks", account));
+    assert.ok(taps[0] !== taps[1] && active.length === 2 && active[0].intent === active[1].intent);
+    await offline(false);
+    await lost(writer, taps, taps);
+    return taps;
+  });
+  await visit(owner, (writer, offline) => reconnect(writer, offline, taps, taps));
+  const [undo, added] = await visit(phone, async (reader, offline) => {
+    await reconnect(reader, offline, taps, taps);
+    await offline(true);
+    const undo = await reader(call("undoBreak", account, taps[0]));
+    const added = await reader(tap);
+    await offline(false);
+    await lost(reader, [undo, added], [taps[1], added]);
+    return [undo, added];
+  });
+  const operations = [...taps, undo, added], active = [taps[1], added];
+  for (const device of [phone, owner])
+    await visit(device, (screen, offline) => reconnect(screen, offline, operations, active));
+  console.log("Alternating foreground uploads, two lost replies, identical taps and replay after targeted undo passed.");
+
+  // Do not fetch the lost receipt or share its record again before import.
+  const { acknowledged, missing, archived } = await visit(phone, async (reader, offline) => {
+    const acknowledged = await reader(tap);
+    await lost(reader, [acknowledged], [...active, acknowledged]);
+    await offline(true);
+    const missing = await reader(tap);
+    const earlier = await reader(at(time - 86400000));
+    assert.ok(matches(await reader(pending), [acknowledged, missing, earlier]));
+    const archived = await reader(queue(account));
+    rows.push(json(archived));
+    await offline(false);
+    return { acknowledged, missing, archived };
+  });
+  committed([...operations, acknowledged]);
+  await visit(owner, writer => writer(call("revoke", account, revoked, passphrase)));
+  const before = uploads().length;
+  const retainedAfterRemoval = await visit(phone, async reader => {
+    await reader(call("revocations", account));
+    await assert.rejects(reader(sync));
+    assert.ok(json(await reader(queue(account))) === json(archived));
+    // Local work is still possible, but a known removal cannot authorize a new import.
+    await reader(tap);
+    const retained = await reader(queue(account));
+    assert.equal(retained.length, archived.length + 1);
+    return retained;
+  });
+  const current = await configure(replacement, phoneKey);
+  assert.ok(current !== revoked);
+  const confirm = call("importBreaks", account, phoneKey, true);
+  await visit(fresh, async reader => {
+    await assert.rejects(reader(at(time - 86400000)));
+    const requests = attempts("/pairing").length;
+    assert.equal(await reader(call("importBreaks", account, phoneKey, false)), 0);
+    assert.equal(attempts("/pairing").length, requests);
+    await assert.rejects(reader(call("importBreaks", foreign, phoneKey, true)));
+    await assert.rejects(reader(call("importBreaks", account, replacement, true)));
+    await reader(`window.sendPair = session.pair;
+      session.pair = async (id, fields, ...args) => {
+        const result = await sendPair(id, fields, ...args);
+        return fields[2] === "pair-receipt" ? [["0".repeat(64)]] : result;
+      }; void 0`);
+    await assert.rejects(reader(confirm));
+    await reader("session.pair = sendPair; void 0");
+    assert.ok(lookups().length > 0);
+    assert.ok(await reader(`(${abortWrite})("add", () => ${confirm})`));
+    assert.equal((await reader(pending)).length, 0);
+    assert.equal((await reader(call("localBreaks", account))).active.length, 0);
+    assert.equal(await reader(confirm), 1);
+    const view = await reader(call("localBreaks", account));
+    assert.ok(view.pending === 1 && matches(view.active.map(item => item.operation), [acknowledged, missing]));
+    assert.ok(matches(await reader(pending), [missing]));
+  });
+  await visit(fresh, async reader => {
+    assert.equal(await reader(confirm), 0);
+    assert.ok(matches(await reader(pending), [missing]));
+    assert.equal(uploads().length, before);
+    await reader(sync);
+    const { record } = JSON.parse(uploads().at(-1).sent);
+    assert.ok(uploads().length === before + 1 && record[7] === current && record[9] === missing);
+    assert.equal(await reader(confirm), 0);
+    const records = await reader(`(${retained})("records")`);
+    rows.push(json(records));
+    assert.ok(matches(records.filter(([key]) => key[5] === current).map(([key]) => key.at(-1)),
+      [acknowledged, missing]));
+    assert.ok(json(await reader(queue(account))) === json(retainedAfterRemoval));
+  });
+  for (const device of [owner, fresh])
+    await visit(device, (screen, offline) =>
+      reconnect(screen, offline, [...operations, acknowledged, missing], [...active, acknowledged, missing]));
+  assert.equal(uploads().length, before + 1);
+  assert.ok(matches(new Set(lookups()), [acknowledged, missing]));
+  scan();
+  sql(`DELETE FROM mood.local_accounts WHERE account_id = '${account}'`);
+  console.log("Revoked queue, fresh limited enrollment, declined and repeated import of only the missing edit passed.");
+}

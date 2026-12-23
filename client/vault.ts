@@ -1,4 +1,4 @@
-import { coverage, covers, dispatch, parseCoverage, pendingKey, review, serialize } from "./conflicts.js";
+import { coverage, covers, dispatch, merge, parseCoverage, pendingKey, review, serialize } from "./conflicts.js";
 import type { Coverage, Ledger } from "./conflicts.js";
 import { transaction } from "./storage.js";
 import { hex, matchKey, sign, unhex, verifyActiveIdentity, verifyIdentity } from "./identity.js";
@@ -7,10 +7,12 @@ import type { Applicant, Enrollment } from "./exchange.js";
 import { pairing } from "./pairing.js";
 import type { PairState } from "./pairing.js";
 import type { Hpke, RecoveryDocument } from "./revision.js";
-import { revocations } from "./revocation.js";
+import { revocations, verifyChanges } from "./revocation.js";
 import type { ActiveIdentity, Identity } from "./identity.js";
 import type { createSession } from "./session.js";
 import { createWriter } from "./writer.js";
+import { foreground } from "./sync.js";
+import type { Edit } from "./offline.js";
 import { changeAccess } from "./device-access.js";
 import type { AccessChange } from "./device-access.js";
 import type { Transition } from "./recovery.js";
@@ -42,6 +44,8 @@ type Restore = { transition: Transition; cursor: string; completed: boolean; rem
 type LocalState = {
   rotating?: boolean; ledger?: Ledger; pairing?: PairState; tip?: string; retiring?: string[]; restore?: Restore;
   excludedKeys?: string[];
+  importFrom?: string[];
+  boundaries?: Record<string, string>;
 };
 type Setup = ({ status: "pending"; identity: Identity } | Device) & LocalState;
 type Snapshot = Setup & { approval: Approval };
@@ -196,6 +200,32 @@ function attempts(row: Row, key: CryptoKey) {
         return operation;
       });
     },
+    async merge(edits: (Edit & { data?: string })[], current: () => void, signal: AbortSignal) {
+      if (!edits.length) return;
+      const batch: { id: string[]; record: string; attempt?: string }[] = [];
+      for (const { operation, intent, data } of edits) {
+        const id = [...row.scope, operation], bytes = utf8.encode(intent);
+        const record = await seal(key, id, "record", bytes).finally(() => bytes.fill(0));
+        if (record.length > 4096) throw Error("Invalid record");
+        const attempt = data && await seal(key, id, "attempt", utf8.encode(data));
+        batch.push({ id, record, attempt });
+      }
+      current();
+      await transaction(true, tx => {
+        const read = tx.objectStore("vaults").get([row.scope[0], row.scope[2]]);
+        read.onsuccess = () => {
+          try {
+            current();
+            if (!unchanged(read.result, row)) return tx.abort();
+            for (const { id, record, attempt } of batch) {
+              tx.objectStore("records").add(record, id);
+              if (attempt) tx.objectStore("attempts").add(attempt, id);
+            }
+          } catch { tx.abort(); }
+        };
+        return read;
+      }, signal);
+    },
     async retain(operation: string, data: string, current: () => void,
         local?: { intent: string; signal: AbortSignal }) {
       const sealed = await seal(key, [...row.scope, operation], "attempt", utf8.encode(data));
@@ -258,9 +288,10 @@ export async function storePending(origin: string, identity: Identity, approvalK
 }
 
 export async function storeApplicant(origin: string, enrollment: Enrollment,
-    passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row, tip?: string, ledger?: Ledger) {
+    passphrase: string, argon: Argon2id, checkCurrent: () => void, previous?: Row, tip?: string, ledger?: Ledger,
+    importFrom?: string[]) {
   const { identity, approvalKey } = await newApplicant(enrollment);
-  await storeDevice(origin, { status: "applicant", identity, tip, ledger }, approvalKey, passphrase,
+  await storeDevice(origin, { status: "applicant", identity, tip, ledger, importFrom }, approvalKey, passphrase,
     argon, checkCurrent, previous);
 }
 
@@ -433,13 +464,30 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
         recovery.put(next, id);
       });
     },
-    async rejoin(enrollment: Enrollment, passphrase: string) {
+    async rejoin(enrollment: Enrollment, passphrase: string, session: ReturnType<typeof createSession>,
+        previousPassphrase?: string) {
       const old = await transact(origin, accountId);
       const { root } = enrollment;
-      if (!old || await conflict() || !same(old.scope.slice(0, 3), [origin, root[3], root[4]]) || old.scope[4] === root[6])
-        throw Error("Expected an invitation for a new generation");
+      if (!old || await conflict() || !same(old.scope.slice(0, 3), [origin, root[3], root[4]]))
+        throw Error("Expected the previous account");
+      const change: LocalState = {};
+      if (old.scope[4] === root[6]) {
+        if (!previousPassphrase) throw Error("Unlock the previous device");
+        const { saved } = await unlockSnapshot(origin, accountId, previousPassphrase, argon, old);
+        if (saved.status !== "applicant" || !saved.pairing?.active || saved.retiring ||
+            !same(saved.identity.enrollment.root, root)) throw Error("Wrong previous enrollment");
+        current();
+        const state = await verifyChanges(root, await session.revocations(accountId, undefined, await hash(root)),
+          saved.tip);
+        const ledger = await merge(saved.ledger, state, root);
+        if (review(ledger).restricted || !ledger.revoked.includes(old.scope[5]) ||
+            ledger.revoked.includes(root[7]) || old.recoveryTip && !state.tips.includes(old.recoveryTip))
+          throw Error("Verify revocation before pairing again");
+        Object.assign(change, { tip: state.tip, ledger, importFrom: old.scope });
+      }
       const { identity, approvalKey } = await newApplicant(enrollment);
-      const next = await prepareDevice(origin, { status: "applicant", identity }, approvalKey, passphrase, argon);
+      const next = await prepareDevice(origin, { status: "applicant", identity, ...change }, approvalKey, passphrase, argon);
+      if (change.tip) next.observedTip = change.tip;
       await update(old, false, (vaults, recovery) => {
         recovery.add(old, old.scope);
         vaults.put(next, id);
@@ -512,6 +560,13 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
 export async function unlockVault(origin: string, accountId: string, passphrase: string, argon: Argon2id) {
   const { row, saved, key } = await unlockSnapshot(origin, accountId, passphrase, argon, await transact(origin, accountId));
   if (saved.status === "pending" && saved.restore) throw Error("Finish recovery online");
+  // An older vault may already know a removal while still holding the pairing.
+  // Keep the approval day for delayed, pre-removal writes before replacing it.
+  if (saved.status === "active" && saved.pairing?.approval && saved.pairing.snapshot) {
+    const { approval, request, snapshot } = saved.pairing;
+    saved.boundaries = { ...saved.boundaries, [await hash(approval)]: snapshot.firstDay };
+    if (saved.ledger?.revoked.includes(request[8])) saved.pairing = undefined;
+  }
   const { scope } = row;
   const grant: Grant = Object.freeze({ instanceId: scope[1], accountId, history: scope[3],
     generation: scope[4], enrollment: scope[5], access: "full" });
@@ -586,31 +641,77 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
         }
         async function pin(tip: string | undefined, ledger: Ledger) {
           const resolved = ledger.covered.length > (device.ledger?.covered.length ?? 0);
-          if (!resolved && !review(ledger).restricted) return persist({ tip, ledger });
+          const removed = device.status === "active" && device.pairing && ledger.revoked.includes(device.pairing.request[8]);
+          if (!removed && !resolved && !review(ledger).restricted) return persist({ tip, ledger });
           const pairing = invalidate([...ledger.revoked, ...ledger.suspended]);
-          await persist({ tip, ledger, pairing, rotating: device.status === "active" && (resolved || device.rotating) });
+          await persist({ tip, ledger, pairing, rotating: resolved || device.rotating });
         }
         const membership = revocations(identity, session, approvalKey, guard, () => device.tip,
           pin, latest.recoveryTip, device.ledger, interrupted);
-        async function sync(fields?: string[], request?: string[]): Promise<string[]> {
+        function writer() {
+          available();
+          return createWriter(identity, attempts(latest, key), device.tip, device.pairing);
+        }
+        async function sync(fields?: string[], request?: string[]) {
           if (request?.slice(10, 14).some(point => device.excludedKeys?.includes(point)))
             throw Error("Pair again with fresh device keys");
-          const tips = await membership.sync(fields, request);
-          if (device.rotating && device.status === "active") {
+          const state = await membership.syncState(fields, request);
+          const { tips } = state;
+          if (!fields && device.status === "applicant") {
+            const chain = state.grants.find(([candidate]) => same(candidate, device.identity.request));
+            const grant = device.pairing?.fullGrant ?? device.pairing?.approval;
+            if (!chain || !grant || !same(chain.at(-1)!, grant) || state.members[0].status === "revoked")
+              throw Error("Verify the current pairing before syncing");
+          }
+          if (device.rotating) {
             await serialize(origin, accountId, async () => {
               await guard(tips);
               if (!device.rotating || latest.conflict || !device.ledger) throw Error("Review device changes");
               // Only local attempts may originate on a covered sibling.
               // Server receipts must still belong to the live linear history.
-              const writer = createWriter(device.identity, attempts(latest, key), device.tip);
-              await writer.recheck(hpke, current, device.ledger.seen, tips.at(-1)!);
+              await writer().recheck(hpke, current, device.ledger.seen, tips.at(-1)!);
               await persist({ rotating: false });
             });
           }
-          return tips;
+          return state;
         }
-        const { invalidate, ...controller } = pairing(identity, session, hpke, available, approvalKey, device.pairing,
-          pairing => persist({ pairing }), sync, guard);
+        const boundary = async (approval: string[]) => device.boundaries?.[await hash(approval)];
+        async function savePair(pairing: PairState) {
+          if (device.status !== "active" || !pairing.approval || !pairing.snapshot) return persist({ pairing });
+          const boundaries = { ...device.boundaries, [await hash(pairing.approval)]: pairing.snapshot.firstDay };
+          await persist({ pairing, boundaries });
+        }
+        const { invalidate, share, receiveAll, receipt, ...controller } = pairing(identity, session, hpke, available,
+          approvalKey, device.pairing, savePair, sync, guard, boundary);
+        async function archive(secret: string) {
+          const from = device.importFrom;
+          if (!from || !same(from.slice(0, 5), scope.slice(0, 5)) || from[5] === scope[5])
+            throw Error("No earlier device in this history");
+          const previous = await transaction(false, tx => tx.objectStore("recovery").get(from));
+          const old = await unlockSnapshot(origin, accountId, secret, argon, previous);
+          if (!same(old.row.scope, from) || old.saved.status !== "applicant" || !old.saved.pairing?.active)
+            throw Error("Invalid archived enrollment");
+          await guard();
+          let ids: IDBRequest<IDBValidKey[]>;
+          const sealed = await transaction(false, tx => {
+            const store = tx.objectStore("attempts");
+            ids = store.getAllKeys(queue(from));
+            return store.getAll(queue(from));
+          });
+          const attempts = [];
+          for (const [index, value] of sealed.entries()) {
+            const id = ids!.result[index];
+            if (!Array.isArray(id) || id.length !== from.length + 1 || typeof value !== "string" ||
+                value.length > 280000) throw Error("Invalid archived attempt");
+            const operation = id.at(-1);
+            if (typeof operation !== "string" || !/^[0-9a-f]{32}$/.test(operation)) throw Error("Invalid operation");
+            const bytes = await open(old.key, [...from, operation], "attempt", value);
+            attempts.push({ operation, data: new TextDecoder().decode(bytes) });
+            bytes.fill(0);
+          }
+          await guard();
+          return { identity: old.saved.identity, pairing: old.saved.pairing, attempts };
+        }
         const changes = { ...membership, sync };
         const authorized = () => {
           available();
@@ -675,7 +776,8 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
             if (latest.conflict || await interrupted()) throw Error("Resolve device changes first");
             await controller.canReplace();
             await approvalKey(secret);
-            await storeApplicant(origin, identity.enrollment, secret, argon, current, latest, device.tip, device.ledger);
+            await storeApplicant(origin, identity.enrollment, secret, argon, current, latest, device.tip,
+              device.ledger, device.importFrom);
           },
           grant: authorized,
           async restoredRevision(operation: string) {
@@ -694,11 +796,9 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
               data.fill(0);
             }
           },
-          writer() {
-            available();
-            if (device.status !== "active") throw Error("First writer required");
-            return createWriter(device.identity, attempts(latest, key), device.tip);
-          },
+          writer,
+          ...foreground({ session, hpke, identity, pair: { share, receiveAll, receipt, refresh: controller.refresh },
+            pairingState: () => device.pairing, writer, sync, guard, current, boundary, archive }),
         };
       },
     };
