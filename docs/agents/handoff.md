@@ -1,10 +1,12 @@
 # Mood Observer handoff
 
 **Next session · v0.1.0.** Check the merge and acceptance criteria for
-[interrupted history delivery](https://github.com/happticde/mood-observer/issues/36).
-Then repeat [final acceptance](https://github.com/happticde/mood-observer/issues/2)
-on one merged candidate. Include [recovered breaks](dev-env.md#content-recovery-and-fresh-start),
-[changed history](dev-env.md#calendar-and-delayed-delivery) and
+[peer sync after first-device removal](https://github.com/happticde/mood-observer/issues/39).
+Check the board for the next blocker in
+[final acceptance](https://github.com/happticde/mood-observer/issues/2).
+Repeat acceptance on one merged candidate. Include
+[recovered breaks](dev-env.md#content-recovery-and-fresh-start),
+[scoped peer delivery](dev-env.md#calendar-and-delayed-delivery) and
 [authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore).
 Keep independent security review and deployed desktop and Android evidence
 linked to that revision. Leave publication and closing the milestone to the owner.

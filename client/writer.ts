@@ -20,24 +20,27 @@ export function writeAccess(state?: PairState) {
 }
 
 export async function readAttempt(hpke: Hpke, identity: ActiveIdentity | Applicant, operation: string,
-    data: string, access?: ReturnType<typeof writeAccess>) {
+    data: string, access?: ReturnType<typeof writeAccess>, rootRemoved = false) {
   const { digest, revision }: { digest: string; revision: Revision } = JSON.parse(data);
-  if (digest !== await verifyAttempt(identity, operation, revision)) throw Error("Unexpected attempt");
+  // An older queued attempt may still contain a signed copy for the removed device.
+  const withoutRoot = rootRemoved && !Object.hasOwn(revision, "recipient");
+  if (digest !== await verifyAttempt(identity, operation, revision, withoutRoot)) throw Error("Unexpected attempt");
   const intent = await openDevice(hpke, identity, operation, [digest, revision.record, revision.device]);
   checkParent(revision.record, intent);
   if (access) await checkAuthor(revision.record, intent, access.chain, access.firstDay);
   return { operation, digest, revision, intent };
 }
 
-export function createWriter(identity: ActiveIdentity | Applicant, attempts: Attempts, tip?: string, state?: PairState) {
+export function createWriter(identity: ActiveIdentity | Applicant, attempts: Attempts, tip?: string, state?: PairState,
+    rootRemoved = false) {
   const accountId = identity.enrollment.root[4];
   const access = "request" in identity ? writeAccess(state) : undefined;
 
   async function encrypt(hpke: Hpke, { operation, intent }: Edit, latest = tip) {
     if (access && !eligible(intent, access)) throw Error("Outside the verified history grant");
     const revision = await prepareRevision(hpke, identity, operation, intent, latest, access?.grant,
-      mutation(intent, operation).target);
-    const digest = await verifyAttempt(identity, operation, revision);
+      mutation(intent, operation).target, rootRemoved);
+    const digest = await verifyAttempt(identity, operation, revision, rootRemoved);
     return { data: JSON.stringify({ digest, revision }), revision };
   }
 
@@ -45,11 +48,12 @@ export function createWriter(identity: ActiveIdentity | Applicant, attempts: Att
     if (typeof operation !== "string" || !/^[0-9a-f]{32}$/.test(operation)) throw Error("Invalid operation");
     if (tip && tip !== latest) throw Error("Membership changed");
     const pending = await attempts.load(operation, current);
-    const edit = await readAttempt(hpke, identity, operation, pending.data, access);
+    const edit = await readAttempt(hpke, identity, operation, pending.data, access, rootRemoved);
     const { revision, intent: intended } = edit;
     if (!origins.includes(revision.record[8])) throw Error("Unknown attempt state");
     const legacy = revision.record[10].length === 32 && mutation(intended, operation).target;
-    if (legacy || revision.record[8] !== latest || access && revision.record[11] !== await hash(access.grant)) {
+    if (legacy || revision.record[8] !== latest || (rootRemoved && revision.recipient) ||
+        access && revision.record[11] !== await hash(access.grant)) {
       // The relay may already hold every byte of the old attempt, including a reader's copy.
       const next = await encrypt(hpke, edit, latest);
       await pending.replace(next.data);
@@ -90,7 +94,7 @@ export function createWriter(identity: ActiveIdentity | Applicant, attempts: Att
       current();
       const challenge = await session.challenge(accountId);
       current();
-      const proof = await proveRevision(identity, revision, challenge);
+      const proof = await proveRevision(identity, revision, challenge, rootRemoved);
       const receipt = await dispatch(session.origin, accountId, async () => {
         await pending.check();
         current();

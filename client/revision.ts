@@ -84,7 +84,7 @@ export async function grantDigest(root: string[], request?: string[], grant?: st
 }
 
 export async function prepareRevision(hpke: Hpke, identity: Author, operation: string,
-    intent: string, tip?: string, grant?: string[], parent?: string): Promise<Revision> {
+    intent: string, tip?: string, grant?: string[], parent?: string, rootRemoved = false): Promise<Revision> {
   check(validId(operation) && typeof intent === "string" && intent.length > 0 && intent.length <= 65536 &&
     !/[\ud800-\udfff]/u.test(intent));
   const { recordKey, request } = await localAuthor(identity);
@@ -114,7 +114,7 @@ export async function prepareRevision(hpke: Hpke, identity: Author, operation: s
     }
     const device = await copy("device-copy"), recovery = await copy("recovery-copy");
     check(device[11] !== recovery[11]);
-    if (request) {
+    if (request && !rootRemoved) {
       const recipient = await copy("root-copy");
       check(recipient[11] !== device[11] && recipient[11] !== recovery[11]);
       return { record, device, recovery, recipient };
@@ -127,12 +127,12 @@ export async function prepareRevision(hpke: Hpke, identity: Author, operation: s
 }
 
 // A retry signs a fresh challenge over all prepared arrays in their original order.
-export async function proveRevision(identity: Author, revision: Revision, challenge: string) {
+export async function proveRevision(identity: Author, revision: Revision, challenge: string, rootRemoved = false) {
   check(typeof challenge === "string" && /^[0-9a-f]{64}$/.test(challenge));
   const { serviceKey, request } = await localAuthor(identity);
   const header = await headers(identity.enrollment.root, revision.record[8], request);
   const arrays = [revision.record, revision.device, revision.recovery];
-  check(!!request === !!revision.recipient);
+  check((!!request && !rootRemoved) === !!revision.recipient);
   if (revision.recipient) arrays.push(revision.recipient);
   return sign(serviceKey, encode(header.commit(challenge, await digest(encode(arrays)))));
 }
@@ -178,7 +178,7 @@ export function beforeRemoval(root: string[], state: { tips: string[]; changes: 
   const writer = record[7];
   for (const change of state.changes.slice(0, index)) {
     const removed = change[2] === "resolve" ? [...change[12].split(","), ...change[13].split(",")] : [change[8]];
-    if (removed.includes(writer) || removed.includes(root[7])) return false;
+    if (removed.includes(writer)) return false;
   }
   return true;
 }
@@ -224,10 +224,10 @@ async function verifyBoth(root: string[], writer: CryptoKey, operation: string, 
   return verifyCopies(revision, verified);
 }
 
-export async function verifyAttempt(identity: Author, operation: string, revision: Revision) {
+export async function verifyAttempt(identity: Author, operation: string, revision: Revision, rootRemoved = false) {
   const { writer, request } = await localAuthor(identity);
   const verified = await verifyRecord(identity.enrollment.root, writer, operation, revision.record, request);
-  return verifyCopies(revision, verified, !!request);
+  return verifyCopies(revision, verified, !!request && !rootRemoved);
 }
 
 // Both original and subsequent copies end with the recipient, encapsulation,

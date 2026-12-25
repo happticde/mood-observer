@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createIdentity, matchKey } from "../../client/identity.ts";
 import * as hpke from "../interop/web/hpke.mjs";
-import { exchange, prepareRevision, proveRevision, verifyAttempt, openDevice, openRecovery, recovery,
+import { exchange, prepareRevision, proveRevision, verifyAttempt, openDevice, openRecovery, recovery, writer as queue,
   withPeerRevisionKey } from "./revision-client.mjs";
 
 await hpke.checkSchedule();
@@ -140,8 +140,8 @@ console.log("Paired signatures, independent key copies, commit proof and histori
 const initial = await hash(root);
 const removal = [...await signed(approver, ["mood-observer", "1", "revoke", ...root.slice(3, 7), initial,
   request[8], root[7], initial, String(Date.now()), nonce()]), ""];
-async function preview({ record, device, recovery: copy }, chain = upgraded) {
-  const state = { grants: [chain], changes: [removal], confirmations: [] };
+async function preview({ record, device, recovery: copy }, chain = upgraded, change = removal) {
+  const state = { grants: [chain], changes: [change], confirmations: [] };
   const session = {
     recoveryState: async () => ({ enrollment, state, archives: [], transition: null }),
     challenge: async () => nonce(),
@@ -156,3 +156,42 @@ await assert.rejects(preview(upgradedWrite, approval));
 await assert.rejects(preview({ ...paired, recovery: upgradedWrite.recovery }));
 await assert.rejects(preview(await write(full, await hash(removal))));
 console.log("Paired recovery retained earlier writes and rejected a post-removal revision.");
+
+// Keep both an offline edit and an attempt staged by the old client after
+// removal. Neither may send a copy to the former first device on retry.
+const removeFirst = [...await signed(await matchKey(upgradeKey, request[12]),
+  ["mood-observer", "1", "revoke", ...root.slice(3, 7), initial, root[7], request[8], initial,
+    String(Date.now()), nonce()]), ""];
+const tip = await hash(removeFirst);
+const edit = JSON.stringify({ day: "2031-06-07", calendar: "zone-1", observation: "test" });
+const state = { request, approval: limited, fullRequest, fullGrant: full, configuration: offer,
+  active: { firstDay: "2031-06-07" } };
+for (const previous of [initial, tip]) {
+  const original = await prepareRevision(hpke, peer, operation, edit, previous, full);
+  let data = JSON.stringify({ revision: original, digest: digest(original.record) });
+  const attempts = {
+    pending: async () => [operation],
+    load: async () => ({ data, replace: value => { data = value; } }),
+  };
+  const current = queue.createWriter(peer, attempts, tip, state, true);
+  await current.recheck(hpke, () => {}, [initial, tip], tip);
+  const { revision } = JSON.parse(data);
+  const { record, device, recovery: copy } = revision;
+  assert.ok(record[8] === tip && record[9] === operation && record[13] !== original.record[13]);
+  assert.ok(!Object.hasOwn(revision, "recipient"));
+  assert.ok(await verifyAttempt(peer, operation, revision, true) === digest(record));
+  assert.ok(await openDevice(hpke, peer, operation, [digest(record), record, device]) === edit);
+  await assert.rejects(verifyAttempt(peer, operation, original, true));
+  await assert.rejects(proveRevision(peer, original, nonce(), true));
+  await assert.rejects(proveRevision(peer, revision, nonce()));
+  const challenge = nonce(), proof = await proveRevision(peer, revision, challenge, true);
+  assert.ok(await exchange.verifies(request[10],
+    [...record.slice(0, 9).with(2, "commit"), challenge, await hash([record, device, copy])], proof));
+  assert.equal((await preview(revision, upgraded, removeFirst)).available, 1);
+  const saved = data;
+  await current.recheck(hpke, () => {}, [initial, tip], tip);
+  assert.ok(data === saved);
+}
+assert.equal((await preview(upgradedWrite, upgraded, removeFirst)).available, 1);
+await assert.rejects(preview(await prepareRevision(hpke, active, operation, intent, tip), upgraded, removeFirst));
+console.log("Peer retries rotated without a first-device copy and recovery checked the actual author.");

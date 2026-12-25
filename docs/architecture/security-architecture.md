@@ -604,8 +604,9 @@ stay intact. Physical erasure of old copies cannot be guaranteed.
 The [tests](../agents/dev-env.md#permanent-device-removal) demonstrate
 the [withholding risk](decisions/007-device-revocation.md#accepted-risk-of-a-withheld-revocation).
 An unaware device can continue to expose edits indefinitely. A lost
-or rolled-back local vault also loses its evidence. Each generation still
-has one writer. See [total loss](#content-recovery-and-fresh-start),
+or rolled-back local vault also loses its evidence. For multiple writers,
+see [peer sync after removal](#alternating-writers-and-confirmed-import),
+[total loss](#content-recovery-and-fresh-start),
 [competing signed histories](implementation-plan.md#b9) and
 [confirmed import after fresh enrollment](implementation-plan.md#c2).
 
@@ -862,9 +863,24 @@ client can finish its turn while the other browser is closed.
   signs a separate key copy for the first enrollment. The service proof
   covers all four arrays. [One insert](../../server/migrations/013_paired_revisions.sql)
   keeps the existing uniqueness constraint on account, history and operation.
-  Both enrollments must be available. The [service](../../server/sessions/Revisions.cs)
-  requires a fresh proof from the first device for `POST /sync`. It returns
+  A temporary block on either enrollment pauses this upload. The
+  [service](../../server/sessions/Revisions.cs) requires a fresh proof from
+  the available first device for `POST /sync`. It returns
   only paired records and their addressed copies for this generation.
+- **After permanent removal of the first device.** The signed root still
+  identifies the generation. The [writer](../../client/writer.ts) uses the
+  exclusions saved in its encrypted vault. It replaces queued attempts
+  that still address the removed device, even at the current membership
+  revision. The proof covers the record, writer copy and recovery copy.
+  The service checks the peer, grant and membership under the account
+  lock. It rejects a first-device copy, a write by the removed device
+  or a request from that device to read paired records.
+  A remaining full reader uses the [encrypted relay](#interrupted-transfer)
+  during foreground sync for other active peers whose approval days it
+  knows. Missing day bindings still prevent delivery to those recipients.
+  A limited writer can commit its own edits but cannot supply history
+  to the remaining full reader through this relay.
+  [Unresolved changes](#competing-device-changes) still pause uploads.
 - **On receipt.** Check the author and signed state at the recorded revision.
   The first device retains the approved day in its encrypted vault so it can
   check delayed writes after an upgrade or removal. Keep historical writes

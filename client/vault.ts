@@ -703,7 +703,9 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           pin, latest.recoveryTip, device.ledger, interrupted);
         function writer() {
           available();
-          return createWriter(identity, attempts(latest, key), device.tip, device.pairing);
+          const first = identity.enrollment.root[7], { ledger } = device;
+          const rootRemoved = ledger?.revoked.includes(first) || ledger?.suspended.includes(first);
+          return createWriter(identity, attempts(latest, key), device.tip, device.pairing, rootRemoved);
         }
         async function sync(fields?: string[], request?: string[]) {
           if (request?.slice(10, 14).some(point => device.excludedKeys?.includes(point)))
@@ -713,7 +715,7 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           if (!fields && device.status === "applicant") {
             const chain = state.grants.find(([candidate]) => same(candidate, device.identity.request));
             const grant = device.pairing?.fullGrant ?? device.pairing?.approval;
-            if (!chain || !grant || !same(chain.at(-1)!, grant) || state.members[0].status === "revoked")
+            if (!chain || !grant || !same(chain.at(-1)!, grant))
               throw Error("Verify the current pairing before syncing");
           }
           if (device.rotating) {

@@ -17,10 +17,10 @@ internal static class Revisions
     private static byte[] Encode<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value);
     private static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-    // Both directions use the first enrollment as a writer or recipient.
-    // Keep its status and the peer's current grant stable through commit.
-    private static async Task<(string[] Root, string Tip)?> Current(DbConnection connection, Guid account,
-        byte[] session, string challenge, CancellationToken cancellation)
+    // Keep the first enrollment's status and the peer's current grant stable
+    // through commit. The signed root still identifies the generation after removal.
+    private static async Task<(string[] Root, string Tip, DeviceAccess.Status First)?> Current(
+        DbConnection connection, Guid account, byte[] session, string challenge, CancellationToken cancellation)
     {
         if (!await DeviceAccess.Lock(connection, account, exclusive: false, cancellation)) return null;
         var body = await DeviceChallenge.Consume(connection, account, session, challenge, cancellation);
@@ -28,8 +28,7 @@ internal static class Revisions
         var root = JsonSerializer.Deserialize<string[]>(body);
         if (!FirstEnrollment.ValidRoot(root, account)) return null;
         var first = await DeviceAccess.Check(connection, account, root[7], cancellation);
-        if (first.Unavailable) return null;
-        return (root, first.Tip ?? Digest(body));
+        return (root, first.Tip ?? Digest(body), first);
     }
 
     [RequestSizeLimit(1024)]
@@ -40,7 +39,8 @@ internal static class Revisions
         return await Session.RunAsync(connection, http.Headers.Authorization.ToString(), async (account, session) =>
         {
             if (!Hex(request.Challenge, 64) || !Hex(request.Proof, 128) ||
-                await Current(connection, account, session, request.Challenge, cancellation) is not { } current)
+                await Current(connection, account, session, request.Challenge, cancellation) is not { } current ||
+                current.First.Unavailable)
                 return Results.BadRequest();
             var root = current.Root;
             string[] fields = ["mood-observer", "1", "sync", .. root[3..8], current.Tip, request.Challenge];
@@ -87,13 +87,19 @@ internal static class Revisions
         Pairing.State? peer = null;
         if (record[7] != root[7])
         {
+            // A temporary block pauses delivery. Permanent removal requires
+            // every new attempt to omit the first enrollment's key copy.
+            if (current.First.Revoked)
+            {
+                if (request.Recipient is not null) return Results.BadRequest();
+            }
+            else if (current.First.Blocked || request.Recipient is not { Length: 14 }) return Results.BadRequest();
             peer = await Pairing.Load(connection, account, session, record[7], cancellation);
             if (peer is not { Configuration: not null, Approval: not null, Abandoned: false } ||
-                request.Recipient is not { Length: 14 } ||
                 (await DeviceAccess.Check(connection, account, record[7], cancellation)).Unavailable)
                 return Results.BadRequest();
         }
-        else if (request.Recipient is not null) return Results.BadRequest();
+        else if (current.First.Unavailable || request.Recipient is not null) return Results.BadRequest();
 
         if (VerifyAttempt(root, current.Tip, peer, record, device, recovery, request.Recipient,
             request.Challenge, request.Proof) is not { } digest)
