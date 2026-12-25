@@ -136,9 +136,15 @@ export function foreground({ session, hpke, identity, pair, transfer, pairingSta
         const { tips } = await sync();
         await writer().commit(hpke, session, operation, current, tips);
       }
-      if (distribute && !("request" in identity)) {
+      // After first-device removal a full peer can supply history only for
+      // recipients whose original approval days it learned before removal.
+      const peerId = "request" in identity ? identity.request[8] : undefined;
+      const canSupply = !peerId || state.members[0].status === "revoked" &&
+        state.members.some(member => member.id === peerId && member.full);
+      if (distribute && canSupply) {
         for (const [request, approval] of state.grants) {
-          if (state.members.some(member => member.id === request[8] && member.status !== "revoked") &&
+          if (request[8] !== peerId &&
+              state.members.some(member => member.id === request[8] && member.status !== "revoked") &&
               await boundary(approval)) await transfer.sendHistory(request[8]);
         }
       }

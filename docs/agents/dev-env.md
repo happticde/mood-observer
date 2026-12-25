@@ -536,6 +536,8 @@ and `node tests/devices/check_conflicts.mjs`. Use synthetic accounts only.
   [fresh history](../../tests/postgres/sessions/recovery-browser.mjs).
 - The [service checks](../../tests/postgres/sessions/pairing.mjs) exercise
   session and device proofs, blocks, stale grants and operation collisions.
+  A temporary block on the first enrollment must still pause peer uploads.
+  After permanent removal, reject any attempt that includes a copy for it.
   Compare [stored copies](../../tests/postgres/sessions/revisions.mjs) and
   runtime isolation after restore. A recovered generation must not receive
   the first device's previous copies through ordinary sync.
@@ -582,6 +584,16 @@ and `python3 tests/devices/check_content_access.py`.
 - Move the earlier break into scope and back. Inspect every decrypted
   message sent to the limited device for the hidden day and parent.
   Expect a removal, a retained stale undo and no stale upload.
+- Have the full peer upload a control break before removing the first
+  device. Save another break and restart the full peer. Lose the committed
+  reply, lock, unlock and retry. Expect two requests for the same operation,
+  one stored row and no copy for the removed device. Check both breaks on
+  the limited reader and retain its stale undo. Reopen the removed device
+  and verify that sync leaves its unsent edit local. The
+  [revision check](../../tests/devices/check_revision.mjs) also rotates
+  queued copies from before removal and from an older client at the same
+  membership revision. Verify recovery against the actual author.
+- Check service concurrency and isolation.
   Race two [conditional writes](../../tests/postgres/sessions/revisions.mjs)
   across services. Check one winner, replay, foreign parents and a new
   generation. Check [relay](../../tests/postgres/sessions/relay.mjs)

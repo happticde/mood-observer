@@ -83,12 +83,15 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   // Sign a peer attempt for an operation already owned by the first
   // writer. Only an authorized request reaches the collision check. Neither
   // a conflict nor rejected credentials may disclose the other writer's copy.
-  async function collide(handle, status, current, tip = hash(root), recipientPoint) {
-    const attempt = await prepareRevision(hpke, author, revision.record[9], nonce(), tip, current);
-    if (recipientPoint) attempt.recipient = await signed(next.recordKey,
+  async function collide(handle, status, current, tip = hash(root),
+      { peer = next, rootRemoved = false, recipientPoint } = {}) {
+    const writer = peer.author(identity.enrollment);
+    const attempt = await prepareRevision(hpke, writer, revision.record[9], nonce(), tip, current, undefined, rootRemoved);
+    assert.equal(!!attempt.recipient, !rootRemoved);
+    if (recipientPoint) attempt.recipient = await signed(peer.recordKey,
       attempt.recipient.slice(0, -1).with(10, recipientPoint));
     const challenge = await issue(handle);
-    const proof = await proveRevision(author, attempt, challenge);
+    const proof = await proveRevision(writer, attempt, challenge, rootRemoved);
     const response = await request("/revisions", handle, { ...attempt, challenge, proof });
     assert.equal(response.status, status);
     assert.ok(await response.text() === "", "Unexpected collision evidence");
@@ -147,7 +150,8 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   await sync(original, 400, nonce());
   await collide(activated.handle, 400, grant);
   await collide(original, 400, grant, nonce());
-  await collide(original, 400, grant, hash(root), candidate[13]);
+  await collide(original, 400, grant, hash(root), { recipientPoint: candidate[13] });
+  await collide(original, 400, grant, hash(root), { rootRemoved: true });
   await collide(original, 409, grant);
   evidence.push(fullRequest);
   await check(fullRequest, target, evidence);
@@ -211,6 +215,11 @@ export async function checkPairing({ request, other, sql, pending, activated, re
       await check(third.prefix("pair-inspect"), serviceKey, 400, handle);
       await check([...third.prefix("pair-source"), revision.record[9]], serviceKey, 400, handle);
       await check(third.grant, serviceKey, 400, handle);
+      // Only the remaining peer can reach the collision check, and only
+      // without a copy for the removed first enrollment.
+      await collide(handle, 400, full, tip, { rootRemoved: true });
+      await collide(handle, 400, third.grant, tip, { peer: third });
+      await collide(handle, 409, third.grant, tip, { peer: third, rootRemoved: true });
     },
     async blockedReader(handle = fresh, tip = hash(root)) {
       await relay.excluded(handle, full, tip);
@@ -229,6 +238,7 @@ export async function checkPairing({ request, other, sql, pending, activated, re
       await relay.writerUnavailable(original, next, full);
       await sync(original, 400);
       await collide(original, 400, full);
+      await collide(original, 400, full, hash(root), { rootRemoved: true });
       const retry = await request("/enrollment", original, identity.enrollment);
       assert.equal(retry.status, 400);
       assert.ok(await retry.text() === "");
