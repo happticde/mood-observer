@@ -55,10 +55,35 @@ assert.deepEqual(new Set(progress.missing), new Set([out.operation, back.operati
 assert.equal(accept([out], true)[0].operation, next.operation);
 assert.deepEqual(progress.missing, []);
 assert.throws(() => accept([arrival], true));
-const stale = row("4", undoBreak({ records: [tap], pending: 0 }, tap.operation));
+const undo = undoBreak({ records: [tap], pending: 0 }, tap.operation);
+const stale = row("4", undo);
 const view = mergeEdits([tap, stale], [out], [stale.operation]);
 assert.deepEqual(view.conflicts, [stale.operation]);
 assert.equal(view.active[0].operation, out.operation);
+
+// Check the grant even without the parent. A waiting undo is already an invalid target.
+const limited = transfer.resume("limited");
+const receive = (local, edits) => reconcile(local, [], limited, edits, firstDay, false);
+assert.throws(() => receive([], [row("4", { ...undo, day: earlier })]));
+for (const change of [{ day: "2026-04-02" }, { calendar: "other" }])
+  assert.throws(() => receive([tap], [row("4", { ...undo, ...change })]));
+assert.deepEqual(receive([], [stale]), []);
+const chained = row("5", { ...undo, observation: JSON.stringify({ kind: "undo", target: stale.operation }) });
+assert.throws(() => receive([], [chained]));
+assert.throws(() => receive([], [row("5", undo)]));
+assert.deepEqual(limited.waiting, [stale]);
+assert.deepEqual(limited.missing, [tap.operation]);
+// A chain of moves may wait for a missing break, but cannot supply its own ancestry.
+const moves = transfer.resume("full");
+const cycle = row("1", move(back, earlier, [tap, out, back]));
+assert.throws(() => reconcile([], [], moves, [cycle, back], firstDay, true));
+assert.deepEqual(reconcile([], [], moves, [back, out], firstDay, true), []);
+assert.deepEqual(reconcile([], [], moves, [tap], firstDay, true), [tap, out, back]);
+const draft = row("6", captureBreak(at, config));
+const delivered = reconcile([draft], [draft.operation], transfer.resume("limited"),
+  [tap, stale, tap, stale], firstDay, false);
+assert.deepEqual(delivered, [tap, stale]);
+assert.deepEqual(mergeEdits([draft], delivered, [draft.operation]).active.map(edit => edit.operation), [draft.operation]);
 
 // The new ID sorts before every ID in the interrupted transfer.
 const breaks = Array.from({ length: 130 }, (_, i) =>

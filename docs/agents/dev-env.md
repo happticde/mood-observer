@@ -535,6 +535,18 @@ and `node tests/devices/check_conflicts.mjs`. Use synthetic accounts only.
   available. Drop a committed reply in each direction and reconnect twice.
   Compare operation IDs, active breaks and pending counts. Two taps at
   the same instant survive independently. Replays keep the targeted undo.
+- On a separate account, commit a break and its undo. Send only the undo
+  as an individual copy and both edits through history. On each of two
+  visits, run ordinary sync alone. Expect one inbox read, two distinct
+  operations, no active break and no pending change. Check that the peer
+  requests only the addressed copy and makes no receipt lookup.
+- Withhold the next pair from history and deliver just its undo. An empty
+  inbox must leave one gap, even after an earlier complete summary.
+  Record an unrelated break offline and restart. Deliver the missing
+  history in reverse order with a duplicate batch. Expect both undos to
+  hold, the gap to close and only the independent break to remain active.
+  The [direct checks](../../tests/devices/check_transfer.mjs) also reject
+  invalid targets, competing successors and changes outside the grant.
 - Revoke the paired writer with one unacknowledged and one unsent break.
   Pair again with a fresh limited grant. Decline import, try a wrong
   passphrase and another account, change a receipt and interrupt the

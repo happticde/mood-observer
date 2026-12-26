@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { controls } from "../../offline/check.mjs";
+import { reorder } from "./calendar-browser.mjs";
 import { recoveryRows, replaceCopy, skipFirst } from "./recovery-browser.mjs";
 import { retained } from "./revision-browser.mjs";
 
@@ -37,8 +38,7 @@ async function tapAt(account, calendar, time) {
   }
 }
 
-export async function checkBrowserSync({ browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll,
-    connect, queue, scan, foreign, abortWrite }) {
+async function pairedDevices({ browser, applicant, sql, local, enroll, connect }, username) {
   function secret() {
     const value = randomBytes(24).toString("hex");
     local.push(value);
@@ -47,20 +47,15 @@ export async function checkBrowserSync({ browser, applicant, recoveryScreen, sql
   const time = Date.now(), hour = new Date(time).getUTCHours();
   const calendar = { zone: hour < 6 || hour >= 18 ? "Pacific/Auckland" : "UTC", calendar: secret() };
   const settings = { ...calendar, indicators: [], scoring: [], recommendations: [], settings: [] };
-  const phoneKey = secret(), replacement = secret();
   const owner = await browser(async writer => {
-    const enrolled = await enroll(writer, "AlternatingDevices");
+    const enrolled = await enroll(writer, username);
     await writer("session.logout()");
     return enrolled;
   });
   const { account, passphrase, recovery } = owner;
-  const phone = { ...owner, passphrase: phoneKey }, fresh = { ...owner, passphrase: replacement };
-  const sync = call("syncBreaks", account), pending = call("pendingRevisions", account);
+  const phone = { ...owner, passphrase: secret() };
+  const sync = call("syncBreaks", account);
   const tap = call("recordBreak", account, calendar);
-  const at = time => `(${tapAt})(...${json([account, calendar, time])})`;
-  const uploads = () => attempts("/revisions");
-  const lookups = () => attempts("/pairing").map(row => JSON.parse(row.sent).fields)
-    .filter(fields => fields[2] === "pair-receipt" && fields[4] === account).map(fields => fields[9]);
   function committed(expected) {
     const ids = sql(`SELECT encode(operation_id,'hex') FROM mood.revisions WHERE account_id = '${account}'`);
     assert.ok(matches(ids ? ids.split("\n") : [], expected), "Unexpected committed operations");
@@ -113,6 +108,91 @@ export async function checkBrowserSync({ browser, applicant, recoveryScreen, sql
     });
   }
 
+  const target = await configure(phone.passphrase);
+  return { owner, phone, target, visit, configure, committed, tap, sync, secret, time, calendar };
+}
+
+export async function checkUndoFirst(fixture) {
+  const { attempts, scan, sql } = fixture;
+  const { owner, phone, target, visit, committed, tap, sync } = await pairedDevices(fixture, "UndoFirst");
+  const { account } = owner;
+  const history = call("sendHistory", account, target), local = call("localBreaks", account);
+  const operations = [], receipts = [];
+  const messages = purpose => attempts("/pairing").map(row => JSON.parse(row.sent).fields)
+    .filter(fields => fields[2] === purpose && fields[4] === account);
+
+  async function sendUndo(writer) {
+    const parent = await writer(tap);
+    const undo = await writer(call("undoBreak", account, parent));
+    operations.push(parent, undo);
+    const view = await writer(call("syncBreaks", account, false));
+    assert.ok(!view.pending && !view.active.length);
+    committed(operations);
+    receipts.push(await writer(pair("deliver", undo)));
+    assert.ok(receipts.at(-1) && matches(messages("pair-copy").map(fields => fields[10]), receipts));
+  }
+
+  async function receive(reader) {
+    const before = attempts("/relay").length;
+    const view = await reader(sync);
+    assert.equal(attempts("/relay").length - before, 1);
+    assert.equal(messages("pair-receipt").length, 0);
+    assert.ok(matches(new Set(messages("pair-record").map(fields => fields[9])), receipts));
+    return view;
+  }
+
+  await visit(owner, async writer => {
+    await sendUndo(writer);
+    await writer(history);
+  });
+  for (let attempt = 0; attempt < 2; ++attempt) {
+    await visit(phone, async reader => {
+      const view = await receive(reader);
+      assert.ok(matches(view.operations, operations) && !view.active.length && !view.pending &&
+        !view.gaps && !view.provisional);
+    });
+  }
+
+  // An empty inbox after a complete summary must reopen the gap. Keep
+  // the waiting undo and an independent offline tap across a restart.
+  await visit(owner, sendUndo);
+  const draft = await visit(phone, async (reader, offline) => {
+    const view = await receive(reader);
+    assert.ok(view.provisional && view.gaps === 1 && !view.active.length &&
+      matches(view.operations, operations.slice(0, 2)));
+    await offline(true);
+    const draft = await reader(tap);
+    await offline(false);
+    return draft;
+  });
+  await visit(owner, writer => writer(history));
+  await visit(phone, async reader => {
+    const saved = await reader(local);
+    assert.ok(saved.provisional && saved.gaps === 1 && saved.pending === 1 && saved.active.length === 1 &&
+      saved.active[0].operation === draft);
+    await reader(`(${reorder})()`);
+    const view = await receive(reader);
+    assert.ok(await reader("reordered") && !view.provisional && !view.gaps && !view.pending &&
+      matches(view.operations, [...operations, draft]) && matches(view.active.map(item => item.operation), [draft]));
+  });
+  committed([...operations, draft]);
+  scan();
+  sql(`DELETE FROM mood.local_accounts WHERE account_id = '${account}'`);
+  console.log("Undo before history, empty inbox, restart, reversed duplicates and independent offline tap passed.");
+}
+
+export async function checkBrowserSync(fixture) {
+  const { recoveryScreen, sql, attempts, rows, lose, connect, queue, scan, foreign, abortWrite } = fixture;
+  const { owner, phone, target: revoked, visit, configure, committed, tap, sync, secret, time, calendar } =
+    await pairedDevices(fixture, "AlternatingDevices");
+  const { account, passphrase, recovery } = owner;
+  const phoneKey = phone.passphrase, replacement = secret(), fresh = { ...owner, passphrase: replacement };
+  const pending = call("pendingRevisions", account);
+  const at = time => `(${tapAt})(...${json([account, calendar, time])})`;
+  const uploads = () => attempts("/revisions");
+  const lookups = () => attempts("/pairing").map(row => JSON.parse(row.sent).fields)
+    .filter(fields => fields[2] === "pair-receipt" && fields[4] === account).map(fields => fields[9]);
+
   async function lost(screen, edits, active) {
     const before = uploads().length;
     lose("/revisions");
@@ -135,7 +215,6 @@ export async function checkBrowserSync({ browser, applicant, recoveryScreen, sql
     }
   }
 
-  const revoked = await configure(phoneKey);
   const taps = await visit(owner, async (writer, offline) => {
     await offline(true);
     const taps = [await writer(at(time)), await writer(at(time))];

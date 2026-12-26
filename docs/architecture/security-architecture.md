@@ -998,6 +998,16 @@ the pages, calendar, records, waiting children, missing IDs and relay
 cursor together. A missing edit or parent still keeps the list provisional.
 Daily scoring belongs to v0.2.0.
 
+On [foreground sync](../../client/sync.ts), a paired device checks each
+individual copy against its grant and signed parent binding. It saves
+verified edits and any waiting undos in the same encrypted delivery
+state used for history, without advancing the inbox cursor. A missing
+parent keeps the view provisional across restarts. The ordinary inbox
+read can supply it without a separate lookup. The recipient checks the
+target's kind, day and calendar before applying the undo. Duplicate
+deliveries keep one operation. Conflicting successors and cycles are
+rejected even when an earlier break is missing.
+
 The [checks](../agents/dev-env.md#calendar-and-delayed-delivery) exercise
 foreground browser controllers with an experimental encryption provider.
 Only a full reader with the approval binding can attest to a hidden move.
