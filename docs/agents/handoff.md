@@ -1,7 +1,7 @@
 # Mood Observer handoff
 
 **Next session · v0.1.0.** Check the merge and acceptance criteria for
-[peer sync after first-device removal](https://github.com/happticde/mood-observer/issues/39).
+[completed archive repair](https://github.com/happticde/mood-observer/issues/40).
 Check the board for the next blocker in
 [final acceptance](https://github.com/happticde/mood-observer/issues/2).
 Repeat acceptance on one merged candidate. Include

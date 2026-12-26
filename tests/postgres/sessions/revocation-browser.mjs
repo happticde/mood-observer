@@ -319,7 +319,7 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
   });
   console.log("Remote queue retention, last-device proof, explicit loss and scoped retirement across restarts passed.");
   await restart();
-  await checkBrowserRecovery({ browser, applicant, sql, signIn, attempts, rows, local, inspect, abortWrite, lose,
+  await checkBrowserRecovery({ browser, applicant, sql, signIn, attempts, rows, local, inspect, abortWrite, lose, restart,
     first, other, exposure, history, vault, queue, checkOther, kept });
   await restart();
   await checkBrowserConflicts({ browser, applicant, sql, attempts, rows, local, inspect, abortWrite, lose,

@@ -260,14 +260,19 @@ export function recovery(session: Session, hpke: Hpke, account: string, unlocked
       if (!local.active) await local.activate(material.parent[5]);
       if (transition[2] === "fresh-start")
         return { completed: true, restored: 0, notice: "New history ready. Keep the new document." };
-      let restored = 0;
-      if (!local.completed) {
-        const batch = await read(material, saved, authority, local.cursor, root[7]);
-        await local.checkpoint(batch.cursor, batch.completed, batch.records);
-        restored = batch.records.length;
+      const page = (after: string) => read(material, saved, authority, after, root[7]);
+      if (local.completed) {
+        const { restored, missing } = await local.repair(page);
+        current();
+        return { completed: !missing, restored, missing, notice: missing
+          ? "Local archive incomplete (" + missing + "). Keep this browser's data and retry with the same document. " +
+            "If the gap persists, compare with a known good copy."
+          : gaps };
       }
+      const batch = await page(local.cursor);
+      await local.checkpoint(batch.cursor, batch.completed, batch.records);
       const missing = local.completed ? local.remaining.length : 0;
-      return { completed: local.completed, restored, missing,
+      return { completed: local.completed, restored: batch.records.length, missing,
         notice: missing ? "Records missing since preview (" + missing + "). " + gaps : gaps };
     },
   };

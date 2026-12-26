@@ -721,11 +721,28 @@ even after a cancelled preview. The browser stores neither document secret.
 The [recording screen](../../client/capture.ts) reads recovered breaks
 from the unlocked enrollment's sealed archive. Recovery checks the
 authenticated parent binding and stores the source generation and grant
-type with each revision. The encrypted checkpoint counts the saved rows.
+type with each revision. The encrypted checkpoint records the row count
+and last operation. New checkpoints also bind the ordered operations and
+receipts with a running digest, independent of how the service pages them.
 An unfinished page, missing preview receipt or failed inventory check
-keeps the archive out of the list and marks it provisional. Explicit
-resume rechecks older checkpoints and missing preview receipts from the
-beginning. A reply cannot skip or replace a previously saved receipt.
+keeps the archive out of the list and marks it provisional. Explicit resume
+replays checkpoints without a count and retries missing preview receipts
+from the beginning. A reply cannot skip or replace a previously saved receipt.
+
+For a completed checkpoint, explicit resume repeats the offline inventory
+check after verifying the document and current device authority. An intact
+archive needs no revision download. For missing or unreadable rows, read
+verified pages from the beginning through the saved last operation. Exclude
+new writes from the current generation. Require every surviving receipt,
+the original count and last operation, and the digest when present.
+An older count-only checkpoint can identify a deleted final row by its
+cursor. A deleted interior row without a digest stays unresolved.
+
+Seal replacements locally. Commit only the affected rows in one transaction
+if the vault and archive still match the inspected state. Leave the active
+queue, membership and checkpoint unchanged. An incomplete reply leaves the
+gap visible. An interrupted repair can restart from the beginning with the
+same document. Neither case starts another recovery or a fresh history.
 
 The [offline view](../../client/offline.ts) applies moves and undos
 within each original generation. It withholds ambiguous chains and
