@@ -50,6 +50,27 @@ assert.equal(mergeEdits(visible, [arrived, first]).active.length, 0);
 assert.deepEqual(visibleEdits([first, move], "2031-06-09"), []);
 console.log("Moves in both directions, stale edits, limited arrivals and durable removals passed.");
 
+// A returning device can have both an unconfirmed sibling and an unrelated tap.
+// The committed undo must win even if it is also replayed from the archive.
+const winner = row("c", undo), stale = row("9", undo);
+for (const candidates of [[stale, second], [second, stale], [back, second, move]]) {
+  const pending = new Set([...candidates, winner].map(edit => edit.operation));
+  const view = mergeEdits([first, winner], [...candidates, winner], [], pending);
+  assert.deepEqual(view.active.map(edit => edit.operation), [second.operation]);
+  assert.deepEqual(new Set(view.conflicts), new Set([...pending].filter(id =>
+    id !== second.operation && id !== winner.operation)));
+}
+// A live draft keeps precedence over an unconfirmed import. A matching
+// receipt instead makes the archived change a committed successor.
+const draft = [move.operation];
+assert.deepEqual(mergeEdits([first, move], [stale], draft, new Set([stale.operation])).conflicts, [stale.operation]);
+assert.deepEqual(mergeEdits([first, move], [stale], draft).conflicts, draft);
+assert.throws(() => mergeEdits([first, winner], [stale], [], new Set([winner.operation])), /Revision conflict/);
+assert.throws(() => mergeEdits([first], [row("a", undo)], [], new Set([first.operation])), /Revision conflict/);
+assert.throws(() => mergeEdits([first, winner], [row("9", { ...undo, calendar: "other" })],
+  [], new Set([stale.operation])), /invalid target/);
+console.log("Archived siblings, dependent changes, receipt precedence and unchanged local drafts passed.");
+
 const generation = "1".repeat(32);
 const archived = (edit, changes) => ({ generation, limited: false, ...edit, ...changes });
 const restored = (records, local = []) => activeBreaks({ records: local, pending: local.length },
