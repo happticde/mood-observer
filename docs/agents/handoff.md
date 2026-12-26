@@ -2,15 +2,16 @@
 
 **Next session · v0.1.0.** Check the open requirements in
 [final acceptance](https://github.com/happticde/mood-observer/issues/2)
-before starting another run. The [a5299e3 report](https://github.com/happticde/mood-observer/issues/2#issuecomment-8103714522)
-records local results after [recipient order](https://github.com/happticde/mood-observer/pull/54)
-merged. Signed user archive restoration, independent security review
+before starting another run. The [2730cee report](https://github.com/happticde/mood-observer/issues/2#issuecomment-8105383186)
+records a full repeat after one Brave attachment timeout.
+Signed user archive restoration, independent security review
 and deployed desktop and Android evidence remain outstanding.
 
 For a repeat, use one merged candidate. Start the
 [parallel enrollment checks](dev-env.md#parallel-enrollment) early.
-Record results in the issue as they arrive. Keep
-[authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore)
+Record results in the issue as they arrive. Follow the
+[retry rules](dev-env.md#targeted-retries) and preserve both attempts.
+Keep [authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore)
 and the other [release checks](../architecture/implementation-plan.md#final-acceptance)
 on that same revision.
 Leave publication and closing the milestone to the owner.

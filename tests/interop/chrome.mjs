@@ -5,6 +5,14 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const chrome = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
+export class BrowserStartupTimeout extends Error {
+  constructor(method) {
+    super(`${method}: timeout`);
+    this.name = "BrowserStartupTimeout";
+    this.method = method;
+  }
+}
+
 export async function inBrowser(profile, origin, offline, test, { requireWorker = true, pin, observe } = {}) {
   const child = spawn(chrome, [
     "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`,
@@ -34,7 +42,13 @@ export async function inBrowser(profile, origin, offline, test, { requireWorker 
   function call(method, params = {}, sessionId) {
     return new Promise((resolve, reject) => {
       const id = ++sequence;
-      const timer = setTimeout(() => done({ message: "timeout" }), 15000);
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        // Only the driver's own deadline for the initial blank target qualifies.
+        const startup = sessionId === undefined &&
+          (method === "Target.createTarget" || method === "Target.attachToTarget");
+        reject(startup ? new BrowserStartupTimeout(method) : Error(`${method}: timeout`));
+      }, 15000);
       function done(error, result) {
         clearTimeout(timer);
         pending.delete(id);

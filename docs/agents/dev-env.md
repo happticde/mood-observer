@@ -273,16 +273,60 @@ Each group has its own services, databases and disposable profiles. It
 preserves the restarts within each scenario and checks another account's
 pending edit. The serial path also shares that account across groups.
 
-Record each group's result and elapsed time as it finishes. The runner
-prints start and finish times in UTC. Expect 16 successful groups
-and a zero exit status. Failures are never retried
-automatically. Interrupting the runner cancels queued work, lets active
-groups finish cleanup and returns a failure.
+#### Accepting enrollment results
+
+Use the full `--matrix` command above. Record each attempt in the issue
+as it finishes, including the variant, group, UTC start and finish,
+duration and any failure. Preserve the first failure even after a pass.
+Use elapsed wall time for the total, including retries and overlapping
+Android checks. Report Android and matrix durations separately.
+
+| Final status | Evidence for this candidate |
+| --- | --- |
+| `passed on first attempt` | All 16 groups passed without a retry. |
+| `passed after retry` | Functional coverage is complete. Record the original failure separately when assessing reliability under parallel load. |
+| `failed` or incomplete run | Hold acceptance. Investigate before restarting the full matrix. |
+
+Both passing outcomes require exit zero and **16/16 groups, 176/176
+results** in one invocation. Each variant needs the [ordered results](../../tests/postgres/enrollment-results.mjs)
+for core (27), sync (8), history (7) and peers (2). The recovery variant
+must use its own upgrade path. The measured time and byte count may vary.
+Each group must also finish its account checks, print its own completion
+message and exit successfully after cleanup. Keep the expected sequence
+in sync with any intentional changes to the scenarios.
+
+#### Targeted retries
+
+After all initial workers exit, the runner automatically retries only
+groups that timed out creating or attaching to the browser's blank target
+before navigation. The driver must identify its own deadline. The worker
+must report the matching group and method and exit with code 75. For
+example, one eligible Brave 18 core timeout means 17 worker launches.
+The other 15 successes stay in memory. A fresh worker repeats the entire
+failed group with the same settings and new services, profiles and databases.
+Only a complete successful attempt counts. The same worker limit applies.
+
+There is one retry at most per group. Two initial timeouts on the same
+browser suggest a shared problem and stop automatic retries. So do
+assertions, inconsistent results, missing evidence, unexpected exits and
+cleanup failures. Interrupting the runner stops scheduling and lets active
+workers clean up. Investigate any repeated or suspected shared failure,
+even if a separate run passes. Record the cause if known.
+
+Keep the checkout or extracted archive, dependencies, browser installations
+and timeouts fixed. The runner checks source files, Git HEAD when available,
+the pinned bundle, browser executables and Docker image IDs before the run
+and after each batch. These checks cannot detect a change reverted between
+checks or a different browser behind an unchanged wrapper. Discard results
+if inputs changed. Never combine separate invocations or copy individual
+results out of failed groups.
+
+#### Diagnostic runs
 
 For one variant use `17` or `18` in place of `--matrix`. Match the
 serial command's `CHROME_BIN` (also for Brave) and `PAIRING_RECOVERY`.
-For diagnosis, repeat only the affected group on the same build. The
-second example below supplies partial evidence only.
+These commands have no automatic retry. Use them to investigate one
+variant or group. They cannot complete an earlier matrix.
 
 ```sh
 node tests/postgres/parallel-enrollment.mjs 18 "$package" 2
