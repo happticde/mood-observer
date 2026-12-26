@@ -83,11 +83,11 @@ async function calendarDevices({ browser, recoveryScreen, local, enroll, connect
   return { owner, phone, helper, calendar, secret, call, tap, configure, fullReader };
 }
 
-async function checkEarlierUploads(fixture, forward) {
-  const { browser, applicant, recoveryScreen, sql, attempts, connect, lose, scan } = fixture;
+async function pairedVisits(fixture, username) {
+  const { browser, applicant, recoveryScreen, sql, attempts, connect } = fixture;
   const { owner, phone, helper, call, tap, configure, fullReader } =
-    await calendarDevices(fixture, forward ? "Forwarded" : "Unforwarded");
-  const { account, root } = owner, sync = call("syncBreaks");
+    await calendarDevices(fixture, username);
+  const { account } = owner, sync = call("syncBreaks");
   const before = attempts("/revisions").length;
   async function visit(device, run) {
     const launch = device === owner ? browser : device === phone ? applicant : recoveryScreen;
@@ -128,15 +128,64 @@ async function checkEarlierUploads(fixture, forward) {
     active.set(operation, day(instant));
     return operation;
   }
+  function checkRows() {
+    const rows = sql(`SELECT encode(operation_id,'hex') FROM mood.revisions WHERE account_id = '${account}'`);
+    assert.ok(json(rows.split("\n").sort()) === json(operations.toSorted()), "Unexpected committed operations");
+  }
   await visit(helper, async reader => check(await reader(sync)));
+  return { owner, phone, helper, call, sync, visit, save, check, checkRows, noon, id, before, operations, active };
+}
+
+async function checkOfflineFirstDevice(fixture) {
+  const { owner, phone, helper, sync, visit, save, check, checkRows, noon, before } =
+    await pairedVisits(fixture, "OfflineFirstDevice");
+  async function record(device, instant) {
+    await visit(device, async (writer, offline) => {
+      check(await writer(sync));
+      await offline(true);
+      await save(writer, instant);
+      await save(writer, instant + 1);
+      await offline(false);
+      check(await writer(sync));
+      check(await writer(sync));
+    });
+    checkRows();
+  }
+  async function readTwice(device) {
+    for (let i = 0; i < 2; ++i) await visit(device, async reader => check(await reader(sync)));
+  }
+
+  await record(phone, noon);
+  await readTwice(helper);
+  await record(helper, noon + 2);
+  await readTwice(phone);
+  await readTwice(helper);
+  // Forward the same four operations through the original enrollment.
+  await visit(owner, async writer => check(await writer(sync)));
+  await readTwice(helper);
+  await readTwice(phone);
+  checkRows();
+  assert.equal(fixture.attempts("/revisions").length - before, 4);
+  fixture.scan();
+  fixture.sql(`DELETE FROM mood.local_accounts WHERE account_id = '${owner.account}'`);
+  console.log("Both paired writers converged twice with the first device offline and after its return.");
+}
+
+async function checkEarlierUploads(fixture, forward) {
+  const { attempts, lose, scan, sql } = fixture;
+  const { owner, phone, helper, call, sync, visit, save, check, checkRows, noon, id, before, operations, active } =
+    await pairedVisits(fixture, forward ? "Forwarded" : "Unforwarded");
+  const { root, account } = owner;
+  // Stop after upload so only the first device can forward before removal.
+  const upload = call("syncBreaks", false);
   const parent = await visit(phone, async (writer, offline) => {
     check(await writer(sync));
     await offline(true);
     const parent = await save(writer, noon);
     await save(writer, noon + 24 * hour);
     await offline(false);
-    check(await writer(sync));
-    check(await writer(sync));
+    check(await writer(upload));
+    check(await writer(upload));
     return parent;
   });
   if (forward) await visit(owner, async writer => check(await writer(sync)));
@@ -162,8 +211,7 @@ async function checkEarlierUploads(fixture, forward) {
         check(await reader(sync));
         if (replay && !visitNumber) assert.ok(await reader("reordered"));
       });
-      const rows = sql(`SELECT encode(operation_id,'hex') FROM mood.revisions WHERE account_id = '${account}'`);
-      assert.ok(json(rows.split("\n").sort()) === json(operations.toSorted()), "Unexpected committed operations");
+      checkRows();
     }
   }
   await alternate(true);
@@ -186,6 +234,8 @@ async function checkEarlierUploads(fixture, forward) {
 export async function checkBrowserCalendar(fixture) {
   const { browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, connect, vault, inspect,
     scan, abortWrite, restart } = fixture;
+  await checkOfflineFirstDevice(fixture);
+  await restart();
   for (const forward of [true, false]) {
     await checkEarlierUploads(fixture, forward);
     await restart();
@@ -371,7 +421,21 @@ export async function checkBrowserCalendar(fixture) {
   });
   await recoveryScreen(async reader => {
     await connect(reader, helper);
+    await reader(`(${reorder})()`);
     await reader(receive);
+    const updated = await reader(view);
+    assert.ok(await reader("reordered") && [saved, next].every(id => updated.active.some(item =>
+      item.operation === id && item.day === firstDay)));
+    await reader("session.logout()");
+  });
+  // The earlier request must still match after the two new edits enter the log.
+  await recoveryScreen(async reader => {
+    await connect(reader, helper);
+    await interrupt(reader, target, 1);
+    await reader("session.logout()");
+  });
+  await recoveryScreen(async reader => {
+    await connect(reader, helper);
     await reader(call("sendHistory", target));
     await reader("session.logout()");
   });

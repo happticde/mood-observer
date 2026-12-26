@@ -70,7 +70,7 @@ internal static class Pairing
                 case "pair-record":
                     return await Revision(connection, account, fields, cancellation);
                 case "pair-authored":
-                    if (!writer.Revoked || state?.Approval is not { } approval) return Results.BadRequest();
+                    if (state?.Approval is not { } approval) return Results.BadRequest();
                     return await Authored(connection, account, fields, PairingProof.Digest(approval), cancellation);
                 case "pair-receipt":
                     return await Receipt(connection, account, fields, cancellation);

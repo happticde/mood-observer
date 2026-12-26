@@ -296,7 +296,11 @@ export async function checkPairing({ request, other, sql, pending, activated, re
       await check(settings, serviceKey, [third.request, third.grant, settings]);
       await uploadAuthored(original, operations.slice(15), hash(root), false);
       revisions.sort((a, b) => a.record[9].localeCompare(b.record[9]));
-      await check(page, third.serviceKey); // The first writer is still active.
+      // Only the configured limited author can read its own copies while the first device is offline.
+      await check(page, third.serviceKey, ownCopies());
+      await check(page, target, 400);
+      await check(page, third.serviceKey, 400, activated.handle);
+      await check([...prefix("pair-authored"), ""], target, 400);
       await relay.forward(original);
       await check([...third.prefix("pair-record"), record[9]], third.serviceKey);
       await check(prefix("pair-read"), target, evidence);
