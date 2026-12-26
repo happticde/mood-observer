@@ -34,7 +34,7 @@ function replayGrant(grant, { record, device }) {
 // Two more synthetic accounts share the first profile. One retires voluntarily
 // while the other keeps a remotely revoked device's unsent work.
 export async function checkBrowserRevocation({ browser, applicant, recoveryScreen, sql, signIn, attempts,
-    rows, local, secrets, readRow, inspect, abortWrite, lose, scan, restart }) {
+    rows, local, secrets, readRow, inspect, abortWrite, lose, scan, restart, group = "all" }) {
   const vault = account => `(${readRow})(${json(account)})`;
   const queue = account => `(${retained})().then(items => items.filter(([key]) => key[2] === ${json(account)}))`;
   const snapshot = account => `Promise.all([${vault(account)}, ${queue(account)}])`;
@@ -87,7 +87,7 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
     await assert.rejects(writer(call("stageRevision", account, "unsent")));
   }
 
-  const { first, other, exposure } = await browser(async (writer, offline) => {
+  async function prepareOther(writer, offline) {
     const other = await enroll(writer, "RemoteRemoval");
     const label = secret();
     local.push(label);
@@ -99,7 +99,66 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
     await writer(call("retirement", other.account));
     await interrupt(writer, other);
     await writer("session.logout()");
+    return other;
+  }
 
+  async function removeOther(writer, other) {
+    await applicant(async second => {
+      await connect(second, other, false);
+      await second(call("revoke", other.account, other.root[7], other.recovery));
+    });
+    // A remote change won while retirement was interrupted. Unlock locally, keep the exact queue.
+    await connect(writer, other, false);
+    await assert.rejects(writer(call("unlock", other.account, other.passphrase)));
+    await assert.rejects(writer(call("resumeRetirement", other.account, other.passphrase, other.recovery.document)));
+    await writer(call("unlock", other.account, other.passphrase));
+    const denied = uploads().length;
+    await assert.rejects(writer(call("commitRevision", other.account, other.edit)));
+    assert.equal(uploads().length, denied);
+    const newPassword = "Aa1!" + secret();
+    secrets.push(newPassword);
+    await assert.rejects(writer(call("resetWithDevice", other.account, other.passphrase, newPassword)));
+    await connect(writer, other);
+    assert.ok(json(await writer(queue(other.account))) === other.pending);
+    const kept = json(await writer(snapshot(other.account)));
+    rows.push(kept);
+    return kept;
+  }
+
+  async function checkDelivery(other, kept) {
+    const fixture = { browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll, connect,
+      queue, abortWrite, scan, foreign: other.account, vault, inspect, restart };
+    if (group === "all" || group === "sync") {
+      await restart();
+      await checkBrowserConflicts(fixture);
+      await restart();
+      await checkUndoFirst(fixture);
+      await restart();
+      await checkConfirmedImport(fixture);
+      await restart();
+      await checkBrowserSync(fixture);
+    }
+    if (group !== "sync") {
+      await restart();
+      await checkBrowserCalendar(fixture, group);
+    }
+    await browser(async writer => {
+      assert.ok(json(await writer(snapshot(other.account))) === kept);
+    });
+  }
+
+  // Each independent group needs a real second account with a retained encrypted draft.
+  if (group !== "all" && group !== "core") {
+    const other = await browser(prepareOther);
+    const kept = await browser(writer => removeOther(writer, other));
+    await checkDelivery(other, kept);
+    scan();
+    sql(`DELETE FROM mood.local_accounts WHERE account_id = '${other.account}'`);
+    return;
+  }
+
+  const { first, other, exposure } = await browser(async (writer, offline) => {
+    const other = await prepareOther(writer, offline);
     const first = await enroll(writer, "Retirement");
     const { account, root, recovery, passphrase } = first;
     const calendar = secret(), observation = secret(), readerKey = secret();
@@ -235,25 +294,7 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
     assert.equal(await writer("sentCopies.length"), 0);
     console.log("Withheld removal exposed one edit. Durable confirmation, rollback rejection and fresh retry passed.");
 
-    await applicant(async second => {
-      await connect(second, other, false);
-      await second(call("revoke", other.account, other.root[7], other.recovery));
-    });
-    // A remote change won while retirement was interrupted. Unlock locally, keep the exact queue.
-    await connect(writer, other, false);
-    await assert.rejects(writer(call("unlock", other.account, other.passphrase)));
-    await assert.rejects(writer(call("resumeRetirement", other.account, other.passphrase, other.recovery.document)));
-    await writer(call("unlock", other.account, other.passphrase));
-    const denied = uploads().length;
-    await assert.rejects(writer(call("commitRevision", other.account, other.edit)));
-    assert.equal(uploads().length, denied);
-    const newPassword = "Aa1!" + secret();
-    secrets.push(newPassword);
-    await assert.rejects(writer(call("resetWithDevice", other.account, other.passphrase, newPassword)));
-    await connect(writer, other);
-    assert.ok(json(await writer(queue(other.account))) === other.pending);
-    const kept = json(await writer(checkOther));
-    rows.push(kept);
+    const kept = await removeOther(writer, other);
 
     await connect(writer, first);
     // Keep an opaque revision and two ordinary breaks across recovery batches.
@@ -321,23 +362,7 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
   await restart();
   await checkBrowserRecovery({ browser, applicant, sql, signIn, attempts, rows, local, inspect, abortWrite, lose, restart,
     first, other, exposure, history, vault, queue, checkOther, kept });
-  await restart();
-  await checkBrowserConflicts({ browser, applicant, sql, attempts, rows, local, inspect, abortWrite, lose,
-    enroll, connect, vault, queue, scan });
-  await restart();
-  await checkUndoFirst({ browser, applicant, sql, attempts, local, enroll, connect, scan });
-  await restart();
-  const syncFixture = { browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll, connect, queue,
-    abortWrite, scan, foreign: other.account };
-  await checkConfirmedImport(syncFixture);
-  await restart();
-  await checkBrowserSync(syncFixture);
-  await restart();
-  await checkBrowserCalendar({ browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll,
-    connect, vault, inspect, scan, abortWrite, restart });
-  await browser(async writer => {
-    assert.ok(json(await writer(checkOther)) === kept);
-  });
+  if (group === "all") await checkDelivery(other, kept);
   scan();
   // Restore the two-account service fixture after inspecting all disposable rows.
   sql(`DELETE FROM mood.local_accounts WHERE account_id IN ('${account}', '${other.account}')`);

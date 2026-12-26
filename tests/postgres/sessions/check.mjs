@@ -10,7 +10,8 @@ import { checkIsolation } from "./isolation.mjs";
 import { deviceReset, rejectReset } from "./resets.mjs";
 import { checkRevisions } from "./revisions.mjs";
 
-const [database, builder, sdk, unlockBundle] = process.argv.slice(2);
+const [database, builder, sdk, unlockBundle, group = "all"] = process.argv.slice(2);
+assert.ok(group === "all" || (unlockBundle && ["core", "sync", "peers", "history"].includes(group)));
 const fixture = await startBrowserFixture(unlockBundle);
 const services = [], secrets = new Set();
 const remember = value => secrets.add(value);
@@ -194,14 +195,19 @@ const raceRow = table => (first, second, account) => {
       AND mode = 'RowShareLock' AND cardinality(pg_blocking_pids(pid)) > 0`);
 };
 
-try {
+async function checkSessions() {
   const { service, restart, request, register, login } = await start("first", 8080);
+  if (group !== "all" && group !== "core") {
+    await fixture.enroll({ service, sql, remember, restart, inspect, group, bob: await register("Bob") });
+    inspect();
+    return;
+  }
   const other = await start("second", 8081);
   const alice = await register("Alice");
   const { pending, ...bob } = await register("Bob", Boolean(unlockBundle));
   const foreign = await other.register("Alice");
   if (unlockBundle) await checkMalformedSetups({ sql, request, login, remember });
-  const activated = unlockBundle && await fixture.enroll({ service, sql, remember, login, bob, restart, inspect,
+  const activated = unlockBundle && await fixture.enroll({ service, sql, remember, login, bob, restart, inspect, group,
     separate: await register("BeforeActivation", true) });
   sql("SELECT mood.set_registration(false)", "mood_admin");
   assert.equal(sql("SELECT is_open FROM mood.registration_policy", "mood_admin"), "f");
@@ -314,7 +320,12 @@ try {
   await fixture.check({ service, alice, bob, expire, restart, remember });
   inspect();
   console.log("Session rotation, expiry, logout, generation, restart and diagnostic checks passed.");
+}
+
+try {
+  await checkSessions();
 } finally {
   fixture.close();
   for (const id of services) docker(["stop", "-t", "3", id]);
 }
+if (group !== "all") console.log("Enrollment group passed:", group);

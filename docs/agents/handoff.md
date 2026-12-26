@@ -1,17 +1,18 @@
 # Mood Observer handoff
 
-**Next session · v0.1.0.** Check the merge and acceptance criteria for
-[recipient order during a temporary block](https://github.com/happticde/mood-observer/issues/52).
-Then resume
-[final acceptance](https://github.com/happticde/mood-observer/issues/2).
-Repeat acceptance on one merged candidate. Include
-[recovery and archive repair](dev-env.md#content-recovery-and-fresh-start),
-[out-of-order undo and mixed import](dev-env.md#alternating-writers-and-confirmed-import),
-[peer delivery with the first device offline](https://github.com/happticde/mood-observer/issues/51),
-[both forwarding and block orders](dev-env.md#calendar-and-delayed-delivery) and
-[authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore).
-Link evidence for signed user archive restoration, independent security
-review and deployed desktop and Android checks to that revision.
+**Next session · v0.1.0.** Check the open requirements in
+[final acceptance](https://github.com/happticde/mood-observer/issues/2)
+before starting another run. The [a5299e3 report](https://github.com/happticde/mood-observer/issues/2#issuecomment-8103714522)
+records local results after [recipient order](https://github.com/happticde/mood-observer/pull/54)
+merged. Signed user archive restoration, independent security review
+and deployed desktop and Android evidence remain outstanding.
+
+For a repeat, use one merged candidate. Start the
+[parallel enrollment checks](dev-env.md#parallel-enrollment) early.
+Record results in the issue as they arrive. Keep
+[authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore)
+and the other [release checks](../architecture/implementation-plan.md#final-acceptance)
+on that same revision.
 Leave publication and closing the milestone to the owner.
 
 **Security boundary.** Check blocks and [permanent removals](../architecture/security-architecture.md#permanent-device-removal)

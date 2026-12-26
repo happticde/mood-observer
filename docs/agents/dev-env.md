@@ -223,11 +223,14 @@ checks the pinned files before serving Argon2id in the page. Retry workers
 receive neither the local passphrase nor derived keys.
 No browser dependency is installed in the project.
 
+For final acceptance, run the identity check and [parallel matrix](#parallel-enrollment).
+The sections below refer to the same four enrollment variants. Record
+the results once for the candidate and cross-reference them for each
+feature. Run each separate device and offline check as documented.
+
 ```sh
 node tests/devices/check_identity.mjs
-sh tests/postgres/check-isolation.sh 17 --enrollment "$package"
-sh tests/postgres/check-isolation.sh 18 --enrollment "$package"
-CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" sh tests/postgres/check-isolation.sh 18 --enrollment "$package"
+node tests/postgres/parallel-enrollment.mjs --matrix "$package"
 ```
 
 The [identity check](../../tests/devices/check_identity.mjs) opens the
@@ -244,6 +247,63 @@ both committed rows, rejects substituted identities and cross-account
 requests, and repeats the session checks. The browser loads the test
 publisher before going offline. This tests [first enrollment](../architecture/security-architecture.md#first-enrollment)
 without a cached shell. The same runs include the revision checks below.
+
+### Parallel enrollment
+
+Start the [runner](../../tests/postgres/parallel-enrollment.mjs) early.
+Use the same merged commit and pinned bundle for all checks. Run independent
+checks alongside it as capacity allows. Avoid starting a second copy of
+the enrollment checks while diagnosing a slow group.
+
+The matrix runs Brave on PostgreSQL 18, Chrome on 17 and 18, and Chrome
+on 18 with `PAIRING_RECOVERY=1`. Set `BRAVE_BIN` and `CHROME_BIN` to
+distinct executables if the macOS defaults do not apply. The runner
+checks the pinned bundle and browser paths before building any hosts.
+The last optional argument limits concurrent groups across the whole
+matrix (1–4, default 4).
+
+| Group | Checks |
+| --- | --- |
+| `core` | Enrollment, pairing, revocation, recovery, service checks and isolation after restore |
+| `sync` | Conflicts, undo, confirmed import and alternating writers |
+| `history` | Earlier uploads with and without forwarding, calendar changes and delayed delivery |
+| `peers` | Both recipient orders and paired writers with the first device offline |
+
+Each group has its own services, databases and disposable profiles. It
+preserves the restarts within each scenario and checks another account's
+pending edit. The serial path also shares that account across groups.
+
+Record each group's result and elapsed time as it finishes. The runner
+prints start and finish times in UTC. Expect 16 successful groups
+and a zero exit status. Failures are never retried
+automatically. Interrupting the runner cancels queued work, lets active
+groups finish cleanup and returns a failure.
+
+For one variant use `17` or `18` in place of `--matrix`. Match the
+serial command's `CHROME_BIN` (also for Brave) and `PAIRING_RECOVERY`.
+For diagnosis, repeat only the affected group on the same build. The
+second example below supplies partial evidence only.
+
+```sh
+node tests/postgres/parallel-enrollment.mjs 18 "$package" 2
+sh tests/postgres/check-isolation.sh 18 --enrollment-group "$package" peers
+```
+
+Run `node --test tests/postgres/parallel-enrollment.test.mjs` to check
+scheduling and failure handling without Docker. Keep the remaining
+[acceptance checks](../architecture/implementation-plan.md#final-acceptance)
+separate, including device, deployment and independent review evidence.
+
+### Serial enrollment
+
+To investigate state shared across scenarios, run the affected variant
+in one environment. Choose a command below or the [recovery variant](#limited-pairing).
+
+```sh
+sh tests/postgres/check-isolation.sh 17 --enrollment "$package"
+sh tests/postgres/check-isolation.sh 18 --enrollment "$package"
+CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" sh tests/postgres/check-isolation.sh 18 --enrollment "$package"
+```
 
 ## Encrypted revisions
 
@@ -293,11 +353,12 @@ checks. All three restores reuse the cluster's existing roles.
 
 ## Limited pairing
 
-Run the three [enrollment checks](#first-enrollment) to exercise a peer
-upgrade. Repeat with the recovery path and the same pinned test bundle.
+Run `node tests/devices/check_delivery.mjs` to check delivery. The
+[enrollment matrix](#parallel-enrollment) includes the peer upgrade with
+both approval paths. For a [serial run](#serial-enrollment), add the
+recovery path with the same pinned test bundle.
 
 ```sh
-node tests/devices/check_delivery.mjs
 PAIRING_RECOVERY=1 sh tests/postgres/check-isolation.sh 18 --enrollment "$package"
 ```
 
