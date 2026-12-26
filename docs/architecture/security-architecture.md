@@ -918,7 +918,17 @@ The new device signs a [receipt lookup](../../server/sessions/Pairing.cs)
 for each eligible operation missing locally. The relay learns which IDs
 the device checks. It returns an opaque digest or an empty result. A match
 to the retained attempt restores the local record without an upload.
-A mismatch stops the import. Re-encrypt missing edits under the new grant
+A mismatch stops the import, even for an edit that appears stale.
+
+Sync the replacement first. A receipt lookup by operation ID cannot
+discover another device's undo under a different ID. After checking
+receipts, read the local log again under the write lock. A committed
+change takes precedence over a competing pending change. If both
+devices undid the same break, keep the synchronized undo and leave
+the phone's unconfirmed undo in its encrypted archive for review.
+Skip changes that depend on a stale edit as well. Conflicting committed
+changes, invalid targets and different edits under one ID still stop
+the import. Re-encrypt independent missing edits under the new grant
 with their original IDs. Commit the new local records and pending attempts
 together. Repeating confirmation skips identical records already present.
 

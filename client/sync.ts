@@ -61,7 +61,7 @@ async function download(session: Session, hpke: Hpke, identity: ActiveIdentity, 
 // Keep the old queue read-only. Check scope, previous authority and current
 // eligibility before even asking the relay about a retained operation.
 async function planImport(hpke: Hpke, identity: Applicant, access: ReturnType<typeof writeAccess>,
-    state: Verified, archive: Archive, pair: Pair, local: Edit[]) {
+    state: Verified, archive: Archive, pair: Pair, local: { records: Edit[]; pendingIds: string[] }) {
   const { root } = identity.enrollment;
   const previous = archive.identity.request[8];
   if (!same(root, archive.identity.enrollment.root) || identity.request[8] === previous ||
@@ -77,7 +77,9 @@ async function planImport(hpke: Hpke, identity: Applicant, access: ReturnType<ty
     candidates.push({ operation, intent });
     digests.set(operation, digest);
   }
-  const { added } = mergeEdits(local, candidates);
+  // Validate the whole queue as pending first. Even a competing edit
+  // may have a receipt if the old device lost its upload reply.
+  const { added } = mergeEdits(local.records, candidates, local.pendingIds, new Set(digests.keys()));
   const missing = new Set<string>();
   for (const { operation } of added) {
     const receipt = await pair.receipt(operation);
@@ -105,10 +107,14 @@ export function foreground({ session, hpke, identity, pair, transfer, pairingSta
       await guard(tips);
       const local = writer();
       const { records, pendingIds } = await local.records(current);
-      const { added } = mergeEdits(records, edits, pendingIds);
-      await local.merge(hpke, added, missing, current, signal);
+      // Recheck against current work after receipt lookups. Leave stale
+      // attempts and their descendants in the original encrypted queue.
+      const { added, conflicts } = mergeEdits(records, edits, pendingIds, missing);
+      const held = new Set(conflicts);
+      const accepted = added.filter(edit => !held.has(edit.operation));
+      await local.merge(hpke, accepted, missing, current, signal);
       current();
-      return added.filter(edit => missing.has(edit.operation)).length;
+      return accepted.filter(edit => missing.has(edit.operation)).length;
     });
   }
 
@@ -120,7 +126,7 @@ export function foreground({ session, hpke, identity, pair, transfer, pairingSta
       await pair.refresh();
       const state = await sync();
       const local = await writer().records(current);
-      const plan = await planImport(hpke, identity, writeAccess(pairingState()), state, source, pair, local.records);
+      const plan = await planImport(hpke, identity, writeAccess(pairingState()), state, source, pair, local);
       return apply(plan.added, plan.missing, signal, state.tips);
     },
     async syncBreaks(signal: AbortSignal, distribute = true) {

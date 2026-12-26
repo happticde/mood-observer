@@ -53,8 +53,10 @@ export function checkTarget(edit: Action, parent: Action | undefined): asserts p
 
 // Each version has at most one committed successor. Never let a queued
 // sibling of that successor win by replay order. Keep it for local review.
-export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = []) {
+export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = [],
+    unconfirmed?: ReadonlySet<string>) {
   const known = new Map<string, Action>(), added: Edit[] = [];
+  const queued = new Set(pending);
   const all = [...local, ...incoming];
   for (const [index, edit] of all.entries()) {
     const previous = known.get(edit.operation);
@@ -63,9 +65,13 @@ export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = 
       continue;
     }
     known.set(edit.operation, readEdit(edit));
-    if (index >= local.length) added.push(edit);
+    if (index >= local.length) {
+      added.push(edit);
+      // An archived replay must never demote a committed local record.
+      if (unconfirmed?.has(edit.operation)) queued.add(edit.operation);
+    }
   }
-  const queued = new Set(pending), replaced = new Set<string>(), conflicts = new Set<string>();
+  const replaced = new Set<string>(), conflicts = new Set<string>();
   const ordered: Action[] = [], visiting = new Set<string>(), applied = new Set<string>();
   function visit(edit: Action) {
     if (applied.has(edit.operation)) return;

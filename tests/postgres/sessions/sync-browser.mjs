@@ -181,6 +181,100 @@ export async function checkUndoFirst(fixture) {
   console.log("Undo before history, empty inbox, restart, reversed duplicates and independent offline tap passed.");
 }
 
+async function changedReceipt(operation, confirm) {
+  const send = session.pair;
+  let changed = false;
+  session.pair = async (id, fields, ...args) => {
+    const result = await send(id, fields, ...args);
+    if (fields[2] !== "pair-receipt" || fields[9] !== operation) return result;
+    changed = true;
+    return [["0".repeat(64)]];
+  };
+  try {
+    await confirm();
+    return false;
+  } catch {
+    return changed;
+  } finally {
+    session.pair = send;
+  }
+}
+
+export async function checkConfirmedImport(fixture) {
+  const { attempts, lose, queue, abortWrite, scan, sql } = fixture;
+  for (const competing of [false, true]) {
+    const { owner, phone, target, visit, configure, committed, tap, sync, secret } =
+      await pairedDevices(fixture, competing ? "CompetingUndo" : "ImportControl");
+    const { account, passphrase } = owner;
+    const pending = call("pendingRevisions", account), local = call("localBreaks", account);
+    const parent = await visit(owner, async writer => {
+      const parent = await writer(tap);
+      await writer(sync);
+      return parent;
+    });
+    const undo = call("undoBreak", account, parent);
+    const { stale, missing, archived } = await visit(phone, async (reader, offline) => {
+      const initial = await reader(sync);
+      assert.ok(matches(initial.operations, [parent]) && !initial.pending);
+      await offline(true);
+      const stale = competing && await reader(undo);
+      const missing = await reader(tap);
+      assert.ok(matches(await reader(pending), competing ? [stale, missing] : [missing]));
+      const archived = await reader(queue(account));
+      await offline(false);
+      return { stale, missing, archived };
+    });
+    const winner = await visit(owner, async writer => {
+      const winner = await writer(undo);
+      await writer(sync);
+      await writer(call("revoke", account, target, passphrase));
+      return winner;
+    });
+    committed([parent, winner]);
+    const fresh = { ...owner, passphrase: secret() };
+    const current = await configure(fresh.passphrase, phone.passphrase);
+    await visit(owner, writer => writer(sync));
+    const confirm = call("importBreaks", account, phone.passphrase, true);
+    const before = attempts("/revisions").length;
+    const { draft, saved } = await visit(fresh, async reader => {
+      const initial = await reader(sync);
+      assert.ok(matches(initial.operations, [parent, winner]) && !initial.active.length && !initial.pending);
+      assert.ok(json(await reader(queue(account))) === json(archived));
+      const draft = await reader(tap);
+      // Include the replacement's draft, the archived attempts and other accounts.
+      const saved = json(await reader(`(${retained})()`));
+      assert.equal(await reader(call("importBreaks", account, phone.passphrase, false)), 0);
+      if (stale) assert.ok(await reader(`(${changedReceipt})(${json(stale)}, () => ${confirm})`));
+      assert.ok(await reader(`(${abortWrite})("add", () => ${confirm})`));
+      assert.ok(json(await reader(`(${retained})()`)) === saved);
+      assert.ok(matches((await reader(local)).active.map(item => item.operation), [draft]));
+      assert.equal(await reader(confirm), 1);
+      assert.ok(matches(await reader(pending), [draft, missing]));
+      lose("/revisions");
+      await assert.rejects(reader(call("commitRevision", account, missing)));
+      committed([parent, winner, missing]);
+      return { draft, saved };
+    });
+    await visit(fresh, async reader => {
+      assert.equal(await reader(confirm), 0);
+      assert.ok(matches(await reader(pending), [draft, missing]));
+      const retainedWork = await reader(`(${retained})()`);
+      assert.ok(json(retainedWork.filter(([key]) => key[5] !== current || key.at(-1) !== missing)) === saved);
+      const view = await reader(sync);
+      assert.ok(!view.pending && matches(view.operations, [parent, winner, missing, draft]) &&
+        matches(view.active.map(item => item.operation), [missing, draft]));
+      assert.ok(json(await reader(queue(account))) === json(archived));
+    });
+    const uploads = attempts("/revisions").slice(before);
+    assert.ok(uploads.every(row => row.status === 200 && JSON.parse(row.sent).record[7] === current) &&
+      matches(uploads.map(row => JSON.parse(row.sent).record[9]), [missing, missing, draft]));
+    committed([parent, winner, missing, draft]);
+    scan();
+    sql(`DELETE FROM mood.local_accounts WHERE account_id = '${account}'`);
+    console.log("Confirmed import", competing ? "with" : "without", "a competing undo, lost reply and restart passed.");
+  }
+}
+
 export async function checkBrowserSync(fixture) {
   const { recoveryScreen, sql, attempts, rows, lose, connect, queue, scan, foreign, abortWrite } = fixture;
   const { owner, phone, target: revoked, visit, configure, committed, tap, sync, secret, time, calendar } =
@@ -275,13 +369,7 @@ export async function checkBrowserSync(fixture) {
     assert.equal(attempts("/pairing").length, requests);
     await assert.rejects(reader(call("importBreaks", foreign, phoneKey, true)));
     await assert.rejects(reader(call("importBreaks", account, replacement, true)));
-    await reader(`window.sendPair = session.pair;
-      session.pair = async (id, fields, ...args) => {
-        const result = await sendPair(id, fields, ...args);
-        return fields[2] === "pair-receipt" ? [["0".repeat(64)]] : result;
-      }; void 0`);
-    await assert.rejects(reader(confirm));
-    await reader("session.pair = sendPair; void 0");
+    assert.ok(await reader(`(${changedReceipt})(${json(acknowledged)}, () => ${confirm})`));
     assert.ok(lookups().length > 0);
     assert.ok(await reader(`(${abortWrite})("add", () => ${confirm})`));
     assert.equal((await reader(pending)).length, 0);

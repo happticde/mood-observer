@@ -554,6 +554,17 @@ and `node tests/devices/check_conflicts.mjs`. Use synthetic accounts only.
   with its original ID, the old queue unchanged and no receipt lookup for
   the older day or an edit after a known removal. Check a separate
   [fresh history](../../tests/postgres/sessions/recovery-browser.mjs).
+- Sync a break to both devices. Record an independent break offline on
+  the phone, once with and once without a pending undo of the shared
+  break. Commit the desktop undo and revoke the phone. Pair again with
+  limited access and sync before importing. Keep a new draft pending.
+  Reject a changed receipt for the competing undo and interrupt the
+  import write. Compare all encrypted queues. Confirm, lose the imported
+  break's upload reply, restart and confirm again. Expect one local copy
+  and one server row under the original ID. The desktop undo still
+  applies. The phone's conflicting undo stays in the unchanged archive.
+  The [direct checks](../../tests/devices/check_offline.mjs) also cover
+  dependent moves and competing drafts.
 - The [service checks](../../tests/postgres/sessions/pairing.mjs) exercise
   session and device proofs, blocks, stale grants and operation collisions.
   A temporary block on the first enrollment must still pause peer uploads.
