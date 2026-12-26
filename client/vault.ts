@@ -44,7 +44,7 @@ export type Grant = Readonly<{
 type Device = { status: "active"; identity: ActiveIdentity } | { status: "applicant"; identity: Applicant };
 type Restore = {
   transition: Transition; cursor: string; completed: boolean; remaining: string[];
-  count?: number; replay?: boolean;
+  count?: number; replay?: boolean; inventory?: string;
 };
 type LocalState = TransferState & {
   rotating?: boolean; ledger?: Ledger; pairing?: PairState; tip?: string; retiring?: string[]; restore?: Restore;
@@ -363,6 +363,21 @@ async function unlockSnapshot(origin: string, accountId: string, passphrase: str
 export type RecoveryStore = ReturnType<typeof recoveryVault>;
 type Restored = RecoveredEdit & { key: string; receipt: string };
 
+async function sealRestored(key: CryptoKey, scope: string[], record: Restored) {
+  if (!/^[0-9a-f]{32}$/.test(record.operation) || !/^[0-9a-f]{64}$/.test(record.key))
+    throw Error("Invalid restored revision");
+  const id = [...scope, record.operation], data = utf8.encode(JSON.stringify(record));
+  const sealed = await seal(key, id, "restored", data).finally(() => data.fill(0));
+  return { id, sealed };
+}
+
+// Keep a fixed-size commitment in the sealed checkpoint. Page boundaries may
+// change when newer edits appear between the original operations.
+async function extendInventory(previous: string, records: { operation: string; receipt: string }[]) {
+  for (const { operation, receipt } of records) previous = await hash([previous, operation, receipt]);
+  return previous;
+}
+
 async function openRestored(key: CryptoKey, scope: string[], operation: unknown, sealed: unknown) {
   if (typeof operation !== "string" || !/^[0-9a-f]{32}$/.test(operation) || typeof sealed !== "string")
     throw Error("Unknown restored revision");
@@ -385,11 +400,26 @@ async function readArchive(key: CryptoKey, scope: string[], range: IDBKeyRange, 
     return store.getAll(range, limit + 1);
   });
   if (sealed.length > limit) throw Error("Unexpected restored revision");
-  return Promise.all(sealed.map((value, i) => {
+  return Promise.all(sealed.map(async (value, i) => {
     const id = ids.result[i];
     if (!Array.isArray(id) || id.length !== scope.length + 1) throw Error("Invalid recovery scope");
-    return openRestored(key, scope, id.at(-1), value);
+    const operation = id.at(-1);
+    if (typeof operation !== "string" || !/^[0-9a-f]{32}$/.test(operation)) throw Error("Invalid recovery operation");
+    const record = await openRestored(key, scope, operation, value).catch(() => undefined);
+    return { operation, record, sealed: value };
   }));
+}
+
+async function archiveInventory(key: CryptoKey, scope: string[], restore: Restore) {
+  if (restore.count === undefined) throw Error("Missing archive count");
+  const entries = await readArchive(key, scope, queue(scope), restore.count);
+  const rows = entries.flatMap(({ record }) =>
+    record?.generation && typeof record.limited === "boolean" ? [record] : []);
+  const missing = restore.count - rows.length;
+  if (!missing && ((rows.at(-1)?.operation ?? "") !== restore.cursor ||
+      restore.inventory !== undefined && await extendInventory("", rows) !== restore.inventory))
+    throw Error("Archive does not match checkpoint");
+  return { entries, rows, missing };
 }
 
 // Keep uncommitted identities out of ordinary unlock and first activation.
@@ -544,7 +574,7 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
       // rows until the service returns their exact authenticated receipts.
       if (restore.transition[2] === "recover" &&
           (restore.count === undefined || restore.completed && restore.remaining.length))
-        restore = { ...restore, cursor: "", completed: false, count: 0, replay: true };
+        restore = { ...restore, cursor: "", completed: false, count: 0, inventory: undefined, replay: true };
       return {
         get active() { return state.status === "active"; },
         get identity() { return state.identity; },
@@ -573,30 +603,81 @@ export function recoveryVault(origin: string, accountId: string, argon: Argon2id
           state = active;
           restore = progress;
         },
+        async repair(read: (after: string) => Promise<{ cursor: string; completed: boolean; records: Restored[] }>) {
+          if (state.status !== "active" || !restore.completed || restore.count === undefined ||
+              restore.remaining.length || restore.transition[2] !== "recover") throw Error("No completed archive");
+          const { entries, missing } = await archiveInventory(key, scope, restore).catch(() => {
+            throw Error("Cannot verify the local archive. Keep this browser's data and compare with a known good copy.");
+          });
+          current();
+          if (!missing) return { restored: 0, missing: 0 };
+
+          // Keep the completed checkpoint and every readable receipt. A new
+          // write in the live generation cannot stand in for a lost archive row.
+          const prior = new Map(entries.map(({ operation, record }) => [operation, record]));
+          const copies: { id: string[]; sealed: string }[] = [];
+          let cursor = "", last = "", inventory = "", count = 0;
+          while (cursor < restore.cursor) {
+            const batch = await read(cursor);
+            for (const record of batch.records) {
+              const { operation, receipt } = record;
+              if (operation > restore.cursor) break;
+              const old = prior.get(operation);
+              if (!prior.has(operation)) {
+                if (record.generation === scope[4]) continue;
+                // A count-only checkpoint identifies a deleted final row by
+                // its cursor. It cannot identify a deleted interior row.
+                if (restore.inventory === undefined && operation !== restore.cursor) return { restored: 0, missing };
+              }
+              if (old && old.receipt !== receipt) return { restored: 0, missing };
+              if (!old?.generation || typeof old.limited !== "boolean")
+                copies.push(await sealRestored(key, scope, record));
+              prior.delete(operation);
+              inventory = await extendInventory(inventory, [record]);
+              last = operation;
+              count++;
+            }
+            cursor = batch.cursor;
+            if (batch.completed) break;
+          }
+          if (prior.size || last !== restore.cursor || count !== restore.count || copies.length !== missing ||
+              restore.inventory !== undefined && inventory !== restore.inventory)
+            return { restored: 0, missing };
+          await update(latest, false, (_, recovery) => {
+            // Another tab can repair the archive without changing the vault.
+            const range = queue(scope);
+            const ids = recovery.getAllKeys(range, entries.length + 1);
+            const values = recovery.getAll(range, entries.length + 1);
+            values.onsuccess = () => {
+              if (values.result.length !== entries.length || entries.some(({ operation, sealed }, i) =>
+                  values.result[i] !== sealed || indexedDB.cmp(ids.result[i], [...scope, operation]) !== 0))
+                recovery.transaction.abort();
+            };
+            for (const copy of copies) recovery.put(copy.sealed, copy.id);
+          });
+          return { restored: copies.length, missing: 0 };
+        },
         async checkpoint(cursor: string, completed: boolean, records: Restored[]) {
           if (state.status !== "active" || restore.completed || restore.count === undefined)
             throw Error("No restore in progress");
           const remaining = restore.remaining.filter(id => !records.some(record => record.receipt === id));
           const count = restore.count + records.length;
-          const previous = latest, progress = { ...restore, cursor, completed, remaining, count,
+          const inventory = restore.count > 0 && restore.inventory === undefined ? undefined :
+            await extendInventory(restore.inventory ?? "", records);
+          const previous = latest, progress = { ...restore, cursor, completed, remaining, count, inventory,
             replay: completed ? undefined : restore.replay };
           const active = { ...state, restore: progress };
           const next = { ...previous, snapshot: await encryptSnapshot(key, scope, active) };
           // A shortened reply cannot advance past a known row, including at the end.
           const prior = restore.replay ? await readArchive(key, scope, IDBKeyRange.bound(
             [...scope, restore.cursor], [...scope, completed ? "f".repeat(32) : cursor], true), records.length) : [];
-          if (prior.some(old => !records.some(row => row.operation === old.operation && row.receipt === old.receipt)))
+          if (prior.some(old => !old.record ||
+              !records.some(row => row.operation === old.operation && row.receipt === old.record?.receipt)))
             throw Error("Restored revision missing or changed");
-          const copies = await Promise.all(records.map(async record => {
-            if (!/^[0-9a-f]{32}$/.test(record.operation) || !/^[0-9a-f]{64}$/.test(record.key))
-              throw Error("Invalid restored revision");
-            const id = [...scope, record.operation], data = utf8.encode(JSON.stringify(record));
-            const sealed = await seal(key, id, "restored", data).finally(() => data.fill(0));
-            return { id, sealed, replace: prior.some(old => old.operation === record.operation) };
-          }));
+          const copies = await Promise.all(records.map(record => sealRestored(key, scope, record)));
           await update(previous, false, (vaults, recovery) => {
             for (const copy of copies) {
-              if (copy.replace) recovery.put(copy.sealed, copy.id);
+              if (prior.some(old => old.operation === copy.id.at(-1))) recovery.put(copy.sealed, copy.id);
               else recovery.add(copy.sealed, copy.id);
             }
             vaults.put(next, id);
@@ -867,11 +948,10 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
             // A missing page or row might contain an undo. Never publish a partial prefix.
             if (!restore.completed || restore.remaining.length || restore.count === undefined)
               return { records: [], provisional: true };
-            const rows = await readArchive(key, scope, queue(scope), restore.count).catch(() => undefined);
+            const inventory = await archiveInventory(key, scope, restore).catch(() => undefined);
             await guard();
-            if (!rows || rows.length !== restore.count || rows.some(row => !row.generation || typeof row.limited !== "boolean"))
-              return { records: [], provisional: true };
-            const records = rows.filter(row => row.generation !== scope[4])
+            if (!inventory || inventory.missing) return { records: [], provisional: true };
+            const records = inventory.rows.filter(row => row.generation !== scope[4])
               .map(({ operation, intent, generation, limited }) => ({ operation, intent, generation, limited }));
             return { records, provisional: false };
           },

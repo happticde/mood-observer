@@ -416,15 +416,23 @@ and `python3 tests/devices/check_recovery_transition.py`.
   between batches and abort the second local write. Expect one transition,
   three locally readable records and one new reader. Reopen offline and
   find both breaks once each in the ordinary list. Verify that a missing
-  preview receipt can be retried. Remove or swap a sealed row and check
-  that the warning appears while a new pending break stays intact.
+  preview receipt can be retried.
+- Restart the test service before the completed archive checks. Expect no
+  revision download for an intact archive. Remove or swap a sealed row,
+  restart the browser and verify the provisional warning. Reject a wrong
+  document. A shortened reply must report one unresolved row and a safe
+  next step. Abort the repair write, restart and retry. Expect one repair,
+  both read-only breaks visible offline and no download on the next resume.
+  Check one recovery transition, no uploads and unchanged encrypted queues.
   Check that both old readers fail to open new copies. Require new approval on a returning
   profile. Check the separate loss warning, document answers and explicit
   fresh start. Compare the old queue and the other account byte for byte.
 - The [paired browser check](../../tests/postgres/sessions/sync-browser.mjs)
   resumes an older checkpoint and rejects a reply that skips a saved row.
   Across three pages, six committed edits including one targeted undo
-  leave four read-only breaks. Unlock the recording screen offline, check
+  leave four read-only breaks. With a count-only checkpoint, report an
+  unidentified interior gap and repair a missing final row by its saved
+  operation. Unlock the recording screen offline, check
   its provisional warning and lock it again. Repeated sync must upload
   no archived operation. The [offline check](../../tests/devices/check_offline.mjs)
   also covers a child arriving before its parent, moves and broken chains.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { controls } from "../../offline/check.mjs";
-import { skipFirst } from "./recovery-browser.mjs";
+import { recoveryRows, replaceCopy, skipFirst } from "./recovery-browser.mjs";
 import { retained } from "./revision-browser.mjs";
 
 const json = JSON.stringify;
@@ -12,11 +12,12 @@ const matches = (actual, expected) => json([...actual].sort()) === json([...expe
 
 // Serialize one page as the previous client did. Leave the authenticated
 // encryption, service evidence and actual IndexedDB writes in place.
-async function olderCheckpoint(resume) {
+async function olderCheckpoint(resume, countOnly = false) {
   const stringify = JSON.stringify;
   JSON.stringify = (value, ...args) => {
-    if (value?.restore) value = { ...value, restore: { ...value.restore, count: undefined } };
-    if (value?.receipt && value.intent) value = { ...value, generation: undefined, limited: undefined };
+    if (value?.restore) value = { ...value, restore: { ...value.restore, inventory: undefined,
+      count: countOnly ? value.restore.count : undefined } };
+    if (!countOnly && value?.receipt && value.intent) value = { ...value, generation: undefined, limited: undefined };
     return stringify(value, ...args);
   };
   try { return await resume(); } finally { JSON.stringify = stringify; }
@@ -256,11 +257,24 @@ export async function checkBrowserSync({ browser, applicant, recoveryScreen, sql
     // Verify the older page again before combining its edits with later pages.
     await assert.rejects(screen(`(${skipFirst})(() => ${resume})`));
     for (const completed of [false, false, true]) {
-      const batch = await screen(resume);
+      const batch = await screen(completed ? `(${olderCheckpoint})(() => ${resume}, true)` : resume);
       assert.ok(batch.restored === 2 && batch.completed === completed && batch.missing === 0);
     }
     const retry = await screen(resume);
     assert.ok(retry.completed && retry.restored === 0);
+    // The count-only client remembered the last operation but cannot
+    // identify a deleted interior row. Never guess which receipt was lost.
+    const copies = (await screen(`(${recoveryRows})()`)).filter(([scope]) =>
+      scope.length === 7 && scope[2] === account);
+    assert.equal(copies.length, 6);
+    const replace = (key, value) => screen(`(${replaceCopy})(...${json([key, value])})`);
+    await replace(copies[1][0], null);
+    const gap = await screen(resume);
+    assert.ok(!gap.completed && gap.missing === 1 && !gap.restored && gap.notice.includes("known good copy"));
+    await replace(...copies[1]);
+    await replace(copies.at(-1)[0], null);
+    const repaired = await screen(resume);
+    assert.ok(repaired.completed && repaired.restored === 1 && repaired.missing === 0);
     await screen("session.logout()");
   });
 

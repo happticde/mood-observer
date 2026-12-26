@@ -15,7 +15,7 @@ export async function skipFirst(resume) {
   try { return await resume(); } finally { session.recoveryRead = read; }
 }
 
-async function recoveryRows() {
+export async function recoveryRows() {
   const request = indexedDB.open("mood-observer");
   const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
   const store = db.transaction("recovery").objectStore("recovery");
@@ -25,7 +25,7 @@ async function recoveryRows() {
   return keys.result.map((key, index) => [key, values.result[index]]);
 }
 
-async function replaceCopy(key, value) {
+export async function replaceCopy(key, value) {
   const request = indexedDB.open("mood-observer");
   const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
   const tx = db.transaction("recovery", "readwrite");
@@ -39,7 +39,7 @@ async function replaceCopy(key, value) {
 // Neither the retired writer nor its revoked peer has a valid grant left.
 // The old browser now has only an unrelated account's locked vault and queue.
 export async function checkBrowserRecovery({ browser, applicant, sql, signIn, attempts, rows, local, inspect,
-    abortWrite, lose, first, other, exposure, history, vault, queue, checkOther, kept }) {
+    abortWrite, lose, restart, first, other, exposure, history, vault, queue, checkOther, kept }) {
   const { account, root, user, recovery: { document } } = first;
   const id = json(account), passphrase = secret(), next = secret(), observation = secret();
   const oldReaders = [root[7], exposure.previous.grants[0][0][8]];
@@ -242,20 +242,71 @@ export async function checkBrowserRecovery({ browser, applicant, sql, signIn, at
     const pending = await screen(call("recordBreak", account, { zone: "UTC", calendar: observation }));
     const sealed = json(await screen(queue(account)));
     rows.push(sealed);
-    const list = call("localBreaks", account);
     const copies = (await screen(stored)).filter(([scope]) => scope.length === 7 && scope[5] === recovered[7]);
     assert.equal(copies.length, 3);
-    const [key, original] = copies[0];
-    for (const value of [null, copies[1][1], original]) {
-      await screen(`(${replaceCopy})(...${json([key, value])})`);
-      const view = await screen(list);
-      assert.ok(view.pending === 1 && view.active.some(entry => entry.operation === pending && !entry.recovered));
-      if (value === original) assert.ok(view.active.length === 3);
-      else assert.ok(view.provisional && view.active.length === 1);
-      assert.ok(json(await screen(queue(account))) === sealed);
-    }
-    return { pending, sealed };
+    return { pending, sealed, copies };
   });
+
+  // Start the repair scenarios with a cold service and a separate request budget.
+  await restart();
+  const uploads = attempts("/revisions").length, prior = evidence();
+  const list = call("localBreaks", account);
+  async function checkList(screen, damaged) {
+    await screen(call("unlock", account, passphrase));
+    const view = await screen(list);
+    assert.ok(view.pending === 1 && view.active.some(entry => entry.operation === queued.pending && !entry.recovered));
+    assert.equal(view.provisional, damaged);
+    assert.equal(view.active.length, damaged ? 1 : 3);
+    if (!damaged) {
+      for (const [operation, intent] of history) assert.ok(await screen(read(operation)) === intent);
+      const restored = view.active.filter(entry => entry.recovered);
+      assert.ok(restored.length === 2 && restored.every(entry => history.get(entry.operation) === entry.intent));
+      await assert.rejects(screen(call("undoBreak", account, restored[0].operation)));
+    }
+    assert.ok(json(await screen(queue(account))) === queued.sealed && json(await screen(checkOther)) === kept);
+  }
+
+  // The current generation already has a committed edit. Its presence in a
+  // recovery page must never fill a hole in the previous generation.
+  for (const [key, value] of [[queued.copies[0][0], null], [queued.copies[2][0], queued.copies[1][1]]]) {
+    await browser(async (screen, offline) => {
+      await connect(screen);
+      const count = reads().length;
+      const intact = await screen(resume);
+      assert.ok(intact.completed && !intact.restored && !intact.missing && reads().length === count);
+      await offline(true);
+      await checkList(screen, false);
+      await screen(`(${replaceCopy})(...${json([key, value])})`);
+    });
+    await browser(async (screen, offline) => {
+      await offline(true);
+      await checkList(screen, true);
+      await offline(false);
+      await connect(screen);
+      const damaged = json(await screen(snapshot));
+      const count = reads().length;
+      await assert.rejects(screen(recovery("resume", passphrase, other.recovery.document)));
+      assert.equal(reads().length, count);
+      const short = await screen(`(${skipFirst})(() => ${resume})`);
+      assert.ok(!short.completed && short.missing === 1 && !short.restored && short.notice.includes("retry"));
+      assert.ok(json(await screen(snapshot)) === damaged);
+      assert.ok(await screen(`(${abortWrite})("put", () => ${resume})`));
+      assert.ok(json(await screen(snapshot)) === damaged);
+    });
+    await browser(async (screen, offline) => {
+      await connect(screen);
+      const count = reads().length;
+      const batch = await screen(resume);
+      assert.ok(batch.completed && batch.missing === 0 && batch.restored === 1 && reads().length > count);
+      const after = reads().length;
+      const retry = await screen(resume);
+      assert.ok(retry.completed && retry.missing === 0 && !retry.restored && reads().length === after);
+      await offline(true);
+      await checkList(screen, false);
+    });
+    assert.ok(commits().length === 1 && attempts("/revisions").length === uploads && evidence() === prior);
+  }
+  console.log("Completed archive, missing and substituted rows, interrupted repair and offline retry passed.");
   console.log("Total loss, stale evidence, lost reply, resumed batches and one new reader passed.");
 
   const fresh = await browser(async screen => {

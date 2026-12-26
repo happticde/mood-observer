@@ -17,6 +17,33 @@ Open only the sections relevant to the current decision or work item.
 | What has engineering accepted? | [Architecture decision index](docs/architecture/overview.md#client-strategy). Proposals remain open. |
 | What comes next? | [Mood Observer project](https://github.com/orgs/happticde/projects/3) and linked issues for delivery. See the [roadmap](docs/product/roadmap.md) for release goals. |
 
+## Verification scope and evidence
+
+In the issue's Verification section, name the environment, the permitted
+actions and the expected result. Use synthetic accounts, observations,
+credentials and recovery material only. Keep personal profiles, production
+data and third-party systems outside the test. Report sanitized results
+without secrets, raw traffic or database dumps.
+
+- **Local regression tests.** Use the [documented fixtures](docs/agents/dev-env.md)
+  with disposable profiles and isolated services. Simulate damage and
+  interruptions only in test copies. Check both the permitted operation
+  and the expected rejection. Verify what stays unchanged across restarts,
+  retries and background work, including other accounts and pending edits.
+- **Deployed client checks.** Use only the authorized test deployment and
+  devices. Record desktop and Android results separately. Identify any
+  simulated components and the behavior they leave unverified.
+- **Independent security review.** Link a separate review of the deployed
+  system against the [security requirements](docs/architecture/security-architecture.md#evidence-still-required).
+  Local tests and the implementation author's own review cannot satisfy
+  this requirement.
+
+For [final acceptance](docs/architecture/implementation-plan.md#final-acceptance),
+record each result against the same merged commit. If a required check
+fails or cannot run, keep its criteria intact. Record the blocker and the
+next step, including any authorization or specialist review needed.
+Keep the release on hold until all required pre-release checks pass.
+
 ## Standard AIDLC workflow
 
 Apply the [AI Development Lifecycle (AIDLC)](docs/product/product-decisions.md)
