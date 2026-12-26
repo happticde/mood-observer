@@ -55,7 +55,7 @@ await assert.rejects(upgrade("pair-recover-full", peer));
 const full = await upgrade("pair-peer-full", peer);
 const restored = await upgrade("pair-recover-full", recovery);
 const observation = day => JSON.stringify({ day, calendar: "zone-1", observation: "08:00 synthetic" });
-const make = intent => prepareRevision(hpke, active, randomBytes(16).toString("hex"), intent);
+const make = (intent, parent) => prepareRevision(hpke, active, nonce(16), intent, undefined, undefined, parent);
 const morning = await make(observation(firstDay)), earlier = await make(observation("2031-06-06"));
 const send = (revision, scope = limited, source = active) => deliverRevision(hpke, scope, revision, source);
 const read = (copy, scope = limited, revision = morning) =>
@@ -67,12 +67,18 @@ assert.ok(await send(earlier) === null);
 for (const day of [firstDay, "2031-06-06"]) {
   const intent = JSON.stringify(captureBreak(new Date(day + "T06:00:00Z"), configuration));
   const original = await make(intent), operation = original.record[9];
-  const undo = undoBreak({ records: [{ operation, intent }], pending: 1 }, operation);
-  for (const revision of [original, await make(JSON.stringify(undo))]) {
+  const undo = JSON.stringify(undoBreak({ records: [{ operation, intent }], pending: 1 }, operation));
+  for (const revision of [original, await make(undo), await make(undo, operation)]) {
     const copy = await send(revision);
     if (day < firstDay) assert.equal(copy, null);
-    else assert.ok(copy && await read(copy, limited, revision) ===
-      (revision === original ? intent : JSON.stringify(undo)));
+    else assert.ok(copy && await read(copy, limited, revision) === (revision === original ? intent : undo));
+  }
+  if (day === firstDay) {
+    // Both signatures are valid, but the signed parent differs from the encrypted undo target.
+    const mismatch = await make(undo, morning.record[9]);
+    const copy = await send(mismatch);
+    assert.ok(copy);
+    await assert.rejects(read(copy, limited, mismatch));
   }
 }
 for (const bad of [observation("2031-02-29"), "unknown", JSON.stringify({ day: firstDay, history: [] })])

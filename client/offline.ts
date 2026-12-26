@@ -45,6 +45,12 @@ export function readEdit({ operation, intent }: Edit): Action {
   return { operation, ...action };
 }
 
+export function checkTarget(edit: Action, parent: Action | undefined): asserts parent is Action {
+  if (!parent || parent.kind === "undo" || parent.kind === "withdraw" ||
+      parent.day !== (edit.from ?? edit.day) || parent.calendar !== edit.calendar)
+    throw Error("Missing or invalid target");
+}
+
 // Each version has at most one committed successor. Never let a queued
 // sibling of that successor win by replay order. Keep it for local review.
 export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = []) {
@@ -67,9 +73,7 @@ export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = 
     visiting.add(edit.operation);
     if (edit.target) {
       const parent = known.get(edit.target);
-      if (!parent || parent.kind === "undo" || parent.kind === "withdraw" ||
-          parent.day !== (edit.from ?? edit.day) || parent.calendar !== edit.calendar)
-        throw Error("Missing or invalid target");
+      checkTarget(edit, parent);
       visit(parent);
       if (replaced.has(parent.operation) || conflicts.has(parent.operation)) {
         if (!queued.has(edit.operation)) throw Error("Revision conflict");

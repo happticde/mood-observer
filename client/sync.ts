@@ -125,8 +125,11 @@ export function foreground({ session, hpke, identity, pair, transfer, pairingSta
     },
     async syncBreaks(signal: AbortSignal, distribute = true) {
       const { edits, state } = await receive();
-      await apply(edits, new Set(), signal, state.tips);
-      if ("request" in identity) await transfer.receiveHistory(signal);
+      if ("request" in identity) {
+        // A standalone undo can precede its parent in the authorized inbox.
+        if (edits.length) await transfer.receiveCopies(edits, state.tips, signal);
+        await transfer.receiveHistory(signal);
+      } else await apply(edits, new Set(), signal, state.tips);
       const { records, pendingIds } = await writer().records(current);
       // Commit parents first. Keep stale offline siblings encrypted for review.
       const { ordered } = mergeEdits([], records, pendingIds);

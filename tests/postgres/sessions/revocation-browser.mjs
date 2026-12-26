@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { recipient } from "./pairing-browser.mjs";
 import { checkBrowserRecovery } from "./recovery-browser.mjs";
 import { checkBrowserConflicts } from "./conflicts-browser.mjs";
-import { checkBrowserSync } from "./sync-browser.mjs";
+import { checkBrowserSync, checkUndoFirst } from "./sync-browser.mjs";
 import { checkBrowserCalendar } from "./calendar-browser.mjs";
 import { retained } from "./revision-browser.mjs";
 
@@ -324,6 +324,8 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
   await restart();
   await checkBrowserConflicts({ browser, applicant, sql, attempts, rows, local, inspect, abortWrite, lose,
     enroll, connect, vault, queue, scan });
+  await restart();
+  await checkUndoFirst({ browser, applicant, sql, attempts, local, enroll, connect, scan });
   await restart();
   await checkBrowserSync({ browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll, connect, queue, abortWrite,
     scan, foreign: other.account });

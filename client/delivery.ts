@@ -179,6 +179,7 @@ export async function openDelivery(hpke: Hpke, delivery: Delivery, record: strin
   }
   const scalar = unhex(recipientKey);
   return decryptVerified(hpke, scalar, record, copy, intent => {
+    checkParent(record, intent);
     check(!mutation(intent).from && eligible(intent, delivery));
     return intent;
   }).finally(() => scalar.fill(0));

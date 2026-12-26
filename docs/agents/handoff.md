@@ -1,15 +1,17 @@
 # Mood Observer handoff
 
 **Next session · v0.1.0.** Check the merge and acceptance criteria for
-[completed archive repair](https://github.com/happticde/mood-observer/issues/40).
-Check the board for the next blocker in
+[undo before parent](https://github.com/happticde/mood-observer/issues/41).
+Check the board and resume
 [final acceptance](https://github.com/happticde/mood-observer/issues/2).
 Repeat acceptance on one merged candidate. Include
-[recovered breaks](dev-env.md#content-recovery-and-fresh-start),
+[recovery and archive repair](dev-env.md#content-recovery-and-fresh-start),
+[out-of-order undo](dev-env.md#alternating-writers-and-confirmed-import),
 [scoped peer delivery](dev-env.md#calendar-and-delayed-delivery) and
 [authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore).
-Keep independent security review and deployed desktop and Android evidence
-linked to that revision. Leave publication and closing the milestone to the owner.
+Link evidence for signed user archive restoration, independent security
+review and deployed desktop and Android checks to that revision.
+Leave publication and closing the milestone to the owner.
 
 **Security boundary.** Check blocks and [permanent removals](../architecture/security-architecture.md#permanent-device-removal)
 inside every transaction. Keep [conflict restrictions](../architecture/security-architecture.md#competing-device-changes)

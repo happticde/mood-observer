@@ -3,7 +3,7 @@ import { inbox, openEnvelope, proveEnvelope, sealEnvelope } from "./envelope.js"
 import { check, hash, nonce, same } from "./exchange.js";
 import type { Applicant } from "./exchange.js";
 import type { ActiveIdentity } from "./identity.js";
-import { captureBreak, mergeEdits, readEdit, validDay, visibleEdits } from "./offline.js";
+import { captureBreak, checkTarget, mergeEdits, readEdit, validDay, visibleEdits } from "./offline.js";
 import type { Calendar, Edit } from "./offline.js";
 import type { PairState } from "./pairing.js";
 import { beforeRemoval } from "./revision.js";
@@ -55,6 +55,25 @@ function expands(view: Edit, replacement: Edit, firstDay: string) {
      prior.kind === "withdraw" && next.day < firstDay && next.from === prior.day && prior.target === next.target);
 }
 
+// Each unresolved chain must start at an absent parent and have at most
+// one committed successor per edit. Reject forks and cycles before saving.
+function checkWaiting(waiting: Map<string, Edit>) {
+  const successor = new Map<string, string>();
+  for (const edit of waiting.values()) {
+    const child = readEdit(edit);
+    check(!!child.target && !successor.has(child.target));
+    const parent = waiting.get(child.target);
+    if (parent) checkTarget(child, readEdit(parent));
+    successor.set(child.target, child.operation);
+  }
+  let reachable = 0;
+  for (const target of successor.keys()) {
+    if (waiting.has(target)) continue;
+    for (let id = successor.get(target); id; id = successor.get(id)) ++reachable;
+  }
+  check(reachable === waiting.size);
+}
+
 // Keep out-of-order children encrypted until the visible ancestry is available.
 // A shorter summary, duplicate or empty page never clears an outstanding ID.
 export function reconcile(local: Edit[], pending: string[], progress: Progress, incoming: Edit[],
@@ -86,6 +105,7 @@ export function reconcile(local: Edit[], pending: string[], progress: Progress, 
       applied.push(edit);
     }
   } while (waiting.size < previous);
+  checkWaiting(waiting);
   mergeEdits([], [...known.values()], pending);
   progress.waiting = [...waiting.values()];
   progress.missing = [...missing].filter(id => !known.has(id) || waiting.has(id) || full && partial(known.get(id)!));
@@ -291,20 +311,35 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     await send(chain, { kind: "request", missing: progress.missing, parts });
   }
 
+  // Persist verified copies before reading the relay. A failed or empty
+  // inbox must leave unresolved children provisional across restarts.
+  function delivery(tips: string[], signal: AbortSignal) {
+    const saved = device.pairing, grant = saved?.fullGrant ?? saved?.approval;
+    check(!!applicant && !!saved?.active && !!grant && !!saved.approval);
+    const full = !!saved.fullGrant, firstDay = saved.active.firstDay;
+    check(validDay(firstDay));
+    const previous = device.delivery;
+    const progress = resume(grant.at(-1)!, previous);
+    const change: TransferState = { delivery: progress };
+    const apply = (incoming: Edit[]) => exclusively(async () => {
+      await guard(tips);
+      check(device.delivery === previous);
+      const { records, pendingIds } = await writer().records(current);
+      const applied = reconcile(records, pendingIds, progress, incoming, firstDay, full);
+      await checkpoint(change, applied, signal);
+    });
+    return { grant, full, firstDay, configuration: saved.approval[13], progress, change, apply };
+  }
+
   async function receiveHistory(signal: AbortSignal) {
     check(!!applicant);
     for (;;) {
-      const state = await sync(), saved = device.pairing;
-      const grant = saved?.fullGrant ?? saved?.approval;
-      check(!!saved?.active && !!grant && !!saved.approval);
-      const full = !!saved.fullGrant, firstDay = saved.active.firstDay;
-      check(validDay(firstDay));
-      const previous = device.delivery;
-      const progress = resume(grant.at(-1)!, previous);
+      const state = await sync();
+      const { grant, full, firstDay, configuration, progress, change, apply } = delivery(state.tips, signal);
       const rows = await exchange(state, await inbox(applicant, state.tip, grant, progress.after));
       current();
       if (!rows.length) return;
-      const change: TransferState = { delivery: progress }, incoming: Edit[] = [];
+      const incoming: Edit[] = [];
       const positions = new Map<string, string>();
       for (const row of rows) {
         const fields = row.slice(0, -1), cursor = row[16], sender = fields[7];
@@ -334,7 +369,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
           incoming.push(...message.edits);
           continue;
         }
-        check(message.kind === "summary" && message.configuration === saved.approval[13]);
+        check(message.kind === "summary" && message.configuration === configuration);
         await cover(progress, message, full ? undefined : firstDay);
         if (message.calendar) {
           const next = message.calendar, prior = change.calendar ?? device.calendar;
@@ -357,19 +392,16 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
       let position = BigInt(progress.after || "0");
       for (let i = 0; i < positions.size; ++i) check(positions.has(String(++position)));
       progress.after = String(position);
-      await exclusively(async () => {
-        await guard(state.tips);
-        check(device.delivery === previous);
-        const { records, pendingIds } = await writer().records(current);
-        const applied = reconcile(records, pendingIds, progress, incoming, firstDay, full);
-        await checkpoint(change, applied, signal);
-      });
+      await apply(incoming);
       if (rows.length < 16) return;
     }
   }
 
   return {
     sendHistory, requestHistory, receiveHistory, status,
+    receiveCopies(edits: Edit[], tips: string[], signal: AbortSignal) {
+      return delivery(tips, signal).apply(edits);
+    },
     calendar: () => device.calendar ?? device.pairing?.active?.configuration,
     changeZone(zone: string, signal: AbortSignal) {
       return exclusively(async () => {

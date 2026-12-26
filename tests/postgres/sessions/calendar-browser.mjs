@@ -25,7 +25,7 @@ async function tapAt(account, calendar, instant) {
 }
 
 // Deliver every signed row, with duplicates and the last batch first.
-function reorder() {
+export function reorder() {
   const relay = session.relay;
   window.reordered = false;
   session.relay = async (...args) => {
