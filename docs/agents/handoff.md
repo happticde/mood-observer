@@ -1,8 +1,9 @@
 # Mood Observer handoff
 
 **Next session · v0.1.0.** Check the merge and acceptance criteria for
-[undo before parent](https://github.com/happticde/mood-observer/issues/41).
-Check the board and resume
+[limited author delivery](https://github.com/happticde/mood-observer/issues/45).
+Check the board for [confirmed import with a stale undo](https://github.com/happticde/mood-observer/issues/46)
+before resuming
 [final acceptance](https://github.com/happticde/mood-observer/issues/2).
 Repeat acceptance on one merged candidate. Include
 [recovery and archive repair](dev-env.md#content-recovery-and-fresh-start),

@@ -186,6 +186,42 @@ const proposal = await exchange.createOffer(hpke, target, await hash(settings), 
 const reply = await signed(await matchKey(survivor.serviceKey, target[10]),
   await exchange.answerBody(target, proposal.offer, proposal.expected));
 const approved = await signed(peer, await exchange.approvalBody(target, proposal.offer, proposal.expected, reply));
+
+// In a separate history the full peer removes the first enrollment. The
+// limited writer can forward its own committed tap to the full peer.
+const author = [target, approved];
+const removed = await verify({ grants: [upgraded, author], changes: [revokeRoot], confirmations: [] });
+const authored = async (intent, parent) => {
+  const { record, device } = await prepareRevision(hpke, survivor, nonce(16), intent, removed.tip, approved, parent, true);
+  return { record, device };
+};
+const forward = (revision, day = firstDay, recipient = upgraded) =>
+  delivery.copyAuthored(hpke, survivor, author, day, revision, recipient);
+const receive = (message, receipt, day = firstDay) =>
+  delivery.openAuthored(hpke, applicant, full.grant, author, day, message, receipt);
+const intent = JSON.stringify(captureBreak(new Date(firstDay + "T06:00:00Z"), configuration));
+const tap = await authored(intent), operation = tap.record[9];
+const receipt = await hash(tap.record.slice(0, -1));
+const message = await forward(tap);
+assert.deepEqual(await receive(message, receipt), { operation, intent });
+await assert.rejects(forward(tap, "2031-06-08"));
+await assert.rejects(receive(message, receipt, "2031-06-08"));
+await assert.rejects(forward(tap, firstDay, basic));
+await assert.rejects(delivery.openAuthored(hpke, applicant, grant, author, firstDay, message, receipt));
+await assert.rejects(delivery.openAuthored(hpke, applicant, full.grant, basic, firstDay, message, receipt));
+await assert.rejects(forward({ record: outside.record, device: outside.device }));
+await assert.rejects(receive(message));
+await assert.rejects(receive(message, nonce()));
+const another = await forward(await authored(intent));
+await assert.rejects(receive({ record: message.record, copy: another.copy }, receipt));
+const move = JSON.stringify(moveBreak({ records: [{ operation, intent }], pending: 0 }, operation, "2031-06-06"));
+const correction = await authored(move, operation);
+await assert.rejects(forward(correction));
+// A sender's earlier claimed day cannot override the recipient's saved binding.
+const premature = await forward(correction, "2031-06-06");
+await assert.rejects(receive(premature, await hash(correction.record.slice(0, -1))));
+console.log("Limited author delivery, full recipient, original day, signed record and committed receipt passed.");
+
 const history = { grants: [basic, [target, approved]], changes: [], confirmations: [] };
 let durable;
 const relay = {

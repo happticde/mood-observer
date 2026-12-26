@@ -172,10 +172,10 @@ export async function verifyRecord(root: string[], writer: CryptoKey, operation:
 
 // Use the verified membership history for this generation. A later revocation
 // preserves earlier writes, including those received after the peer was removed.
-export function beforeRemoval(root: string[], state: { tips: string[]; changes: string[][] }, record: string[]) {
+export function beforeRemoval(root: string[], state: { tips: string[]; changes: string[][] }, record: string[],
+    writer = record[7]) {
   const index = state.tips.indexOf(record[8]);
   check(index >= 0 && same(record.slice(3, 7), root.slice(3, 7)));
-  const writer = record[7];
   for (const change of state.changes.slice(0, index)) {
     const removed = change[2] === "resolve" ? [...change[12].split(","), ...change[13].split(",")] : [change[8]];
     if (removed.includes(writer)) return false;

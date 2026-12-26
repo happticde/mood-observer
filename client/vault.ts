@@ -829,9 +829,10 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           latest = next;
           available();
         }
-        const transfer = transfers({ session, hpke, identity, device, writer, current: available, guard, sync, checkpoint });
-        const { invalidate, receiveAll, receipt, ...controller } = pairing(identity, session, hpke, available,
-          approvalKey, device.pairing, savePair, sync, guard, boundary, transfer.calendar);
+        const { invalidate, receiveAll, receipt, authored, ...controller } = pairing(identity, session, hpke, available,
+          approvalKey, device.pairing, savePair, sync, guard, boundary, () => transfer.calendar());
+        const transfer = transfers({ session, hpke, identity, device, writer, current: available, guard, sync,
+          checkpoint, receipt, authored });
         async function archive(secret: string) {
           const from = device.importFrom;
           if (!from || !same(from.slice(0, 5), scope.slice(0, 5)) || from[5] === scope[5])

@@ -150,6 +150,8 @@ export function foreground({ session, hpke, identity, pair, transfer, pairingSta
               state.members.some(member => member.id === request[8] && member.status !== "revoked") &&
               await boundary(approval)) await transfer.sendHistory(request[8]);
         }
+      } else if (distribute && peerId && state.members[0].status === "revoked") {
+        await transfer.sendAuthored();
       }
       const local = await writer().records(current);
       current();

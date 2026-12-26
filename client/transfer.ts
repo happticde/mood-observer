@@ -1,11 +1,12 @@
 import { dispatch, serialize } from "./conflicts.js";
+import { copyAuthored, openAuthored } from "./delivery.js";
 import { inbox, openEnvelope, proveEnvelope, sealEnvelope } from "./envelope.js";
 import { check, hash, nonce, same } from "./exchange.js";
 import type { Applicant } from "./exchange.js";
 import type { ActiveIdentity } from "./identity.js";
 import { captureBreak, checkTarget, mergeEdits, readEdit, validDay, visibleEdits } from "./offline.js";
 import type { Calendar, Edit } from "./offline.js";
-import type { PairState } from "./pairing.js";
+import type { pairing, PairState } from "./pairing.js";
 import { beforeRemoval } from "./revision.js";
 import type { Hpke } from "./revision.js";
 import type { Verified } from "./revocation.js";
@@ -29,7 +30,7 @@ export type TransferState = {
   sent?: Record<string, string>;
   sending?: Record<string, Sequence>;
 };
-type Context = {
+type Context = Pick<ReturnType<typeof pairing>, "receipt" | "authored"> & {
   identity: ActiveIdentity | Applicant; hpke: Hpke; session: ReturnType<typeof createSession>;
   device: TransferState & { pairing?: PairState }; writer(): ReturnType<typeof createWriter>; current(): void;
   sync(): Promise<Verified>; guard(tips?: string[]): Promise<void>;
@@ -41,7 +42,8 @@ type Summary = {
   calendar?: Version; boundaries?: Record<string, string>;
 };
 type Page = Summary & { position: string; part: number; count: number };
-type Message = Page | { kind: "batch"; edits: Edit[] } | (Request & { kind: "request" });
+type Authored = { kind: "authored"; copies: Awaited<ReturnType<typeof copyAuthored>>[] };
+type Message = Page | Authored | { kind: "batch"; edits: Edit[] } | (Request & { kind: "request" });
 const validId = (id: string) => typeof id === "string" && /^[0-9a-f]{32}$/.test(id);
 const batchSize = 16;
 const pageSize = 64;
@@ -197,7 +199,8 @@ export async function cover(progress: Progress, page: Page, firstDay?: string) {
   for (const key of Object.keys(blocks)) if (!used.has(key)) delete blocks[key];
 }
 
-export function transfers({ identity, hpke, session, device, writer, current, sync, guard, checkpoint }: Context) {
+export function transfers({ identity, hpke, session, device, writer, current, sync, guard, checkpoint,
+    receipt, authored }: Context) {
   const { root } = identity.enrollment, account = root[4];
   const applicant = "request" in identity ? identity : undefined;
   const local = applicant?.request[8] ?? root[7];
@@ -228,11 +231,53 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     check(!!live && same(live.at(-1)!, grant) &&
       state.members.some(member => member.id === request[8] && member.status !== "revoked"));
     const author = applicant && state.grants.find(([row]) => same(row, applicant.request));
-    if (applicant && message.kind !== "request") check(author?.length === 4);
+    if (message.kind === "authored")
+      check(state.members[0].status === "revoked" && author?.length === 2 && chain.length === 4);
+    else if (applicant && message.kind !== "request") check(author?.length === 4);
     const fields = await sealEnvelope(hpke, identity, state.tip, request, grant,
       { ...message, authority: author ? await hash(author.at(-1)!) : "" });
     await exchange(state, fields);
     current();
+  }
+
+  // Random operation IDs can sort before an earlier page. Rescan on each
+  // visit and skip unchanged pages only after the relay acknowledged them.
+  async function sendAuthored() {
+    const state = await sync();
+    const chain = state.grants.find(([request]) => request[8] === local);
+    const firstDay = device.pairing?.active?.firstDay;
+    check(!!applicant && state.members[0].status === "revoked" && chain?.length === 2 && validDay(firstDay));
+    // The device list can defer a delivery, never grant access. A blocked
+    // reader keeps its previous checkpoint while other readers catch up.
+    const { scope, entries } = await session.devices(account);
+    current();
+    check(same(scope, state.scope));
+    const blocked = new Set(entries.filter(entry => entry.blocked).map(entry => entry.id));
+    const readers = state.grants.filter(target => target.length === 4 && !blocked.has(target[0][8]) &&
+      state.members.some(member => member.id === target[0][8] && member.status !== "revoked"));
+    if (!readers.length) return;
+    let after = "";
+    for (let page = 0; ; ++page) {
+      const revisions = await authored(after);
+      if (!revisions.length) return;
+      const digest = await hash(revisions.map(({ record }) => record[14]));
+      for (const target of readers) {
+        const key = await hash(["authored", await hash(target[3]), String(page)]);
+        if (device.sent?.[key] === digest) continue;
+        const copies = [];
+        for (const revision of revisions) {
+          check(beforeRemoval(root, state, revision.record) && !beforeRemoval(root, state, revision.record, root[7]));
+          copies.push(await copyAuthored(hpke, applicant, chain, firstDay, revision, target));
+        }
+        await send(target, { kind: "authored", copies });
+        await exclusively(async () => {
+          await guard(state.tips);
+          await checkpoint({ sent: { ...device.sent, [key]: digest } }, []);
+        });
+      }
+      if (revisions.length < batchSize) return;
+      after = revisions.at(-1)!.record[9];
+    }
   }
 
   async function sendHistory(target: string) {
@@ -340,6 +385,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
       current();
       if (!rows.length) return;
       const incoming: Edit[] = [];
+      const deferred: { peer: string[][]; authority: string; copies: Authored["copies"] }[] = [];
       const positions = new Map<string, string>();
       for (const row of rows) {
         const fields = row.slice(0, -1), cursor = row[16], sender = fields[7];
@@ -360,6 +406,13 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
           check(!!parts && Object.entries(parts).every(([key, indices]) =>
             /^[0-9a-f]{64}$/.test(key) && Array.isArray(indices) && indices.every(Number.isSafeInteger)));
           change.requests = { ...device.requests, ...change.requests, [message.authority]: { missing, parts } };
+          continue;
+        }
+        if (message.kind === "authored") {
+          check(full && !!peer && state.members[0].status === "revoked" && message.authority === await hash(peer[1]) &&
+            !beforeRemoval(root, state, fields, root[7]) && Array.isArray(message.copies) &&
+            message.copies.length > 0 && message.copies.length <= batchSize);
+          deferred.push({ peer, authority: message.authority, copies: message.copies });
           continue;
         }
         // Only a full reader can attest to both sides of a hidden move.
@@ -391,6 +444,18 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
       }
       let position = BigInt(progress.after || "0");
       for (let i = 0; i < positions.size; ++i) check(positions.has(String(++position)));
+      // A reordered page can contain the first device's binding after the
+      // authored copy. Only that binding can supply the original day.
+      for (const { peer, authority, copies } of deferred) {
+        const day = (change.boundaries ?? device.boundaries)?.[authority];
+        for (const item of copies) {
+          const { record } = item;
+          check(record[7] === peer[0][8] && validId(record[9]) && beforeRemoval(root, state, record) &&
+            !beforeRemoval(root, state, record, root[7]));
+          if (!day) progress.missing.push(record[9]);
+          else incoming.push(await openAuthored(hpke, applicant, grant, peer, day, item, await receipt(record[9])));
+        }
+      }
       progress.after = String(position);
       await apply(incoming);
       if (rows.length < 16) return;
@@ -398,7 +463,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
   }
 
   return {
-    sendHistory, requestHistory, receiveHistory, status,
+    sendHistory, sendAuthored, requestHistory, receiveHistory, status,
     receiveCopies(edits: Edit[], tips: string[], signal: AbortSignal) {
       return delivery(tips, signal).apply(edits);
     },

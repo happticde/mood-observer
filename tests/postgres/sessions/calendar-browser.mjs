@@ -298,7 +298,7 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
     return queued;
   });
 
-  // The first browser stays closed throughout the change and both peer visits.
+  // The first browser stays closed throughout the change and all peer visits.
   const { control, operation, rotated } = await recoveryScreen(async writer => {
     await connect(writer, helper);
     const before = committed().length;
@@ -317,6 +317,17 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
     await writer("session.logout()");
     return { control, operation, rotated };
   });
+  async function checkRetry(before, author, id) {
+    const uploads = committed().slice(before);
+    assert.ok(uploads.length === 2 && uploads.every(row => row.status === 200));
+    const [lost, repeated] = uploads.map(row => JSON.parse(row.sent));
+    assert.ok(lost.record[7] === author && lost.record[8] === rotated && lost.record[9] === id &&
+      !lost.recipient && !repeated.recipient &&
+      ["record", "device", "recovery"].every(field => json(lost[field]) === json(repeated[field])));
+    for (const copy of [lost.device, lost.recovery]) await assert.rejects(owner.unwrap(copy), { name: "OperationError" });
+    assert.equal(sql(`SELECT count(*) FROM mood.revisions WHERE account_id = '${account}'
+      AND encode(operation_id, 'hex') = '${id}' AND recipient IS NULL`), "1");
+  }
   const before = committed().length;
   await recoveryScreen(async writer => {
     await connect(writer, helper);
@@ -332,26 +343,83 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
       throw Error(`Peer revision requests: ${first} then ${committed().length - before - first}. Edit retained: ${retained}.`,
         { cause: error });
     });
-    const uploads = committed().slice(before);
-    assert.ok(first === 1 && retry.pending === 0 && uploads.length === 2 && uploads.every(row => row.status === 200));
-    const [lost, repeated] = uploads.map(row => JSON.parse(row.sent));
-    assert.ok(lost.record[7] === peer.id && lost.record[8] === rotated && lost.record[9] === operation &&
-      !lost.recipient && !repeated.recipient &&
-      ["record", "device", "recovery"].every(field => json(lost[field]) === json(repeated[field])));
-    for (const copy of [lost.device, lost.recovery]) await assert.rejects(owner.unwrap(copy), { name: "OperationError" });
-    assert.equal(sql(`SELECT count(*) FROM mood.revisions WHERE account_id = '${account}'
-      AND encode(operation_id, 'hex') = '${operation}' AND recipient IS NULL`), "1");
+    assert.ok(first === 1 && retry.pending === 0);
+    await checkRetry(before, peer.id, operation);
+    // A temporary block must defer delivery without acknowledging the page.
+    await writer(call("changeDeviceAccess", "block", peer.id, helper.passphrase));
     await writer("session.logout()");
   });
-  await applicant(async reader => {
+  const limited = await applicant(async (reader, offline) => {
     await connect(reader, phone);
     const result = await reader(sync);
     assert.ok(result.conflicts.includes(stale) && json(await reader(pending)) === json([stale]));
     assert.ok([control, operation].every(id => result.active.filter(item =>
       item.operation === id && item.day === firstDay).length === 1) &&
       !result.active.some(item => item.day === earlier || item.operation === hidden));
-    // Inspect even the authenticated plaintext of every envelope addressed to the
-    // limited reader. A hidden day or the old parent's ID must not appear there.
+    // The limited author must be able to send its own tap in the other direction.
+    // Leave the conflicting undo in its queue throughout the retry.
+    await offline(true);
+    const id = await reader(tap(noon + 3));
+    await offline(false);
+    lose("/revisions");
+    await assert.rejects(reader(sync));
+    assert.ok(committed().length === before + 3 && committed().at(-1).status === 200 &&
+      JSON.parse(committed().at(-1).sent).record[9] === id);
+    await reader("session.logout()");
+    return id;
+  });
+  function checkTap(result) {
+    assert.ok(result.operations.filter(id => id === limited).length === 1 &&
+      result.active.filter(item => item.operation === limited && item.day === firstDay && item.zone === zone).length === 1,
+      "Expected one limited-author break on the assigned day");
+  }
+  const authorMessages = () => attempts("/relay").filter(item => {
+    const fields = JSON.parse(item.sent).fields;
+    return fields[2] === "relay" && fields[4] === account && fields[7] === target && fields[9] === peer.id &&
+      fields[8] === rotated;
+  });
+  await applicant(async writer => {
+    await connect(writer, phone);
+    assert.ok(json(await writer(pending)) === json([limited, stale].sort()));
+    await assert.rejects(writer(call("sendHistory", peer.id)));
+    checkTap(await writer(sync));
+    assert.equal(authorMessages().length, 0);
+    await checkRetry(before + 2, target, limited);
+    assert.ok(json(await writer(pending)) === json([stale]));
+    await writer(call("changeDeviceAccess", "unblock", peer.id, phone.passphrase));
+    // A lost relay reply must not require another revision to resume.
+    lose("relay");
+    await assert.rejects(writer(sync));
+    assert.ok(authorMessages().length === 1 && json(await writer(pending)) === json([stale]));
+    await writer("session.logout()");
+  });
+  await applicant(async writer => {
+    await connect(writer, phone);
+    const result = await writer(sync);
+    checkTap(result);
+    assert.equal(authorMessages().length, 2);
+    assert.ok(result.conflicts.includes(stale) && json(await writer(pending)) === json([stale]));
+    await writer("session.logout()");
+  });
+  for (let visit = 0; visit < 2; ++visit) {
+    await recoveryScreen(async reader => {
+      await connect(reader, helper);
+      if (!visit) await reader(`(${reorder})()`);
+      const result = await reader(sync);
+      checkTap(result);
+      if (!visit) assert.ok(await reader("reordered"));
+      assert.ok(!result.pending && !result.provisional && result.gaps === 0 && !result.operations.includes(stale) &&
+        [control, operation].every(id => result.active.some(item => item.operation === id)));
+      await reader("session.logout()");
+    });
+  }
+  await applicant(async reader => {
+    await connect(reader, phone);
+    const result = await reader(sync);
+    checkTap(result);
+    assert.ok(result.conflicts.includes(stale) && json(await reader(pending)) === json([stale]) &&
+      !result.active.some(item => item.day === earlier || item.operation === hidden));
+    // Include replies from both full-reader visits in the scope check.
     const { identity, pairing } = await snapshot(reader, phone);
     const messages = attempts("/relay").map(item => JSON.parse(item.sent).fields)
       .filter(fields => fields[2] === "relay" && fields[4] === account && fields[9] === target);
@@ -373,8 +441,14 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
     assert.ok(json(await writer(pending)) === json([unsent]));
     await writer("session.logout()");
   });
-  assert.equal(committed().length, before + 2);
-  console.log("The full peer retried once after first-device removal and restart. Limited delivery and exclusion passed.");
+  assert.equal(committed().length, before + 4);
+  assert.equal(authorMessages().length, 2);
+  assert.ok(authorMessages().every(item => item.status === 200));
+  assert.ok(!attempts("/relay").some(item => {
+    const fields = JSON.parse(item.sent).fields;
+    return fields[2] === "relay" && fields[4] === account && fields[9] === root[7];
+  }));
+  console.log("Full and limited peers each retried once after first-device removal. Both delivery directions passed.");
   scan();
   sql(`DELETE FROM mood.local_accounts WHERE account_id = '${account}'`);
   console.log("Moves in both directions, a stale undo and removal without disclosing the hidden day passed.");

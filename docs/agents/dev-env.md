@@ -608,14 +608,26 @@ and `python3 tests/devices/check_content_access.py`.
   device. Save another break and restart the full peer. Lose the committed
   reply, lock, unlock and retry. Expect two requests for the same operation,
   one stored row and no copy for the removed device. Check both breaks on
-  the limited reader and retain its stale undo. Reopen the removed device
+  the limited reader and retain its stale undo.
+- Temporarily block the full reader. Record a new break offline on the
+  limited device. Drop the upload reply, restart and retry. Expect no
+  relay send to the blocked reader. Approve its return, drop the relay
+  reply and restart with only the stale undo pending. Deliver the
+  repeated copies in reverse order.
+  On each of two visits the full peer must show that break once on its
+  assigned day, with no gaps or stale undo. Check one server row and no
+  new upload after the relay interruption. Reopen the removed device
   and verify that sync leaves its unsent edit local. The
   [revision check](../../tests/devices/check_revision.mjs) also rotates
   queued copies from before removal and from an older client at the same
   membership revision. Verify recovery against the actual author.
 - Check service concurrency and isolation.
   Race two [conditional writes](../../tests/postgres/sessions/revisions.mjs)
-  across services. Check one winner, replay, foreign parents and a new
+  across services. Verify [author reads](../../tests/postgres/sessions/pairing.mjs)
+  across a page of 16 operations and a final page of one. Check the
+  exclusive cursor, other writers present and no first-device copy.
+  Reject foreign accounts, wrong keys and
+  reuse of a challenge. Check one winner, replay, foreign parents and a new
   generation. Check [relay](../../tests/postgres/sessions/relay.mjs)
   pagination, blocks, removal, different accounts, row policies and restore.
 

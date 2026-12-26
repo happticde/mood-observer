@@ -7,7 +7,7 @@ using static EnrollmentKey;
 internal static class PairingProof
 {
     internal static byte[] Encode(string[] fields) => JsonSerializer.SerializeToUtf8Bytes(fields);
-    private static string Digest(string[] fields) => Convert.ToHexStringLower(SHA256.HashData(Encode(fields)));
+    internal static string Digest(string[] fields) => Convert.ToHexStringLower(SHA256.HashData(Encode(fields)));
 
     private static bool Signed(string point, string[] body, string signature)
     {
@@ -82,6 +82,9 @@ internal static class PairingProof
         {
             case "pair-source":
                 return fields.Length == 10 && Hex(fields[9], 32) && Service(root[8]);
+            case "pair-authored":
+                return state.FullGrant is null && fields.Length == 10 &&
+                    (fields[9] == "" || Hex(fields[9], 32)) && Service(request[10]);
             case "pair-receipt":
                 return fields.Length == 10 && Hex(fields[9], 32) && Service(request[10]);
             case "pair-record":

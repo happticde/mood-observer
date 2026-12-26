@@ -239,6 +239,7 @@ export async function checkRevisions({ request, other, concurrent, race, raceBlo
       await submit(handle, await signed(handle, attempt), 400);
     },
   });
+  writers.push(...pairing.authored.map(entry => ({ ...pending, ...entry })));
   const revoked = checkPairingRows(sql, "first");
   await checkDatabase(sql, "first", writers);
   await signed(await login());
