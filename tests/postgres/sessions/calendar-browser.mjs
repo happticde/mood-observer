@@ -307,13 +307,16 @@ async function checkEarlierUploads(fixture, forward) {
   console.log(`Earlier uploads and targeted undo passed ${forward ? "with" : "without"} prior forwarding.`);
 }
 
-export async function checkBrowserCalendar(fixture) {
+export async function checkBrowserCalendar(fixture, group = "all") {
   const { browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, connect, vault, inspect,
     scan, abortWrite, restart } = fixture;
-  await checkRecipientOrder(fixture);
-  await restart();
-  await checkOfflineFirstDevice(fixture);
-  await restart();
+  if (group !== "history") {
+    await checkRecipientOrder(fixture);
+    await restart();
+    await checkOfflineFirstDevice(fixture);
+    if (group === "peers") return;
+    await restart();
+  }
   for (const forward of [true, false]) {
     await checkEarlierUploads(fixture, forward);
     await restart();

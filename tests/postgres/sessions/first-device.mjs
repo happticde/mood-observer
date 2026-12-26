@@ -92,7 +92,7 @@ async function abortWrite(method, operation) {
 }
 
 export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, login, bob, remember,
-    restart, separate, inspect: inspectRows }) {
+    restart, separate, inspect: inspectRows, group = "all" }) {
   const code = sql("SELECT code FROM mood.issue_invitation()", "mood_admin");
   const username = "FirstDevice";
   let password = "Aa1!" + randomBytes(24).toString("hex");
@@ -167,8 +167,35 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     if (status === "active") identity = JSON.parse(clear).identity;
     rows.push(json(row));
   }
+  function scenarios() {
+    return checkBrowserRevocation({
+      browser, applicant: test => browser(test, second), recoveryScreen: test => browser(test, control),
+      sql, signIn, attempts, rows, local, secrets, restart, group,
+      readRow, inspect, abortWrite, lose: purpose => { drop = purpose; },
+      scan() {
+        for (const value of [...secrets, ...local]) remember(value);
+        inspectRows();
+      },
+    });
+  }
+  function checkTraffic() {
+    // Only the redemption request may contain the account code, including its setup answer.
+    const inspected = json(traffic.map(item => !savedDocument || item.url !== "/reset-code" ? item :
+      { ...item, sent: item.sent.replace(`"code":"${savedDocument.accountCode}"`, "") }));
+    assert.ok(!unsafe && local.every(secret => !inspected.includes(secret)), "Local secret in transit");
+    for (const value of [...secrets, ...local]) {
+      assert.ok(!diagnostics.includes(value) && rows.every(row => !row.includes(value)), "Unexpected stored secret");
+      remember(value);
+    }
+  }
   proxy.on("request", forward);
   try {
+    if (group !== "all" && group !== "core") {
+      await scenarios();
+      assert.equal(count(), "0");
+      checkTraffic();
+      return;
+    }
     await browser(async evaluate => {
       // Interrupt an in-flight local confirmation before any durable setup exists.
       assert.ok(await evaluate(`(async () => {
@@ -343,24 +370,9 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     });
     assert.equal(count(), "1");
     await restart();
-    await checkBrowserRevocation({
-      browser, applicant: test => browser(test, second), recoveryScreen: test => browser(test, control),
-      sql, signIn, attempts, rows, local, secrets, restart,
-      readRow, inspect, abortWrite, lose: purpose => { drop = purpose; },
-      scan() {
-        for (const value of [...secrets, ...local]) remember(value);
-        inspectRows();
-      },
-    });
+    await scenarios();
     assert.equal(count(), "1");
-    // Only the redemption request may contain the account code, including its setup answer.
-    const inspected = json(traffic.map(item => item.url !== "/reset-code" ? item :
-      { ...item, sent: item.sent.replace(`"code":"${savedDocument.accountCode}"`, "") }));
-    assert.ok(!unsafe && local.every(secret => !inspected.includes(secret)), "Local secret in transit");
-    for (const value of [...secrets, ...local]) {
-      assert.ok(!diagnostics.includes(value) && rows.every(row => !row.includes(value)), "Unexpected stored secret");
-      remember(value);
-    }
+    checkTraffic();
     const registration = JSON.parse(attempts("/register")[0].sent);
     const enrollment = JSON.parse(commits[0].sent);
     assert.ok(json(enrollment.root) === json(root) && !commits[0].sent.includes(registration.verifier));
