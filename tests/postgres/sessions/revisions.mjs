@@ -191,14 +191,14 @@ export async function checkRevisions({ request, other, concurrent, race, raceBlo
       (async () => {
         assert.equal((await request("/probe/paused", handle)).status, 204);
         try {
-          assert.equal(Number(count()), writers.length);
+          assert.equal(Number(count()), writers.length + pairing.authored.length);
           await change();
         } finally {
           assert.equal((await request("/probe/resume", handle, {})).status, 204);
         }
       })(),
     ]);
-    assert.equal(Number(count()), writers.length);
+    assert.equal(Number(count()), writers.length + pairing.authored.length);
     return { body, queued };
   }
   await checkBlocks({ request, concurrent, raceBlocks, sql, login, remember, activated,

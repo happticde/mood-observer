@@ -212,15 +212,15 @@ internal static class Pairing
         return await retry.ExecuteScalarAsync(cancellation) is true;
     }
 
-    // Only commits after permanent removal lack the first enrollment's copy
-    // for this paired writer. Return its own device copy with each record.
+    // A copy for the first device does not prove it forwarded the edit.
+    // Return only this author's record and own copy under the original approval.
     private static async Task<IResult> Authored(DbConnection connection, Guid account, string[] fields,
         string grant, CancellationToken cancellation)
     {
         await using var read = connection.CreateCommand();
         read.CommandText = """
             SELECT record, device FROM mood.revisions
-            WHERE account_id = $1 AND history_id = $2 AND recipient IS NULL
+            WHERE account_id = $1 AND history_id = $2
               AND convert_from(record, 'UTF8')::json ->> 6 = $3
               AND convert_from(record, 'UTF8')::json ->> 7 = $4
               AND convert_from(record, 'UTF8')::json ->> 11 = $5

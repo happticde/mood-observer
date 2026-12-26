@@ -632,11 +632,19 @@ and `python3 tests/devices/check_content_access.py`.
   [revision check](../../tests/devices/check_revision.mjs) also rotates
   queued copies from before removal and from an older client at the same
   membership revision. Verify recovery against the actual author.
+- Have the limited writer upload two breaks before the first device is
+  removed. Run once with the first device forwarding both edits and once
+  with it offline. After removal, upload a third break. Alternate the two
+  surviving devices twice. Expect all three breaks exactly once on their
+  assigned days, with the original operation IDs and no gaps. Undo one
+  earlier break and repeat. Expect two active breaks, no missing parent
+  and no duplicate server rows.
 - Check service concurrency and isolation.
   Race two [conditional writes](../../tests/postgres/sessions/revisions.mjs)
   across services. Verify [author reads](../../tests/postgres/sessions/pairing.mjs)
-  across a page of 16 operations and a final page of one. Check the
-  exclusive cursor, other writers present and no first-device copy.
+  across a page of 16 operations and a final page of one. Include uploads
+  from both sides of the removal. Check the exclusive cursor and verify
+  that only the author's records and own device copies are returned.
   Reject foreign accounts, wrong keys and
   reuse of a challenge. Check one winner, replay, foreign parents and a new
   generation. Check [relay](../../tests/postgres/sessions/relay.mjs)
