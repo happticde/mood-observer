@@ -241,6 +241,19 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     current();
   }
 
+  // The device list can defer delivery to a verified recipient, never grant
+  // access. Skip blocked readers before touching their delivery checkpoints.
+  async function recipients(state: Verified) {
+    const candidates = state.grants.filter(([request]) => request[8] !== local &&
+      state.members.some(member => member.id === request[8] && member.status !== "revoked"));
+    if (!candidates.length) return [];
+    const { scope, entries } = await session.devices(account);
+    current();
+    check(same(scope, state.scope));
+    const blocked = new Set(entries.filter(entry => entry.blocked).map(entry => entry.id));
+    return candidates.filter(([request]) => !blocked.has(request[8]));
+  }
+
   // Random operation IDs can sort before an earlier page. Rescan on each
   // visit and skip unchanged pages only after the relay acknowledged them.
   async function sendAuthored() {
@@ -248,14 +261,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     const chain = state.grants.find(([request]) => request[8] === local);
     const firstDay = device.pairing?.active?.firstDay;
     check(!!applicant && chain?.length === 2 && validDay(firstDay));
-    // The device list can defer a delivery, never grant access. A blocked
-    // reader keeps its previous checkpoint while other readers catch up.
-    const { scope, entries } = await session.devices(account);
-    current();
-    check(same(scope, state.scope));
-    const blocked = new Set(entries.filter(entry => entry.blocked).map(entry => entry.id));
-    const readers = state.grants.filter(target => target.length === 4 && !blocked.has(target[0][8]) &&
-      state.members.some(member => member.id === target[0][8] && member.status !== "revoked"));
+    const readers = (await recipients(state)).filter(target => target.length === 4);
     if (!readers.length) return;
     let after = "";
     for (let page = 0; ; ++page) {
@@ -496,7 +502,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
   }
 
   return {
-    sendHistory, sendAuthored, requestHistory, receiveHistory, status,
+    recipients, sendHistory, sendAuthored, requestHistory, receiveHistory, status,
     receiveCopies(edits: Edit[], tips: string[], signal: AbortSignal) {
       return delivery(tips, signal).apply(edits);
     },

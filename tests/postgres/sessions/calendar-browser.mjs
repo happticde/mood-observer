@@ -100,7 +100,7 @@ async function pairedVisits(fixture, username) {
     });
   }
 
-  const { firstDay, id } = await visit(owner, async writer => {
+  const { firstDay, id, peerId } = await visit(owner, async writer => {
     const peer = await fullReader(writer);
     const grant = await applicant(async reader => {
       const grant = await configure(writer, reader, phone);
@@ -111,7 +111,7 @@ async function pairedVisits(fixture, username) {
     // Both readers start with empty history and the full reader knows the approval day.
     await writer(call("sendHistory", peer.id));
     await writer(call("sendHistory", grant.id));
-    return grant;
+    return { ...grant, peerId: peer.id };
   });
   const noon = Date.parse(firstDay) + 12 * hour;
   const operations = [], active = new Map();
@@ -132,12 +132,16 @@ async function pairedVisits(fixture, username) {
     const rows = sql(`SELECT encode(operation_id,'hex') FROM mood.revisions WHERE account_id = '${account}'`);
     assert.ok(json(rows.split("\n").sort()) === json(operations.toSorted()), "Unexpected committed operations");
   }
+  async function readTwice(device) {
+    for (let i = 0; i < 2; ++i) await visit(device, async reader => check(await reader(sync)));
+  }
   await visit(helper, async reader => check(await reader(sync)));
-  return { owner, phone, helper, call, sync, visit, save, check, checkRows, noon, id, before, operations, active };
+  return { owner, phone, helper, call, sync, visit, save, check, checkRows, readTwice, noon, id, peerId,
+    before, operations, active };
 }
 
 async function checkOfflineFirstDevice(fixture) {
-  const { owner, phone, helper, sync, visit, save, check, checkRows, noon, before } =
+  const { owner, phone, helper, sync, visit, save, check, checkRows, readTwice, noon, before } =
     await pairedVisits(fixture, "OfflineFirstDevice");
   async function record(device, instant) {
     await visit(device, async (writer, offline) => {
@@ -151,10 +155,6 @@ async function checkOfflineFirstDevice(fixture) {
     });
     checkRows();
   }
-  async function readTwice(device) {
-    for (let i = 0; i < 2; ++i) await visit(device, async reader => check(await reader(sync)));
-  }
-
   await record(phone, noon);
   await readTwice(helper);
   await record(helper, noon + 2);
@@ -169,6 +169,82 @@ async function checkOfflineFirstDevice(fixture) {
   fixture.scan();
   fixture.sql(`DELETE FROM mood.local_accounts WHERE account_id = '${owner.account}'`);
   console.log("Both paired writers converged twice with the first device offline and after its return.");
+}
+
+async function checkRecipientOrder(fixture) {
+  const { attempts, lose, vault, rows, inspect, local } = fixture;
+  const { owner, phone, helper, call, sync, visit, save, check, checkRows, readTwice, noon, id, peerId, before } =
+    await pairedVisits(fixture, "RecipientOrder");
+  const { account, root, passphrase } = owner;
+  await visit(phone, async reader => check(await reader(sync)));
+  const sends = () => attempts("/relay").map(item => JSON.parse(item.sent).fields)
+    .filter(fields => fields[2] === "relay" && fields[4] === account);
+  const grants = new Map(sends().filter(fields => fields[7] === root[7]).map(fields => [fields[9], fields[10]]));
+  async function progress(writer, target) {
+    const row = await writer(vault(account));
+    rows.push(json(row));
+    const saved = JSON.parse(inspect(row, passphrase, root, "active", value => local.push(value)));
+    const grant = grants.get(target);
+    assert.ok(grant && saved.sent[grant]);
+    return json([saved.sent[grant], saved.sending?.[grant], saved.requests?.[grant], saved.received?.[grant]]);
+  }
+
+  // The service orders grants by device ID. Exercise both positions regardless of which peer is full.
+  const recipients = [id, peerId].sort();
+  for (const index of [1, 0]) {
+    const blocked = recipients[index], active = recipients[1 - index];
+    const start = sends().length;
+    const saved = await visit(owner, async (writer, offline) => {
+      await writer(call("changeDeviceAccess", "block", blocked));
+      const previous = await progress(writer, blocked);
+      await offline(true);
+      await save(writer, noon + index);
+      await offline(false);
+      check(await writer(sync));
+      check(await writer(sync));
+      assert.ok(await progress(writer, blocked) === previous);
+      return previous;
+    });
+    checkRows();
+    await readTwice(active === id ? phone : helper);
+    const delivered = sends().slice(start);
+    assert.ok(!delivered.some(fields => fields[9] === blocked));
+    assert.equal(delivered.filter(fields => fields[7] === root[7] && fields[9] === active).length, 2);
+
+    // Lose the first summary reply on return. A new visit must retry without another upload.
+    await visit(owner, async writer => {
+      assert.ok(await progress(writer, blocked) === saved);
+      await writer(call("changeDeviceAccess", "unblock", blocked, passphrase));
+      // A list for a different root cannot select recipients for this history.
+      await writer(`const devices = session.devices;
+        session.devices = async account => {
+          session.devices = devices;
+          const list = await devices(account);
+          list.scope[4] = "0".repeat(64);
+          return list;
+        }; void 0`);
+      await assert.rejects(writer(sync));
+      assert.equal(sends().length, start + delivered.length);
+      lose("relay");
+      await assert.rejects(writer(sync));
+      assert.equal(sends().length, start + delivered.length + 1);
+      assert.equal(attempts("/relay").at(-1).status, 200);
+    });
+    await visit(owner, async writer => {
+      assert.ok(await progress(writer, blocked) === saved);
+      check(await writer(sync));
+      assert.ok(await progress(writer, blocked) !== saved);
+    });
+    const retried = sends().slice(start + delivered.length);
+    assert.ok(retried.length === 3 && retried.every(fields => fields[7] === root[7] && fields[9] === blocked));
+    await readTwice(helper);
+    await readTwice(phone);
+    checkRows();
+  }
+  assert.equal(attempts("/revisions").length - before, 2);
+  fixture.scan();
+  fixture.sql(`DELETE FROM mood.local_accounts WHERE account_id = '${account}'`);
+  console.log("Both recipient orders, unchanged blocked checkpoints and approved return after lost replies passed.");
 }
 
 async function checkEarlierUploads(fixture, forward) {
@@ -234,6 +310,8 @@ async function checkEarlierUploads(fixture, forward) {
 export async function checkBrowserCalendar(fixture) {
   const { browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, connect, vault, inspect,
     scan, abortWrite, restart } = fixture;
+  await checkRecipientOrder(fixture);
+  await restart();
   await checkOfflineFirstDevice(fixture);
   await restart();
   for (const forward of [true, false]) {

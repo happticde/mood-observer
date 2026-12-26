@@ -1026,6 +1026,14 @@ grant. The [inbox](../../server/migrations/015_delivery_relay.sql) is
 scoped by account, device and grant. The service sees these identifiers,
 parent links on mutations, timing, sizes and positions.
 
+Before distributing history or authored copies, the sender checks the
+[device list](#temporary-device-blocks) against the verified history.
+It skips temporarily blocked recipients in either grant order and keeps
+their delivery checkpoints unchanged. Only the verified grants can
+authorize delivery. A block that takes effect after the list was read
+can still stop a send at the relay. The next foreground sync checks the
+list again and retries outstanding work for available readers.
+
 Before sending the first page of a multi-page summary, the supplier
 saves its operation order in the encrypted vault for that grant.
 Random IDs can put a new operation anywhere in the local log. On retry
