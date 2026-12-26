@@ -1,7 +1,8 @@
 # Mood Observer handoff
 
 **Next session · v0.1.0.** Check the merge and acceptance criteria for
-[earlier uploads after first-device removal](https://github.com/happticde/mood-observer/issues/49)
+[paired delivery with the first device offline](https://github.com/happticde/mood-observer/issues/51).
+Then check [recipient order during a temporary block](https://github.com/happticde/mood-observer/issues/52)
 before resuming
 [final acceptance](https://github.com/happticde/mood-observer/issues/2).
 Repeat acceptance on one merged candidate. Include

@@ -33,7 +33,7 @@ type Context = {
 };
 
 // Re-verify signed authorship and the original grant even on a replay.
-// Only the first device has the approval day's local binding for a limited author.
+// The first device keeps the original approval day for each limited author.
 async function download(session: Session, hpke: Hpke, identity: ActiveIdentity, state: Verified,
     guard: (tips: string[]) => Promise<void>, boundary: (approval: string[]) => Promise<string | undefined>) {
   const { root } = identity.enrollment, account = root[4];
@@ -145,18 +145,17 @@ export function foreground({ session, hpke, identity, pair, transfer, pairingSta
         const { tips } = await sync();
         await writer().commit(hpke, session, operation, current, tips);
       }
-      // After first-device removal a full peer can supply history only for
-      // recipients whose original approval days it learned before removal.
+      // A full peer can supply history once it knows the original approval
+      // day. A limited peer can only forward its own committed edits.
       const peerId = "request" in identity ? identity.request[8] : undefined;
-      const canSupply = !peerId || state.members[0].status === "revoked" &&
-        state.members.some(member => member.id === peerId && member.full);
+      const canSupply = !peerId || state.members.some(member => member.id === peerId && member.full);
       if (distribute && canSupply) {
         for (const [request, approval] of state.grants) {
           if (request[8] !== peerId &&
               state.members.some(member => member.id === request[8] && member.status !== "revoked") &&
               await boundary(approval)) await transfer.sendHistory(request[8]);
         }
-      } else if (distribute && peerId && state.members[0].status === "revoked") {
+      } else if (distribute && state.grants.some(chain => chain.length === 4)) {
         await transfer.sendAuthored();
       }
       const local = await writer().records(current);

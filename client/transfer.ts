@@ -29,6 +29,7 @@ export type TransferState = {
   requests?: Record<string, Request>;
   sent?: Record<string, string>;
   sending?: Record<string, Sequence>;
+  received?: Record<string, string[]>;
 };
 type Context = Pick<ReturnType<typeof pairing>, "receipt" | "authored"> & {
   identity: ActiveIdentity | Applicant; hpke: Hpke; session: ReturnType<typeof createSession>;
@@ -232,7 +233,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
       state.members.some(member => member.id === request[8] && member.status !== "revoked"));
     const author = applicant && state.grants.find(([row]) => same(row, applicant.request));
     if (message.kind === "authored")
-      check(state.members[0].status === "revoked" && author?.length === 2 && chain.length === 4);
+      check(author?.length === 2 && chain.length === 4);
     else if (applicant && message.kind !== "request") check(author?.length === 4);
     const fields = await sealEnvelope(hpke, identity, state.tip, request, grant,
       { ...message, authority: author ? await hash(author.at(-1)!) : "" });
@@ -246,7 +247,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     const state = await sync();
     const chain = state.grants.find(([request]) => request[8] === local);
     const firstDay = device.pairing?.active?.firstDay;
-    check(!!applicant && state.members[0].status === "revoked" && chain?.length === 2 && validDay(firstDay));
+    check(!!applicant && chain?.length === 2 && validDay(firstDay));
     // The device list can defer a delivery, never grant access. A blocked
     // reader keeps its previous checkpoint while other readers catch up.
     const { scope, entries } = await session.devices(account);
@@ -306,13 +307,31 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     const canonical = await positionOf(configuration, summary.references);
     const snapshot = await hash([canonical, JSON.stringify([summary.calendar, summary.boundaries])]);
     const requested = device.requests?.[reference];
-    const prior = device.sending?.[reference];
-    if (!prior && !requested && device.sent?.[reference] === snapshot) return;
-    const order = sequence(visible, prior);
+    const saved = device.sending?.[reference];
+    const received = device.received?.[reference];
+    if (!saved && !received && !requested && device.sent?.[reference] === snapshot) return;
+    // The writer may still need pages from before it sent us its edits.
+    // Reconstruct that order from the currently eligible view only.
+    let prior = saved;
+    if (!prior && received) {
+      const added = new Set(received);
+      const earlier = visible.filter(edit => !added.has(edit.operation));
+      if (earlier.length > pageSize) prior = sequence(earlier);
+    }
+    let order = sequence(visible, prior);
     let edits = visible, position = canonical;
     if (prior) {
       const byId = new Map(visible.map(edit => [edit.operation, edit]));
       edits = order.operations.map(id => byId.get(id)!);
+      // Answer an explicit request for the earlier pages in their exact
+      // order. A later ordinary sync still covers the entire current view.
+      if (received && requested && order.prefixes.includes(prior.operations.length)) {
+        const earlier = edits.slice(0, prior.operations.length);
+        if (requested.parts[await positionOf(configuration, references(earlier))]) {
+          order = prior;
+          edits = earlier;
+        }
+      }
       summary.prefixes = order.prefixes;
       summary.references = references(edits);
       position = await positionOf(configuration, summary.references);
@@ -320,9 +339,9 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     const needed = requested && new Set(requested.missing);
     const count = Math.max(1, Math.ceil(edits.length / pageSize));
     // Save before dispatch. A lost reply can still leave page zero in the inbox.
-    if (count > 1 && prior !== order) await exclusively(async () => {
+    if (count > 1 && saved !== order) await exclusively(async () => {
       await guard(state.tips);
-      check(device.sending?.[reference] === prior);
+      check(device.sending?.[reference] === saved);
       await checkpoint({ sending: { ...device.sending, [reference]: order } }, []);
     });
     for (let part = 0; part < count; ++part) {
@@ -342,7 +361,9 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
       if (!requested) sent[reference] = snapshot;
       const sending = { ...device.sending };
       if (sending[reference] === order) delete sending[reference];
-      await checkpoint({ requests, sent, sending }, []);
+      const arrivals = { ...device.received };
+      if (arrivals[reference] === received) delete arrivals[reference];
+      await checkpoint({ requests, sent, sending, received: arrivals }, []);
     });
   }
 
@@ -366,11 +387,21 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     const previous = device.delivery;
     const progress = resume(grant.at(-1)!, previous);
     const change: TransferState = { delivery: progress };
-    const apply = (incoming: Edit[]) => exclusively(async () => {
+    const apply = (incoming: Edit[], authors?: Map<string, string>) => exclusively(async () => {
       await guard(tips);
       check(device.delivery === previous);
       const { records, pendingIds } = await writer().records(current);
       const applied = reconcile(records, pendingIds, progress, incoming, firstDay, full);
+      // Remember only new author copies, not a full log per writer.
+      if (authors?.size && records.length > pageSize) {
+        const received = { ...device.received };
+        for (const { operation } of applied) {
+          const authority = authors.get(operation);
+          if (authority && !device.sending?.[authority])
+            received[authority] = [...(received[authority] ?? []), operation];
+        }
+        change.received = received;
+      }
       await checkpoint(change, applied, signal);
     });
     return { grant, full, firstDay, configuration: saved.approval[13], progress, change, apply };
@@ -409,10 +440,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
           continue;
         }
         if (message.kind === "authored") {
-          // The envelope must follow first-device removal. Its author's
-          // committed edits can come from either side of that change.
-          check(full && !!peer && state.members[0].status === "revoked" && message.authority === await hash(peer[1]) &&
-            !beforeRemoval(root, state, fields, root[7]) && Array.isArray(message.copies) &&
+          check(full && !!peer && message.authority === await hash(peer[1]) && Array.isArray(message.copies) &&
             message.copies.length > 0 && message.copies.length <= batchSize);
           deferred.push({ peer, authority: message.authority, copies: message.copies });
           continue;
@@ -448,17 +476,21 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
       for (let i = 0; i < positions.size; ++i) check(positions.has(String(++position)));
       // A reordered page can contain the first device's binding after the
       // authored copy. Only that binding can supply the original day.
+      const authors = new Map<string, string>();
       for (const { peer, authority, copies } of deferred) {
         const day = (change.boundaries ?? device.boundaries)?.[authority];
         for (const item of copies) {
           const { record } = item;
           check(record[7] === peer[0][8] && validId(record[9]) && beforeRemoval(root, state, record));
           if (!day) progress.missing.push(record[9]);
-          else incoming.push(await openAuthored(hpke, applicant, grant, peer, day, item, await receipt(record[9])));
+          else {
+            incoming.push(await openAuthored(hpke, applicant, grant, peer, day, item, await receipt(record[9])));
+            authors.set(record[9], authority);
+          }
         }
       }
       progress.after = String(position);
-      await apply(incoming);
+      await apply(incoming, authors);
       if (rows.length < 16) return;
     }
   }

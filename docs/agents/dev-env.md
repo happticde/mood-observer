@@ -591,6 +591,14 @@ and `python3 tests/devices/check_content_access.py`.
   Try altered [envelopes](../../tests/devices/check_envelope.mjs),
   a different grant, a foreign account and an excluded recipient.
 - The [browser test](../../tests/postgres/sessions/calendar-browser.mjs)
+  starts with a full reader and a limited writer. Deliver both empty
+  summaries and the approval days. Keep the first device authorized and
+  closed. Save two breaks offline on the limited device, reconnect twice
+  and sign out. Check both edits on two separate full-reader visits.
+  Repeat in reverse with two new breaks. Sync the first device once and
+  visit each peer twice more. Expect four original IDs on their assigned
+  days, four uploads, four rows, no gaps and no pending work.
+- The calendar and rotation case
   creates four profiles. Interrupt a transfer of 65 breaks after
   64 references and 16 edits. Restart the recipient and reopen the
   supplier's vault. Expect 48 missing IDs and one unfinished summary.
@@ -610,7 +618,10 @@ and `python3 tests/devices/check_content_access.py`.
   Remove a fourth enrollment,
   lose an upload reply and retry. Expect the original day, operation
   and fixed grant. Check the new zone on subsequent taps. Request only
-  the missing records from a full reader. Duplicate and reverse batches.
+  the missing records from a full reader. Deliver the request and the
+  two new author copies out of order. Reopen the full reader and lose
+  the first summary reply. Reopen it again and verify that it sends
+  exactly the 112 missing edits. Duplicate and reverse batches.
   Verify that the list remains provisional until every known gap closes.
 - Move the earlier break into scope and back. Inspect every decrypted
   message sent to the limited device for the hidden day and parent.
@@ -632,9 +643,10 @@ and `python3 tests/devices/check_content_access.py`.
   [revision check](../../tests/devices/check_revision.mjs) also rotates
   queued copies from before removal and from an older client at the same
   membership revision. Verify recovery against the actual author.
-- Have the limited writer upload two breaks before the first device is
-  removed. Run once with the first device forwarding both edits and once
-  with it offline. After removal, upload a third break. Alternate the two
+- Have the limited writer upload two breaks with distribution paused
+  before the first device is removed. Run once with the first device
+  forwarding both edits and once with it offline. After removal, use
+  ordinary sync to upload a third break. Alternate the two
   surviving devices twice. Expect all three breaks exactly once on their
   assigned days, with the original operation IDs and no gaps. Undo one
   earlier break and repeat. Expect two active breaks, no missing parent
@@ -642,8 +654,8 @@ and `python3 tests/devices/check_content_access.py`.
 - Check service concurrency and isolation.
   Race two [conditional writes](../../tests/postgres/sessions/revisions.mjs)
   across services. Verify [author reads](../../tests/postgres/sessions/pairing.mjs)
-  across a page of 16 operations and a final page of one. Include uploads
-  from both sides of the removal. Check the exclusive cursor and verify
+  before removal and again across a page of 16 operations and a final
+  page of one after removal. Check the exclusive cursor and verify
   that only the author's records and own device copies are returned.
   Reject foreign accounts, wrong keys and
   reuse of a challenge. Check one winner, replay, foreign parents and a new

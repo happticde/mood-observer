@@ -884,6 +884,14 @@ client can finish its turn while the other browser is closed.
   [service](../../server/sessions/Revisions.cs) requires a fresh proof from
   the available first device for `POST /sync`. It returns
   only paired records and their addressed copies for this generation.
+- **Between paired devices.** Once the first device has supplied the
+  original approval days, it can stay offline. A full reader uses the
+  [encrypted relay](#interrupted-transfer) to send eligible history to
+  other active peers whose approval days it knows. A limited writer can
+  send its own [committed edits](#limited-author-delivery) to a full
+  reader. It cannot supply history or attest to a hidden move. These
+  paths also work after permanent removal of the first device.
+  [Unresolved changes](#competing-device-changes) still pause uploads.
 - **After permanent removal of the first device.** The signed root still
   identifies the generation. The [writer](../../client/writer.ts) uses the
   exclusions saved in its encrypted vault. It replaces queued attempts
@@ -892,12 +900,6 @@ client can finish its turn while the other browser is closed.
   The service checks the peer, grant and membership under the account
   lock. It rejects a first-device copy, a write by the removed device
   or a request from that device to read paired records.
-  A remaining full reader uses the [encrypted relay](#interrupted-transfer)
-  during foreground sync for other active peers whose approval days it
-  knows. Missing day bindings still prevent delivery to those recipients.
-  A limited writer can send its own [committed edits](#limited-author-delivery)
-  to a full reader. It cannot supply history or attest to a hidden move.
-  [Unresolved changes](#competing-device-changes) still pause uploads.
 - **On receipt.** Check the author and signed state at the recorded revision.
   The first device retains the approved day in its encrypted vault so it can
   check delayed writes after an upgrade or removal. Keep historical writes
@@ -972,12 +974,12 @@ cannot be recalled.
 
 ### Limited author delivery
 
-After permanent removal of the first device, the [pairing service](../../server/sessions/Pairing.cs)
+The [pairing service](../../server/sessions/Pairing.cs)
 accepts a signed `pair-authored` read from an available limited writer.
 Each page returns up to 16 of that writer's signed records and its own
 device copies for the same account, history, generation and approval.
-Include uploads from before removal. A copy addressed to the first
-device does not prove that it forwarded the edit to the full reader.
+The first device can be authorized and offline or permanently removed.
+A copy addressed to it does not prove that it forwarded the edit.
 
 On ordinary sync the [writer](../../client/transfer.ts) skips temporarily
 blocked recipients without recording a delivery. It reads the pages
@@ -988,20 +990,20 @@ to the current full grant. It sends the original signed records and new
 copies through the encrypted relay. Only acknowledged pages can be
 skipped. A new random operation ID can shift earlier pages.
 
-The relay envelope must follow removal of the first device. The enclosed
-records can predate it. The full reader verifies the author's membership
-at each signed revision, the recipient grant, record and copy signatures,
-and the committed receipt.
+The full reader verifies the sender's membership at the signed envelope
+revision and the author's membership at each recorded revision. It checks
+the recipient grant, record and copy signatures and the committed receipt.
 The receipt lookup links that reader to the operation at the service.
 Check the assigned day and both sides of a move against the approval
-day supplied by the first device. A missing binding leaves a gap.
+day supplied by the first device. A missing binding leaves a gap. If
+the binding arrives on a later page, the reader still needs another
+delivery of the edit, for example through the first device's history.
 An authored message cannot complete a summary. The reader uses operation
 IDs to deduplicate edits already forwarded by the first device and to
 apply a later undo to its original target.
 
-Update the service and both clients together. The earlier service omits
-uploads from before removal. Earlier clients reject those records on
-this delivery path.
+Update the service and both clients together. Earlier versions require
+first-device removal for this delivery path.
 
 ### Interrupted transfer
 
@@ -1031,6 +1033,14 @@ the supplier filters committed records again. If every earlier operation
 is still eligible, it keeps their order and appends the new ones. The
 encrypted pages include the lengths of interrupted summaries. A successful
 send clears the saved order.
+
+A limited writer can upload while a summary from the first device is
+incomplete. For multi-page histories the full reader remembers the IDs
+of new edits received directly from that writer. It can reconstruct the
+earlier list by setting those IDs aside after filtering the current view.
+An interrupted send takes precedence. The reader answers a request in
+the earlier order only if the position matches exactly. A later ordinary
+sync includes the newer edits.
 
 The recipient combines pages by position and page number across authorized
 suppliers. It verifies the position by hashing the configuration reference
