@@ -69,6 +69,9 @@ internal static class Pairing
                 case "pair-source":
                 case "pair-record":
                     return await Revision(connection, account, fields, cancellation);
+                case "pair-authored":
+                    if (!writer.Revoked || state?.Approval is not { } approval) return Results.BadRequest();
+                    return await Authored(connection, account, fields, PairingProof.Digest(approval), cancellation);
                 case "pair-receipt":
                     return await Receipt(connection, account, fields, cancellation);
                 case "pair-inspect":
@@ -207,6 +210,33 @@ internal static class Pairing
             """;
         Session.Bind(retry, account, grant, receipt, copy, fields[8]);
         return await retry.ExecuteScalarAsync(cancellation) is true;
+    }
+
+    // Only commits after permanent removal lack the first enrollment's copy
+    // for this paired writer. Return its own device copy with each record.
+    private static async Task<IResult> Authored(DbConnection connection, Guid account, string[] fields,
+        string grant, CancellationToken cancellation)
+    {
+        await using var read = connection.CreateCommand();
+        read.CommandText = """
+            SELECT record, device FROM mood.revisions
+            WHERE account_id = $1 AND history_id = $2 AND recipient IS NULL
+              AND convert_from(record, 'UTF8')::json ->> 6 = $3
+              AND convert_from(record, 'UTF8')::json ->> 7 = $4
+              AND convert_from(record, 'UTF8')::json ->> 11 = $5
+              AND operation_id > $6
+            ORDER BY operation_id LIMIT 16
+            """;
+        Session.Bind(read, account, Convert.FromHexString(fields[5]), fields[6], fields[8], grant,
+            Convert.FromHexString(fields[9]));
+        var result = new List<string[]>();
+        await using var row = await read.ExecuteReaderAsync(cancellation);
+        while (await row.ReadAsync(cancellation))
+        {
+            result.Add(Decode(row[0]));
+            result.Add(Decode(row[1]));
+        }
+        return Results.Ok(new { result });
     }
 
     // Let a re-enrolled device compare the digest of its retained attempt

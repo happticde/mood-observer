@@ -202,6 +202,22 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       for (const copy of saved.copies) edits.push(await receive(saved, copy));
       return edits;
     }),
+    // Include commits whose upload succeeded before a restart or an upgrade
+    // of the client. A local edit alone is no proof of authorship or commit.
+    authored: action(async (after: string) => {
+      const saved = known();
+      check(!!applicant && !!saved.active && !saved.fullGrant);
+      const { rows } = await send([...prefix(saved.request, "pair-authored"), after]);
+      check(rows.length <= 32 && rows.length % 2 === 0);
+      const revisions = [];
+      for (let i = 0; i < rows.length; i += 2) {
+        const record = rows[i];
+        check(record[7] === applicant.request[8] && /^[a-f0-9]{32}$/.test(record[9]) && record[9] > after);
+        revisions.push({ record, device: rows[i + 1] });
+        after = record[9];
+      }
+      return revisions;
+    }),
     receipt: action(async (operation: string) => {
       check(!!applicant && !!known().active);
       const { rows } = await send([...prefix(known().request, "pair-receipt"), operation]);

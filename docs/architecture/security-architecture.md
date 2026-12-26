@@ -895,8 +895,8 @@ client can finish its turn while the other browser is closed.
   A remaining full reader uses the [encrypted relay](#interrupted-transfer)
   during foreground sync for other active peers whose approval days it
   knows. Missing day bindings still prevent delivery to those recipients.
-  A limited writer can commit its own edits but cannot supply history
-  to the remaining full reader through this relay.
+  A limited writer can send its own [committed edits](#limited-author-delivery)
+  to a full reader. It cannot supply history or attest to a hidden move.
   [Unresolved changes](#competing-device-changes) still pause uploads.
 - **On receipt.** Check the author and signed state at the recorded revision.
   The first device retains the approved day in its encrypted vault so it can
@@ -959,6 +959,32 @@ A withdrawal refers to the last visible version on its visible day.
 Neither exposes the hidden day or its key. A full upgrade requires the
 matching complete move before closing the gap. A previously shared copy
 cannot be recalled.
+
+### Limited author delivery
+
+After permanent removal of the first device, the [pairing service](../../server/sessions/Pairing.cs)
+accepts a signed `pair-authored` read from an available limited writer.
+It returns up to 16 of that writer's records and device copies for the
+same account, history, generation and approval. Only commits without a
+first-device copy qualify. Earlier edits awaiting distribution by the
+first device remain outside this path.
+
+On ordinary sync the [writer](../../client/transfer.ts) skips temporarily
+blocked recipients without recording a delivery. It reads the pages
+for available full readers even if its upload queue is empty.
+It checks each changed page and
+[addresses a copy](../../client/delivery.ts) of each eligible record key
+to the current full grant. It sends the original signed records and new
+copies through the encrypted relay. Only acknowledged pages can be
+skipped. A new random operation ID can shift earlier pages.
+
+The full reader verifies the author, membership at the signed revisions,
+recipient grant, record and copy signatures, and the committed receipt.
+The receipt lookup links that reader to the operation at the service.
+Check the assigned day and both sides of a move against the approval
+day supplied by the first device. A missing binding leaves a gap.
+An authored message cannot complete a summary. Repeated copies use
+the same operation ID and follow the usual parent checks.
 
 ### Interrupted transfer
 

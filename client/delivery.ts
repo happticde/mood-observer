@@ -1,5 +1,6 @@
-import { check, encode, hash, prefix, same, signed, verifyRequest } from "./exchange.js";
-import { hex, privateJwk, unhex, verifyEnrollment } from "./identity.js";
+import { check, encode, hash, prefix, same, signed, verifies, verifyGrant, verifyRequest } from "./exchange.js";
+import type { Applicant } from "./exchange.js";
+import { hex, matchKey, privateJwk, unhex, verifyEnrollment } from "./identity.js";
 import type { ActiveIdentity, Identity } from "./identity.js";
 import { readIntent, validDay as day } from "./offline.js";
 import { decryptVerified, verifyPeerRecord, verifyRecord, withPeerRevisionKey, withRevisionKey } from "./revision.js";
@@ -124,6 +125,47 @@ export async function checkAuthor(record: string[], intent: string, chain: strin
   else check(chain.length === 4 && record[11] === await hash(chain[3]));
 }
 
+async function wrapCopy(hpke: Hpke, fields: string[], raw: Uint8Array<ArrayBuffer>, signer: CryptoKey) {
+  const { enc, wrapped } = await hpke.seal(unhex(fields[11]), raw, encode(fields), encode(fields.slice(0, 3)));
+  check(enc.length === 65 && wrapped.length === 48);
+  return signed(signer, [...fields, hex(enc), hex(wrapped)]);
+}
+
+// A limited author can readdress its own signed record to a full reader.
+// This copy cannot serve as a history grant or a first-device copy.
+export async function copyAuthored(hpke: Hpke, author: Applicant, chain: string[][], firstDay: string,
+    { record, device }: DeviceRevision, target: string[][]) {
+  const { root } = author.enrollment;
+  check(chain.length === 2 && same(author.request, chain[0]) && target[0][8] !== author.request[8]);
+  const { fullGrant } = await verifyGrant(root, target);
+  check(!!fullGrant);
+  const { receipt, verifyCopy } = await verifyPeerRecord(root, chain, record);
+  await verifyCopy(device, "device-copy");
+  const scalar = unhex(author.recipientKey);
+  return decryptVerified(hpke, scalar, record, device, async (intent, raw) => {
+    await checkAuthor(record, intent, chain, firstDay);
+    const fields = [...prefix(target[0], "authored-copy"), await hash(fullGrant), receipt, target[0][13]];
+    const key = await matchKey(author.recordKey, author.request[11]);
+    return { record, copy: await wrapCopy(hpke, fields, raw, key) };
+  }).finally(() => scalar.fill(0));
+}
+
+export async function openAuthored(hpke: Hpke, reader: Applicant, grant: string[], chain: string[][],
+    firstDay: string, { record, copy }: { record: string[]; copy: string[] }, committed?: string) {
+  const { request, enrollment: { root } } = reader;
+  check(["pair-peer-full", "pair-recover-full"].includes(grant[2]) && record[11] === await hash(chain[1]));
+  const { receipt } = await verifyPeerRecord(root, chain, record);
+  const fields = [...prefix(request, "authored-copy"), await hash(grant), receipt, request[13]];
+  check(committed === receipt && Array.isArray(copy) && copy.length === 15 && same(fields, copy.slice(0, 12)) &&
+    /^04[a-f0-9]{128}$/.test(copy[12]) && /^[a-f0-9]{96}$/.test(copy[13]) &&
+    await verifies(chain[0][11], copy.slice(0, -1), copy[14]));
+  const scalar = unhex(reader.recipientKey);
+  return decryptVerified(hpke, scalar, record, copy, async intent => {
+    await checkAuthor(record, intent, chain, firstDay);
+    return { operation: record[9], intent };
+  }).finally(() => scalar.fill(0));
+}
+
 async function copyHeader({ enrollment: { root }, request, grant, firstDay }: Delivery) {
   await verifyRequest(root, request);
   check(day(firstDay) && same(grant.slice(0, 9), prefix(request, grant[2])));
@@ -144,9 +186,7 @@ export async function deliverRevision(hpke: Hpke, delivery: Delivery, revision: 
     if (mutation(intent).from || !eligible(intent, delivery)) return null;
     const recipient = delivery.request[13];
     const fields = [...header, receipt, recipient];
-    const { enc, wrapped } = await hpke.seal(unhex(recipient), raw, encode(fields), encode(fields.slice(0, 3)));
-    check(enc.length === 65 && wrapped.length === 48);
-    return signed(signer, [...fields, hex(enc), hex(wrapped)]);
+    return wrapCopy(hpke, fields, raw, signer);
   }
   if (author) {
     check("enrollment" in source && same(source.enrollment.root, delivery.enrollment.root));

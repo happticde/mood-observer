@@ -200,9 +200,41 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   await check(record, target, [revision.record]);
   console.log("Pairing expiry, substitution, role and scope checks, recovery reauthentication and replay passed.");
 
+  const authored = [], page = [...third.prefix("pair-authored"), ""];
+  async function checkAuthored(handle, tip) {
+    // The first writer and full peer have already committed in this history.
+    await check(page, third.serviceKey, [], handle);
+    await check(page, target, 400, handle);
+    await check(page, third.serviceKey, 400, activated.handle);
+    await check(page.with(6, nonce(16)), third.serviceKey, 400, handle);
+    await check(page.with(9, nonce(15)), third.serviceKey, 400, handle);
+
+    // Commit in reverse cursor order. Keep the same rows for the restore checks.
+    const writer = third.author(identity.enrollment);
+    const operations = Array.from({ length: 17 }, () => nonce(16)).sort();
+    for (const id of operations.toReversed()) {
+      const intent = nonce();
+      remember(intent);
+      const revision = await prepareRevision(hpke, writer, id, intent, tip, third.grant, undefined, true);
+      const challenge = await issue(handle);
+      const proof = await proveRevision(writer, revision, challenge, true);
+      const response = await request("/revisions", handle, { ...revision, challenge, proof });
+      assert.equal(response.status, 200);
+      const { record, device } = revision;
+      assert.ok(await response.text() === json({ receipt: [hash(record.slice(0, -1)), record, device] }));
+      authored.unshift({ revision, intent, grant: [third.request, third.grant] });
+    }
+    const expected = authored.flatMap(({ revision }) => [revision.record, revision.device]);
+    const read = await authorize(page, third.serviceKey, handle);
+    await submit(read, expected.slice(0, 32), handle);
+    await submit(read, 400, handle);
+    await check(page.with(9, operations[15]), third.serviceKey, expected.slice(32), handle);
+    await check(page.with(9, operations[16]), third.serviceKey, [], handle);
+  }
+
   // Keep the wire requests here so the block tests can retry genuine signed operations.
   return {
-    original, fresh, stored: { revision: paired, intent, grant: [candidate, grant, fullRequest, full] },
+    original, fresh, authored, stored: { revision: paired, intent, grant: [candidate, grant, fullRequest, full] },
     grants: [[candidate, grant, fullRequest, full], [third.request, third.grant]]
       .sort(([a], [b]) => a[8].localeCompare(b[8])),
     writer: { id: root[7], key: approver, serviceKey },
@@ -220,6 +252,7 @@ export async function checkPairing({ request, other, sql, pending, activated, re
       await collide(handle, 400, full, tip, { rootRemoved: true });
       await collide(handle, 400, third.grant, tip, { peer: third });
       await collide(handle, 409, third.grant, tip, { peer: third, rootRemoved: true });
+      await checkAuthored(handle, tip);
     },
     async blockedReader(handle = fresh, tip = hash(root)) {
       await relay.excluded(handle, full, tip);
@@ -255,6 +288,7 @@ export async function checkPairing({ request, other, sql, pending, activated, re
     async configure() {
       const settings = await signed(recordKey, [...third.prefix("pair-config"), hash(third.grant), ...third.config]);
       await check(settings, serviceKey, [third.request, third.grant, settings]);
+      await check(page, third.serviceKey); // The first writer is still active.
       await relay.forward(original);
       await check([...third.prefix("pair-record"), record[9]], third.serviceKey);
       await check(prefix("pair-read"), target, evidence);
