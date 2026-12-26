@@ -591,8 +591,18 @@ and `python3 tests/devices/check_content_access.py`.
   Try altered [envelopes](../../tests/devices/check_envelope.mjs),
   a different grant, a foreign account and an excluded recipient.
 - The [browser test](../../tests/postgres/sessions/calendar-browser.mjs)
-  starts with a full reader and a limited writer. Deliver both empty
-  summaries and the approval days. Keep the first device authorized and
+  pairs a full reader and a limited writer. Start with empty summaries
+  and the approval days. Block the second recipient in grant order, then
+  repeat with the first. Each time, save one break offline on the first
+  device and sync twice. Expect no sends or checkpoint changes for the
+  blocked reader. The active reader must see every break once on both visits.
+- After each approved return, reject a device list for another root.
+  Drop the first successful relay reply and restart the sender. Check the
+  saved checkpoint before retrying. Visit both readers twice. Expect the
+  original IDs and days, no gaps or pending edits and just two uploads
+  and two rows across both orders. Compare the other account's encrypted
+  vault and queue after the calendar checks.
+- On a separate account, keep the first device authorized and
   closed. Save two breaks offline on the limited device, reconnect twice
   and sign out. Check both edits on two separate full-reader visits.
   Repeat in reverse with two new breaks. Sync the first device once and

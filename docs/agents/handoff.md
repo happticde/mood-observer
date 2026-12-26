@@ -1,14 +1,14 @@
 # Mood Observer handoff
 
 **Next session · v0.1.0.** Check the merge and acceptance criteria for
-[paired delivery with the first device offline](https://github.com/happticde/mood-observer/issues/51).
-Then check [recipient order during a temporary block](https://github.com/happticde/mood-observer/issues/52)
-before resuming
+[recipient order during a temporary block](https://github.com/happticde/mood-observer/issues/52).
+Then resume
 [final acceptance](https://github.com/happticde/mood-observer/issues/2).
 Repeat acceptance on one merged candidate. Include
 [recovery and archive repair](dev-env.md#content-recovery-and-fresh-start),
 [out-of-order undo and mixed import](dev-env.md#alternating-writers-and-confirmed-import),
-[peer delivery with and without prior forwarding](dev-env.md#calendar-and-delayed-delivery) and
+[peer delivery with the first device offline](https://github.com/happticde/mood-observer/issues/51),
+[both forwarding and block orders](dev-env.md#calendar-and-delayed-delivery) and
 [authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore).
 Link evidence for signed user archive restoration, independent security
 review and deployed desktop and Android checks to that revision.
