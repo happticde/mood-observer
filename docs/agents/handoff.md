@@ -1,13 +1,13 @@
 # Mood Observer handoff
 
 **Next session · v0.1.0.** Check the merge and acceptance criteria for
-[confirmed import with a stale undo](https://github.com/happticde/mood-observer/issues/46)
+[earlier uploads after first-device removal](https://github.com/happticde/mood-observer/issues/49)
 before resuming
 [final acceptance](https://github.com/happticde/mood-observer/issues/2).
 Repeat acceptance on one merged candidate. Include
 [recovery and archive repair](dev-env.md#content-recovery-and-fresh-start),
 [out-of-order undo and mixed import](dev-env.md#alternating-writers-and-confirmed-import),
-[scoped peer delivery](dev-env.md#calendar-and-delayed-delivery) and
+[peer delivery with and without prior forwarding](dev-env.md#calendar-and-delayed-delivery) and
 [authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore).
 Link evidence for signed user archive restoration, independent security
 review and deployed desktop and Android checks to that revision.

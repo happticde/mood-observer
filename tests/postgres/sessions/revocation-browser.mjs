@@ -334,7 +334,7 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
   await checkBrowserSync(syncFixture);
   await restart();
   await checkBrowserCalendar({ browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll,
-    connect, vault, inspect, scan, abortWrite });
+    connect, vault, inspect, scan, abortWrite, restart });
   scan();
   // Restore the two-account service fixture after inspecting all disposable rows.
   sql(`DELETE FROM mood.local_accounts WHERE account_id IN ('${account}', '${other.account}')`);

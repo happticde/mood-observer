@@ -266,7 +266,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
         if (device.sent?.[key] === digest) continue;
         const copies = [];
         for (const revision of revisions) {
-          check(beforeRemoval(root, state, revision.record) && !beforeRemoval(root, state, revision.record, root[7]));
+          check(beforeRemoval(root, state, revision.record));
           copies.push(await copyAuthored(hpke, applicant, chain, firstDay, revision, target));
         }
         await send(target, { kind: "authored", copies });
@@ -409,6 +409,8 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
           continue;
         }
         if (message.kind === "authored") {
+          // The envelope must follow first-device removal. Its author's
+          // committed edits can come from either side of that change.
           check(full && !!peer && state.members[0].status === "revoked" && message.authority === await hash(peer[1]) &&
             !beforeRemoval(root, state, fields, root[7]) && Array.isArray(message.copies) &&
             message.copies.length > 0 && message.copies.length <= batchSize);
@@ -450,8 +452,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
         const day = (change.boundaries ?? device.boundaries)?.[authority];
         for (const item of copies) {
           const { record } = item;
-          check(record[7] === peer[0][8] && validId(record[9]) && beforeRemoval(root, state, record) &&
-            !beforeRemoval(root, state, record, root[7]));
+          check(record[7] === peer[0][8] && validId(record[9]) && beforeRemoval(root, state, record));
           if (!day) progress.missing.push(record[9]);
           else incoming.push(await openAuthored(hpke, applicant, grant, peer, day, item, await receipt(record[9])));
         }

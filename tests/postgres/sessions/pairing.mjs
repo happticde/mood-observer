@@ -201,30 +201,36 @@ export async function checkPairing({ request, other, sql, pending, activated, re
   console.log("Pairing expiry, substitution, role and scope checks, recovery reauthentication and replay passed.");
 
   const authored = [], page = [...third.prefix("pair-authored"), ""];
+  const operations = Array.from({ length: 17 }, () => nonce(16)).sort();
+  const ownCopies = () => authored.flatMap(({ revision }) => [revision.record, revision.device]);
+  // Commit in reverse cursor order so the two earlier uploads straddle the page boundary.
+  async function uploadAuthored(handle, ids, tip, rootRemoved) {
+    const writer = third.author(identity.enrollment);
+    for (const id of ids.toReversed()) {
+      const intent = nonce();
+      remember(intent);
+      const revision = await prepareRevision(hpke, writer, id, intent, tip, third.grant, undefined, rootRemoved);
+      assert.equal(!!revision.recipient, !rootRemoved);
+      const challenge = await issue(handle);
+      const proof = await proveRevision(writer, revision, challenge, rootRemoved);
+      const response = await request("/revisions", handle, { ...revision, challenge, proof });
+      assert.equal(response.status, 200);
+      const { record, device } = revision;
+      assert.ok(await response.text() === json({ receipt: [hash(record.slice(0, -1)), record, device] }));
+      if (revision.recipient) revisions.push({ record, recipient: revision.recipient });
+      authored.unshift({ revision, intent, grant: [third.request, third.grant] });
+    }
+  }
   async function checkAuthored(handle, tip) {
-    // The first writer and full peer have already committed in this history.
-    await check(page, third.serviceKey, [], handle);
+    // Exclude the first writer's and full peer's records and all first-device copies.
+    await check(page, third.serviceKey, ownCopies(), handle);
     await check(page, target, 400, handle);
     await check(page, third.serviceKey, 400, activated.handle);
     await check(page.with(6, nonce(16)), third.serviceKey, 400, handle);
     await check(page.with(9, nonce(15)), third.serviceKey, 400, handle);
 
-    // Commit in reverse cursor order. Keep the same rows for the restore checks.
-    const writer = third.author(identity.enrollment);
-    const operations = Array.from({ length: 17 }, () => nonce(16)).sort();
-    for (const id of operations.toReversed()) {
-      const intent = nonce();
-      remember(intent);
-      const revision = await prepareRevision(hpke, writer, id, intent, tip, third.grant, undefined, true);
-      const challenge = await issue(handle);
-      const proof = await proveRevision(writer, revision, challenge, true);
-      const response = await request("/revisions", handle, { ...revision, challenge, proof });
-      assert.equal(response.status, 200);
-      const { record, device } = revision;
-      assert.ok(await response.text() === json({ receipt: [hash(record.slice(0, -1)), record, device] }));
-      authored.unshift({ revision, intent, grant: [third.request, third.grant] });
-    }
-    const expected = authored.flatMap(({ revision }) => [revision.record, revision.device]);
+    await uploadAuthored(handle, operations.slice(0, 15), tip, true);
+    const expected = ownCopies();
     const read = await authorize(page, third.serviceKey, handle);
     await submit(read, expected.slice(0, 32), handle);
     await submit(read, 400, handle);
@@ -288,6 +294,8 @@ export async function checkPairing({ request, other, sql, pending, activated, re
     async configure() {
       const settings = await signed(recordKey, [...third.prefix("pair-config"), hash(third.grant), ...third.config]);
       await check(settings, serviceKey, [third.request, third.grant, settings]);
+      await uploadAuthored(original, operations.slice(15), hash(root), false);
+      revisions.sort((a, b) => a.record[9].localeCompare(b.record[9]));
       await check(page, third.serviceKey); // The first writer is still active.
       await relay.forward(original);
       await check([...third.prefix("pair-record"), record[9]], third.serviceKey);

@@ -974,10 +974,10 @@ cannot be recalled.
 
 After permanent removal of the first device, the [pairing service](../../server/sessions/Pairing.cs)
 accepts a signed `pair-authored` read from an available limited writer.
-It returns up to 16 of that writer's records and device copies for the
-same account, history, generation and approval. Only commits without a
-first-device copy qualify. Earlier edits awaiting distribution by the
-first device remain outside this path.
+Each page returns up to 16 of that writer's signed records and its own
+device copies for the same account, history, generation and approval.
+Include uploads from before removal. A copy addressed to the first
+device does not prove that it forwarded the edit to the full reader.
 
 On ordinary sync the [writer](../../client/transfer.ts) skips temporarily
 blocked recipients without recording a delivery. It reads the pages
@@ -988,13 +988,20 @@ to the current full grant. It sends the original signed records and new
 copies through the encrypted relay. Only acknowledged pages can be
 skipped. A new random operation ID can shift earlier pages.
 
-The full reader verifies the author, membership at the signed revisions,
-recipient grant, record and copy signatures, and the committed receipt.
+The relay envelope must follow removal of the first device. The enclosed
+records can predate it. The full reader verifies the author's membership
+at each signed revision, the recipient grant, record and copy signatures,
+and the committed receipt.
 The receipt lookup links that reader to the operation at the service.
 Check the assigned day and both sides of a move against the approval
 day supplied by the first device. A missing binding leaves a gap.
-An authored message cannot complete a summary. Repeated copies use
-the same operation ID and follow the usual parent checks.
+An authored message cannot complete a summary. The reader uses operation
+IDs to deduplicate edits already forwarded by the first device and to
+apply a later undo to its original target.
+
+Update the service and both clients together. The earlier service omits
+uploads from before removal. Earlier clients reject those records on
+this delivery path.
 
 ### Interrupted transfer
 

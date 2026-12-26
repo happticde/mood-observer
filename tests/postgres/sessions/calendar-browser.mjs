@@ -36,24 +36,163 @@ export function reorder() {
   };
 }
 
-export async function checkBrowserCalendar({ browser, applicant, recoveryScreen, sql, attempts, rows, local,
-    lose, enroll, connect, vault, inspect, scan, abortWrite }) {
+async function calendarDevices({ browser, recoveryScreen, local, enroll, connect }, username) {
   function secret() {
     const value = randomBytes(24).toString("hex");
     local.push(value);
     return value;
   }
-  const calendar = { zone: "Europe/Berlin", calendar: secret() }, zone = "America/New_York";
+  const calendar = { zone: "Europe/Berlin", calendar: secret() };
   const config = { ...calendar, indicators: [], scoring: [], recommendations: [], settings: [] };
   const owner = await browser(async writer => {
-    const account = await enroll(writer, "CalendarDelivery");
+    const account = await enroll(writer, username);
     await writer("session.logout()");
     return account;
   });
-  const { account, root, passphrase, recovery } = owner;
+  const { account, passphrase, recovery } = owner;
   const phone = { ...owner, passphrase: secret() }, helper = { ...owner, passphrase: secret() };
   const call = (action, ...args) => `setup.${action}(...${json([account, ...args])})`;
   const tap = instant => `(${tapAt})(...${json([account, calendar, instant])})`;
+
+  async function configure(writer, reader, device) {
+    await connect(reader, owner, false);
+    await reader(`setup.join(...${json([recovery.enrollment, device.passphrase])})`);
+    await reader(call("unlock", device.passphrase));
+    await reader(`window.pair = setup.pairing(${json(account)}); void 0`);
+    const request = await reader(pair("submit"));
+    const { offer, fingerprint } = await writer(pair("offer", request, config));
+    const displayed = await reader(pair("compare", offer));
+    await writer(pair("confirm", await reader(pair("answer", fingerprint)), displayed));
+    await writer(pair("approve", passphrase));
+    await writer(pair("configure"));
+    const { firstDay } = await writer(pair("refresh"));
+    return { id: request[8], signer: request[11], firstDay };
+  }
+
+  function fullReader(writer) {
+    return recoveryScreen(async reader => {
+      const peer = await configure(writer, reader, helper);
+      await reader(pair("refresh"));
+      await reader(pair("requestFull", helper.passphrase));
+      await writer(pair("upgrade", peer.id, passphrase));
+      assert.equal((await reader(pair("refresh"))).access, "full");
+      await reader("session.logout()");
+      return peer;
+    });
+  }
+  return { owner, phone, helper, calendar, secret, call, tap, configure, fullReader };
+}
+
+async function checkEarlierUploads(fixture, forward) {
+  const { browser, applicant, recoveryScreen, sql, attempts, connect, lose, scan } = fixture;
+  const { owner, phone, helper, call, tap, configure, fullReader } =
+    await calendarDevices(fixture, forward ? "Forwarded" : "Unforwarded");
+  const { account, root } = owner, sync = call("syncBreaks");
+  const before = attempts("/revisions").length;
+  async function visit(device, run) {
+    const launch = device === owner ? browser : device === phone ? applicant : recoveryScreen;
+    assert.equal(sql(`SELECT count(*) FROM mood.sessions WHERE account_id = '${account}'`), "0");
+    return launch(async (screen, offline) => {
+      await connect(screen, device);
+      const result = await run(screen, offline);
+      await screen("session.logout()");
+      return result;
+    });
+  }
+
+  const { firstDay, id } = await visit(owner, async writer => {
+    const peer = await fullReader(writer);
+    const grant = await applicant(async reader => {
+      const grant = await configure(writer, reader, phone);
+      assert.equal((await reader(pair("refresh"))).access, "limited");
+      await reader("session.logout()");
+      return grant;
+    });
+    // Both readers start with empty history and the full reader knows the approval day.
+    await writer(call("sendHistory", peer.id));
+    await writer(call("sendHistory", grant.id));
+    return grant;
+  });
+  const noon = Date.parse(firstDay) + 12 * hour;
+  const operations = [], active = new Map();
+  function check(result) {
+    assert.ok(!result.pending && !result.provisional && result.gaps === 0);
+    assert.ok(json(result.operations.toSorted()) === json(operations.toSorted()), "Expected each operation once");
+    const remaining = new Map(active);
+    for (const entry of result.active) assert.ok(remaining.get(entry.operation) === entry.day && remaining.delete(entry.operation));
+    assert.equal(remaining.size, 0);
+  }
+  async function save(writer, instant) {
+    const operation = await writer(tap(instant));
+    operations.push(operation);
+    active.set(operation, day(instant));
+    return operation;
+  }
+  await visit(helper, async reader => check(await reader(sync)));
+  const parent = await visit(phone, async (writer, offline) => {
+    check(await writer(sync));
+    await offline(true);
+    const parent = await save(writer, noon);
+    await save(writer, noon + 24 * hour);
+    await offline(false);
+    check(await writer(sync));
+    check(await writer(sync));
+    return parent;
+  });
+  if (forward) await visit(owner, async writer => check(await writer(sync)));
+  await visit(helper, async reader => {
+    const initial = await reader(sync);
+    if (forward) check(initial);
+    else assert.equal(initial.operations.length, 0);
+    await reader(call("revoke", root[7], helper.passphrase));
+  });
+
+  // Retry the committed relay send after a restart. Read both envelopes in reverse order.
+  await visit(phone, async writer => {
+    await save(writer, noon + 48 * hour);
+    lose("relay");
+    await assert.rejects(writer(sync));
+    assert.equal((await writer(call("pendingRevisions"))).length, 0);
+  });
+  async function alternate(replay) {
+    for (let visitNumber = 0; visitNumber < 2; ++visitNumber) {
+      await visit(phone, async writer => check(await writer(sync)));
+      await visit(helper, async reader => {
+        if (replay && !visitNumber) await reader(`(${reorder})()`);
+        check(await reader(sync));
+        if (replay && !visitNumber) assert.ok(await reader("reordered"));
+      });
+      const rows = sql(`SELECT encode(operation_id,'hex') FROM mood.revisions WHERE account_id = '${account}'`);
+      assert.ok(json(rows.split("\n").sort()) === json(operations.toSorted()), "Unexpected committed operations");
+    }
+  }
+  await alternate(true);
+  await visit(phone, async writer => {
+    operations.push(await writer(call("undoBreak", parent)));
+    active.delete(parent);
+    check(await writer(sync));
+  });
+  await alternate(false);
+  const uploads = attempts("/revisions").slice(before);
+  assert.ok(uploads.length === 4 && uploads.every((item, index) => {
+    const { record, recipient } = JSON.parse(item.sent);
+    return item.status === 200 && record[7] === id && !!recipient === (index < 2);
+  }));
+  scan();
+  sql(`DELETE FROM mood.local_accounts WHERE account_id = '${account}'`);
+  console.log(`Earlier uploads and targeted undo passed ${forward ? "with" : "without"} prior forwarding.`);
+}
+
+export async function checkBrowserCalendar(fixture) {
+  const { browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, connect, vault, inspect,
+    scan, abortWrite, restart } = fixture;
+  for (const forward of [true, false]) {
+    await checkEarlierUploads(fixture, forward);
+    await restart();
+  }
+  const { owner, phone, helper, calendar, secret, call, tap, configure, fullReader } =
+    await calendarDevices(fixture, "CalendarDelivery");
+  const { account, root, passphrase } = owner, zone = "America/New_York";
   const upload = call("syncBreaks", false), sync = call("syncBreaks"), view = call("localBreaks");
   const receive = call("receiveHistory"), committed = () => attempts("/revisions");
   const visible = [];
@@ -125,21 +264,6 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
     console.log("Interrupted delivery of 65 breaks converged to 66 after restart, reversed pages and retry.");
   }
 
-  async function configure(writer, reader, device) {
-    await connect(reader, owner, false);
-    await reader(`setup.join(...${json([recovery.enrollment, device.passphrase])})`);
-    await reader(call("unlock", device.passphrase));
-    await reader(`window.pair = setup.pairing(${json(account)}); void 0`);
-    const request = await reader(pair("submit"));
-    const { offer, fingerprint } = await writer(pair("offer", request, config));
-    const displayed = await reader(pair("compare", offer));
-    await writer(pair("confirm", await reader(pair("answer", fingerprint)), displayed));
-    await writer(pair("approve", passphrase));
-    await writer(pair("configure"));
-    const { firstDay } = await writer(pair("refresh"));
-    return { id: request[8], signer: request[11], firstDay };
-  }
-
   // Measure JSON body bytes at the loopback proxy. No login, setup,
   // browser launch, history fetch or HTTP framing is in this interval.
   async function firstSave(reader, offline, firstDay, instant) {
@@ -179,15 +303,7 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
-    const peer = await recoveryScreen(async reader => {
-      const peer = await configure(writer, reader, helper);
-      await reader(pair("refresh"));
-      await reader(pair("requestFull", helper.passphrase));
-      await writer(pair("upgrade", peer.id, passphrase));
-      assert.equal((await reader(pair("refresh"))).access, "full");
-      await reader("session.logout()");
-      return peer;
-    });
+    const peer = await fullReader(writer);
     const partial = await applicant(async (reader, offline) => {
       const { id: target, firstDay } = await configure(writer, reader, phone);
       const midnight = Date.parse(firstDay), earlier = day(midnight - 24 * hour);
@@ -369,9 +485,12 @@ export async function checkBrowserCalendar({ browser, applicant, recoveryScreen,
     return id;
   });
   function checkTap(result) {
-    assert.ok(result.operations.filter(id => id === limited).length === 1 &&
-      result.active.filter(item => item.operation === limited && item.day === firstDay && item.zone === zone).length === 1,
-      "Expected one limited-author break on the assigned day");
+    for (const id of [saved, next, limited]) {
+      const assignedZone = id === saved ? calendar.zone : zone;
+      assert.ok(result.operations.filter(operation => operation === id).length === 1 &&
+        result.active.filter(item => item.operation === id && item.day === firstDay && item.zone === assignedZone).length === 1,
+        "Expected each limited-author break once on its assigned day");
+    }
   }
   const authorMessages = () => attempts("/relay").filter(item => {
     const fields = JSON.parse(item.sent).fields;
