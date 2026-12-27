@@ -11,6 +11,40 @@ Run from the repository root.
 | Task form | `ruby -ryaml -e 'YAML.safe_load(File.read(ARGV.fetch(0)))' .github/ISSUE_TEMPLATE/task.yml` checks syntax when Ruby is available. |
 | Documentation | Verify relative links, heading anchors, unique decision and feature IDs, and feature dependencies. |
 
+## Choosing checks
+
+Start with the task's acceptance criteria. Follow the [feature dependencies](../product/feature-catalog.md)
+in both directions. Check what the change relies on and which existing
+journeys rely on it. Use the sections below to select fixtures. Keep every
+explicit task requirement, including device checks. Expand coverage when a
+shared path changes, a check fails or the impact is unclear.
+
+| When | What to verify |
+| --- | --- |
+| Product issue or pull request | Exercise the affected journey end to end and run its regression tests. Include isolation, offline work, restarts, retries and background writes where affected. |
+| After merge | Compare the merged tree with the reviewed change. Check the affected integrations on the merged commit, including any intervening changes. |
+| Related fixes have merged | Run their shared journey on a commit containing all the fixes. Vary order and failure points across the fixes. Link the combined result from each issue. |
+| Test tooling only | Exercise the changed runner or adapter, including failure, cleanup and process exit. Run the affected scenarios with real fixtures. For scheduling changes, start with the [runner tests](#diagnostic-runs). |
+| Documentation only | Check links, decisions, dependencies, task form and whitespace. Walk through changed instructions against the actual commands and project fields. |
+| Release candidate | Check [release prerequisites](../architecture/implementation-plan.md#release-prerequisites) before starting the [full acceptance run](../architecture/implementation-plan.md#final-acceptance). |
+
+For mixed changes, combine the relevant checks. Record the revision,
+commands, expected and actual outcomes, failures, skips and remaining
+risks in the issue. Distinguish a missing required check from a check
+outside the scope of this change.
+
+### End-to-end examples
+
+- **Recovery.** Record two breaks, lose device state and restore. Reopen
+  offline. Check that the ordinary list shows both exactly once. Opening
+  a record by its known identifier alone missed [this failure](https://github.com/happticde/mood-observer/issues/35).
+- **Delivery.** Compare expected operations and assigned days on each
+  authorized reader with the sender's queue and committed rows. An empty
+  queue can coexist with a [missing edit](https://github.com/happticde/mood-observer/issues/45).
+  Reverse the writers, vary whether the first device is offline or removed,
+  and block each recipient in turn. Verify excluded content stays hidden
+  and another account's draft survives.
+
 ## Device availability experiment
 
 Run `python3 tests/devices/check_key_state.py` with Python 3.9+ and the standard
@@ -223,10 +257,14 @@ checks the pinned files before serving Argon2id in the page. Retry workers
 receive neither the local passphrase nor derived keys.
 No browser dependency is installed in the project.
 
-For final acceptance, run the identity check and [parallel matrix](#parallel-enrollment).
-The sections below refer to the same four enrollment variants. Record
-the results once for the candidate and cross-reference them for each
-feature. Run each separate device and offline check as documented.
+For focused work, select the affected [groups](#parallel-enrollment) and
+[variants](#diagnostic-runs). The feature sections describe the available
+coverage. Follow the [scope of the change](#choosing-checks) when selecting
+checks from linked sections.
+
+For final acceptance, run the identity check and the full matrix below.
+Cross-reference the same complete matrix from each feature. Run the
+separate device and offline checks as documented.
 
 ```sh
 node tests/devices/check_identity.mjs
@@ -250,7 +288,7 @@ without a cached shell. The same runs include the revision checks below.
 
 ### Parallel enrollment
 
-Start the [runner](../../tests/postgres/parallel-enrollment.mjs) early.
+During final acceptance, start the [runner](../../tests/postgres/parallel-enrollment.mjs) early.
 Use the same merged commit and pinned bundle for all checks. Run independent
 checks alongside it as capacity allows. Avoid starting a second copy of
 the enrollment checks while diagnosing a slow group.
@@ -275,9 +313,9 @@ pending edit. The serial path also shares that account across groups.
 
 #### Accepting enrollment results
 
-Use the full `--matrix` command above. Record each attempt in the issue
-as it finishes, including the variant, group, UTC start and finish,
-duration and any failure. Preserve the first failure even after a pass.
+For final acceptance, use the full `--matrix` command above. Record each
+attempt in the issue as it finishes. Include the variant, group, UTC start
+and finish, duration and any failure. Preserve the first failure even after a pass.
 Use elapsed wall time for the total, including retries and overlapping
 Android checks. Report Android and matrix durations separately.
 
@@ -323,10 +361,11 @@ results out of failed groups.
 
 #### Diagnostic runs
 
-For one variant use `17` or `18` in place of `--matrix`. Match the
-serial command's `CHROME_BIN` (also for Brave) and `PAIRING_RECOVERY`.
-These commands have no automatic retry. Use them to investigate one
-variant or group. They cannot complete an earlier matrix.
+For one variant use `17` or `18` in place of `--matrix`. For one group
+use `--enrollment-group` with its [group name](#parallel-enrollment).
+Match the serial command's `CHROME_BIN` (also for Brave) and
+`PAIRING_RECOVERY`. These commands have no automatic retry. They cannot
+complete an earlier matrix.
 
 ```sh
 node tests/postgres/parallel-enrollment.mjs 18 "$package" 2
@@ -351,8 +390,8 @@ CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" sh tes
 
 ## Encrypted revisions
 
-Run `node tests/devices/check_revision.mjs` and the three
-[`--enrollment` checks](#first-enrollment) above. The
+Run `node tests/devices/check_revision.mjs` and the
+[`core` group](#parallel-enrollment). The
 [Node check](../../tests/devices/check_revision.mjs) opens the same
 synthetic revision with the device key and the recovery document. It
 changes every signed field, swaps copies and changes associated data.
@@ -381,7 +420,7 @@ See [coverage and limits](../architecture/security-architecture.md#one-writer-an
 
 ### Authenticated isolation after restore
 
-Each [enrollment run](#first-enrollment) starts a fourth loopback host on
+The [`core` group](#parallel-enrollment) starts a fourth loopback host on
 the first snapshot, taken after retirement and before content recovery.
 Expect a live session from the source to fail on the copy and a new session
 from the copy to fail on the source. A fresh password reset proof from
@@ -397,9 +436,10 @@ checks. All three restores reuse the cluster's existing roles.
 
 ## Limited pairing
 
-Run `node tests/devices/check_delivery.mjs` to check delivery. The
-[enrollment matrix](#parallel-enrollment) includes the peer upgrade with
-both approval paths. For a [serial run](#serial-enrollment), add the
+Run `node tests/devices/check_delivery.mjs` to check delivery. For changes
+to upgrade approval, check the [`core` group](#diagnostic-runs) with
+`PAIRING_RECOVERY=0` and `PAIRING_RECOVERY=1`. The [full matrix](#parallel-enrollment)
+includes both paths. For a [serial run](#serial-enrollment), add the
 recovery path with the same pinned test bundle.
 
 ```sh
@@ -428,9 +468,9 @@ See [coverage and limits](../architecture/security-architecture.md#limited-pairi
 
 ## Device blocks
 
-Run the three [enrollment checks](#first-enrollment) and the
-[recovery variant](#limited-pairing). The same synthetic accounts exercise
+The [`core` group](#parallel-enrollment) exercises
 [temporary blocks](../architecture/security-architecture.md#temporary-device-blocks).
+Use `peers` for recipient order and `history` for delayed delivery on return.
 
 - The [driver](../../tests/postgres/sessions/check.mjs) locks one account.
   Wait for PostgreSQL to confirm that two services have queued in order.
@@ -454,8 +494,7 @@ Run the three [enrollment checks](#first-enrollment) and the
 
 ## Password reset
 
-Run the three [enrollment checks](#first-enrollment) and the
-[recovery variant](#limited-pairing). Use only synthetic credentials.
+Run the [`core` group](#parallel-enrollment) with synthetic credentials.
 
 - The [service checks](../../tests/postgres/sessions/resets.mjs) queue two
   redemptions on the same account row. Expect one winner. Reject spent
@@ -480,8 +519,9 @@ Run the three [enrollment checks](#first-enrollment) and the
 
 ## Permanent device removal
 
-Run `node tests/devices/check_revision.mjs`, `node tests/devices/check_delivery.mjs`,
-the three [enrollment checks](#first-enrollment) and the [recovery variant](#limited-pairing).
+Run `node tests/devices/check_revision.mjs`, `node tests/devices/check_delivery.mjs`
+and the [`core` group](#parallel-enrollment). For delivery after removal,
+include [`history` and `peers`](#calendar-and-delayed-delivery).
 Use only synthetic accounts. See [B7 scope and limits](../architecture/security-architecture.md#permanent-device-removal).
 
 - The direct checks verify signed grants, each changed field, historical
@@ -505,8 +545,7 @@ Use only synthetic accounts. See [B7 scope and limits](../architecture/security-
 
 ## Content recovery and fresh start
 
-Run the three [enrollment checks](#first-enrollment) and the
-[recovery variant](#limited-pairing) with synthetic data. Also run
+Run the [`core` and `sync` groups](#parallel-enrollment) with synthetic data. Also run
 `node tests/devices/check_identity.mjs`, `node tests/devices/check_revision.mjs`,
 `node tests/devices/check_delivery.mjs`, `node tests/devices/check_recovery.mjs`
 and `python3 tests/devices/check_recovery_transition.py`.
@@ -551,8 +590,7 @@ See [B8 coverage and limits](../architecture/security-architecture.md#content-re
 
 ## Competing device changes
 
-Run the three [enrollment checks](#first-enrollment) and the
-[recovery variant](#limited-pairing) with synthetic data. Run
+Run the [`core` and `sync` groups](#parallel-enrollment) with synthetic data. Run
 `node tests/devices/check_conflicts.mjs` and the direct checks in
 [content recovery](#content-recovery-and-fresh-start).
 
@@ -605,8 +643,7 @@ CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" node t
   second tab while encryption waits and simulate an overdue idle timer.
   Expect no partial save or stale confirmation. Substitute a foreign
   record and simulate eviction by clearing the disposable database.
-- Repeat the three [enrollment checks](#first-enrollment) and the
-  [recovery variant](#limited-pairing) for real service transactions.
+- Use the [`core` group](#parallel-enrollment) for real service transactions.
   After a lost upload reply, verify that a retry leaves one local
   record, one server row and no pending attempt.
 
@@ -628,9 +665,9 @@ rows out of test reports. See [coverage and limitations](../architecture/securit
 
 ## Alternating writers and confirmed import
 
-Run the three [enrollment checks](#first-enrollment) and the
-[recovery variant](#limited-pairing). Repeat the
-[offline restart checks](#offline-recording-and-restart) and run
+Use the [`sync` group](#parallel-enrollment) for browser scenarios and
+`core` for service transactions. Include [offline restart checks](#offline-recording-and-restart)
+when the change affects local storage or reopening. Direct checks include
 `node tests/devices/check_revision.mjs`, `node tests/devices/check_recovery.mjs`
 and `node tests/devices/check_conflicts.mjs`. Use synthetic accounts only.
 
@@ -682,8 +719,11 @@ See [scope and remaining checks](../architecture/security-architecture.md#altern
 
 ## Calendar and delayed delivery
 
-Run the [alternating sync checks](#alternating-writers-and-confirmed-import),
-including all four enrollment variants. Use synthetic data only. Also run
+Choose the [group](#parallel-enrollment) by scenario. Use `history` for
+calendar and delayed delivery, and `peers` for recipient order and sync
+while the first device stays offline.
+Include [alternating sync checks](#alternating-writers-and-confirmed-import)
+when shared sync behavior changes. Direct checks with synthetic data include
 `node tests/devices/check_envelope.mjs`, `node tests/devices/check_transfer.mjs`
 and `python3 tests/devices/check_content_access.py`.
 

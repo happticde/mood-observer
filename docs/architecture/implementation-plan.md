@@ -10,11 +10,13 @@ govern. The [security design](security-architecture.md) and
 ## How to use the plan
 
 Apply the AI Development Lifecycle (AIDLC) incrementally under
-[D-001](../product/product-decisions.md). Take one package from an
-observable failure through implementation, independent review and a
-repeatable check. After A1, review whether the task exposed an ownership
-mistake early and whether its evidence is enough to repeat the check.
-Use that feedback to refine A2 before implementation.
+[D-001](../product/product-decisions.md). Follow the [project workflow](../../AGENTS.md#standard-aidlc-workflow)
+for one package at a time. Before implementation, define a repeatable
+[end-to-end check](../agents/dev-env.md#end-to-end-examples) for the user
+outcome. Check affected journeys during implementation and independent
+review. If a defect escaped an earlier check, identify the missing
+assertion or sequence and add it to the regression tests. Use what the
+check revealed to refine the next related package.
 
 Use the [task form](../../.github/ISSUE_TEMPLATE/task.yml) for delivery.
 Each entry gives a goal, scope, prerequisites, source and acceptance test.
@@ -227,26 +229,52 @@ with synthetic data. Daily scoring belongs to v0.2.0.
   eligible peer. Record after configuration arrives. Keep gaps provisional
   through duplicate and reordered batches. Measure time and bytes to first use.
 
+## Release prerequisites
+
+Before scheduling a full run, check the [milestone](https://github.com/happticde/mood-observer/milestone/1)
+and [acceptance issue](https://github.com/happticde/mood-observer/issues/2).
+Verify that all required changes have merged and related fixes have passed
+their combined checks. Resolve known release-blocking defects before the run.
+Confirm that the signed archive and restricted export can be tested.
+Check access to an authorized test deployment and desktop and Android
+devices. Make sure an independent reviewer can assess the deployed build.
+
+If a prerequisite is missing, keep the release on hold. Record the
+blocker and next action in the acceptance issue. Continue [focused checks](../agents/dev-env.md#choosing-checks)
+on the affected work. An explicitly requested rehearsal can run while
+blocked. Label its results as partial evidence. A merge alone does not
+select a release candidate.
+
 ## Final acceptance
 
-Require A1 through C3 on the same reviewed
-candidate. The [local experiments](../agents/dev-env.md) provide regression
-examples. They cannot establish release readiness.
+Once the [prerequisites](#release-prerequisites) are met, identify one
+merged release candidate in the acceptance issue. Review the entire
+change set since the previous publication. Run A1 through C3 and all
+follow-up regressions on that candidate. Record results as they arrive,
+including failures, skipped checks and reasons. Measure
+[elapsed time including Android](../agents/dev-env.md#accepting-enrollment-results).
+The local experiments alone cannot establish release readiness.
 
 For local enrollment, accept a clean first pass or a complete
 [matrix after targeted retry](../agents/dev-env.md#accepting-enrollment-results)
 on unchanged inputs. Require all 16 groups and 176 results in one run.
 Record retries and the first failure separately from functional coverage.
 Investigate shared or repeated failures. A partial rerun cannot close
-the gate. Repeat acceptance after any candidate change.
+the gate. If the candidate changes, retain the previous report as history
+and repeat full acceptance on the next candidate before recommending
+release. Never combine evidence across commits.
 
 - [ ] Repeat [isolation after migration and restore](decisions/002-server-database.md#acceptance-evidence-for-v010)
   on the complete schema with pooled requests, retries and workers.
+- [ ] Restore a [signed user archive](security-architecture.md#recovery-and-continuity)
+  in isolation. Detect missing records and revalidate grants and removals.
+  Verify that a restricted export excludes hidden history and full recovery material.
 - [ ] Independently review the deployed trust boundaries, protocol,
   recovery, metadata and diagnostics. Verify loss, conflict resolution,
   encrypted backup restoration and the limits of deletion and migration.
-- [ ] Attach desktop and Android evidence for the
-  [foundation checks](overview.md#evidence-required-before-daily-use).
+  Link the independent assessment.
+- [ ] Run the [foundation checks](overview.md#evidence-required-before-daily-use)
+  on the same deployed build. Attach separate desktop and Android results.
   Identify the exact candidate, merged changes, skipped checks and blockers.
   Release and publication remain with the owner.
 
