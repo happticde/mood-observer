@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { matchKey } from "../../../client/identity.ts";
+import { BrowserStartupTimeout } from "../../interop/chrome.mjs";
 import { startBrowserFixture } from "./browser.mjs";
 import { prepareEnrollment, checkEnrollment, checkMalformedSetups } from "./enrollment.mjs";
 import { checkIsolation } from "./isolation.mjs";
@@ -322,10 +323,18 @@ async function checkSessions() {
   console.log("Session rotation, expiry, logout, generation, restart and diagnostic checks passed.");
 }
 
+let startupTimeout;
+if (group !== "all") console.log("Enrollment group started:", group);
 try {
   await checkSessions();
+} catch (error) {
+  if (group === "all" || !(error instanceof BrowserStartupTimeout)) throw error;
+  startupTimeout = error;
 } finally {
   fixture.close();
   for (const id of services) docker(["stop", "-t", "3", id]);
 }
-if (group !== "all") console.log("Enrollment group passed:", group);
+if (startupTimeout) {
+  console.log("Enrollment browser startup timeout:", group, startupTimeout.method);
+  process.exitCode = 75;
+} else if (group !== "all") console.log("Enrollment group passed:", group);

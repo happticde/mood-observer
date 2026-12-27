@@ -233,6 +233,13 @@ Require A1 through C3 on the same reviewed
 candidate. The [local experiments](../agents/dev-env.md) provide regression
 examples. They cannot establish release readiness.
 
+For local enrollment, accept a clean first pass or a complete
+[matrix after targeted retry](../agents/dev-env.md#accepting-enrollment-results)
+on unchanged inputs. Require all 16 groups and 176 results in one run.
+Record retries and the first failure separately from functional coverage.
+Investigate shared or repeated failures. A partial rerun cannot close
+the gate. Repeat acceptance after any candidate change.
+
 - [ ] Repeat [isolation after migration and restore](decisions/002-server-database.md#acceptance-evidence-for-v010)
   on the complete schema with pooled requests, retries and workers.
 - [ ] Independently review the deployed trust boundaries, protocol,
