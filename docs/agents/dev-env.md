@@ -377,6 +377,80 @@ scheduling and failure handling without Docker. Keep the remaining
 [acceptance checks](../architecture/implementation-plan.md#final-acceptance)
 separate, including device, deployment and independent review evidence.
 
+### Supplemental delivery and Android roles
+
+Run these [#59 checks](https://github.com/happticde/mood-observer/issues/59)
+from a clean checkout. Start with the short tests. They exercise both
+approval orders, interrupted setup, account cleanup and the actual
+[worker entry point](../../tests/postgres/sessions/check.mjs) in child
+processes. They simulate browser, service, Docker and device failures.
+
+```sh
+node --test tests/postgres/sessions/supplemental.test.mjs
+node --test tests/postgres/sessions/worker.test.mjs tests/postgres/sessions/android.test.mjs
+node --test tests/postgres/parallel-enrollment.test.mjs
+```
+
+For integration use Node.js 24.24.0, desktop Chrome, the
+[session prerequisites](#browser-sessions) and PostgreSQL 18. Prepare
+the [pinned bundle](#local-unlock) outside the checkout for each new
+environment. From the repository root, run any one of the following
+checks independently. The first is the ordinary approval control.
+
+```sh
+package=$(mktemp -d)
+curl -fsS https://registry.npmjs.org/hash-wasm/-/hash-wasm-4.13.0.tgz -o "$package/bundle.tgz"
+tar -xzf "$package/bundle.tgz" -C "$package" package/LICENSE package/dist/argon2.umd.min.js
+package="$package/package"
+
+sh tests/postgres/check-isolation.sh 18 --enrollment-group "$package" peers
+node tests/postgres/parallel-enrollment.mjs --focused "$package" supplemental
+```
+
+In the [delayed case](../../tests/postgres/sessions/calendar-browser.mjs),
+send the full reader's empty history before approving the limited writer.
+Two visits must show no active break, two provisional gaps and no pending write.
+After the approval evidence arrives, check both original operations and days
+exactly once on each visit. In the blocked case, keep the first device closed.
+Expect no relay copies to the blocked reader. Approve its return, drop a
+committed reply and restart the writer. Compare both visits with the two
+committed rows. Each case must release its own account and preserve the
+other account's encrypted vault and pending edit. Expect zero enrollments
+after final teardown.
+
+For each physical role, connect one authorized Android test device by USB.
+Enable [USB debugging](https://developer.android.com/tools/adb), approve
+the computer and make `adb` available on PATH or set `ADB` to its executable.
+Use only a dedicated test profile. Unlock the screen, open Chrome and keep
+it in the foreground. Run the roles separately with the same bundle.
+
+```sh
+node tests/postgres/parallel-enrollment.mjs --focused "$package" android-limited
+node tests/postgres/parallel-enrollment.mjs --focused "$package" android-full
+```
+
+| Android role | Visits | Ordered results |
+| --- | ---: | --- |
+| Limited writer | 64 | 17 covering both recipient orders, peer delivery, calendar changes, import, undo, alternating sync and conflicts |
+| Full reader and recovery screen | 46 | 12 covering recipient order, peer delivery, calendar changes, alternating sync and read-only recovery |
+
+The [Android adapter](../../tests/postgres/sessions/android.mjs) uses a
+new tab and temporary loopback ports. It requests a screen wake lock for
+the test page. Visits reload the foreground page with its local database.
+The other devices use disposable desktop profiles. A loopback proxy
+simulates the transport to the local service. Android background permissions
+remain unchanged. This leaves cold browser starts, deployed transport and
+background execution unverified. Run [offline restart](#offline-recording-and-restart)
+and [deployed checks](../architecture/implementation-plan.md#final-acceptance) separately.
+
+Require the start marker, every ordered result, the completion marker
+and parent exit zero. The worker verifies visit counts, empty test storage,
+tab closure and removal of its forwarding rules. Keep the device connected
+through cleanup. An interrupt lets the active worker finish and fails the run.
+Focused runs have no automatic retry. Record the revision, UTC start and
+finish, results, exit and each failed attempt separately. Repeat on the
+merged revision. These checks do not contribute to the 176 matrix results.
+
 ### Serial enrollment
 
 To investigate state shared across scenarios, run the affected variant

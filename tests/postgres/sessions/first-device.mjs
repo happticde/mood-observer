@@ -5,6 +5,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inBrowser } from "../../interop/chrome.mjs";
+import { withAndroid } from "./android.mjs";
 import { checkBrowserRevision } from "./revision-browser.mjs";
 import { checkBrowserPairing } from "./pairing-browser.mjs";
 import { checkBrowserResets } from "./reset-browser.mjs";
@@ -91,7 +92,7 @@ async function abortWrite(method, operation) {
   }
 }
 
-export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, login, bob, remember,
+export async function enrollInBrowser({ origin, api, pin, proxy, publish, service, sql, login, bob, remember,
     restart, separate, inspect: inspectRows, group = "all" }) {
   const code = sql("SELECT code FROM mood.issue_invitation()", "mood_admin");
   const username = "FirstDevice";
@@ -167,9 +168,9 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
     if (status === "active") identity = JSON.parse(clear).identity;
     rows.push(json(row));
   }
-  function scenarios() {
+  function scenarios(android) {
     return checkBrowserRevocation({
-      browser, applicant: test => browser(test, second), recoveryScreen: test => browser(test, control),
+      browser, android, applicant: test => browser(test, second), recoveryScreen: test => browser(test, control),
       sql, signIn, attempts, rows, local, secrets, restart, group,
       readRow, inspect, abortWrite, lose: purpose => { drop = purpose; },
       scan() {
@@ -191,7 +192,9 @@ export async function enrollInBrowser({ origin, api, pin, proxy, service, sql, l
   proxy.on("request", forward);
   try {
     if (group !== "all" && group !== "core") {
-      await scenarios();
+      if (group.startsWith("android-")) {
+        await withAndroid({ publish, proxy, origin, group, observe: message => { diagnostics += message; } }, scenarios);
+      } else await scenarios();
       assert.equal(count(), "0");
       checkTraffic();
       return;

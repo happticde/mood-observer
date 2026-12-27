@@ -12,7 +12,8 @@ import { deviceReset, rejectReset } from "./resets.mjs";
 import { checkRevisions } from "./revisions.mjs";
 
 const [database, builder, sdk, unlockBundle, group = "all"] = process.argv.slice(2);
-assert.ok(group === "all" || (unlockBundle && ["core", "sync", "peers", "history"].includes(group)));
+const groups = ["core", "sync", "peers", "history", "supplemental", "android-limited", "android-full"];
+assert.ok(group === "all" || (unlockBundle && groups.includes(group)));
 const fixture = await startBrowserFixture(unlockBundle);
 const services = [], secrets = new Set();
 const remember = value => secrets.add(value);
@@ -331,8 +332,12 @@ try {
   if (group === "all" || !(error instanceof BrowserStartupTimeout)) throw error;
   startupTimeout = error;
 } finally {
-  fixture.close();
-  for (const id of services) docker(["stop", "-t", "3", id]);
+  // All workers, including the two device roles, report a result only after cleanup.
+  try {
+    await fixture.close();
+  } finally {
+    for (const id of services) docker(["stop", "-t", "3", id]);
+  }
 }
 if (startupTimeout) {
   console.log("Enrollment browser startup timeout:", group, startupTimeout.method);
