@@ -1,0 +1,53 @@
+name: Release Mood Observer
+run-name: ${{ inputs.publish && 'Publish' || 'Preview' }} v0.1.0 from 2c81fa1
+
+"on":
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish v0.1.0 from the accepted commit 2c81fa1
+        type: boolean
+        required: true
+        default: false
+
+permissions: {}
+concurrency:
+  group: mood-observer-release
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - &source
+        name: Load the reviewed workflow from main
+        run: |
+          test "$GITHUB_REPOSITORY" = happticde/mood-observer
+          test "$GITHUB_REF" = refs/heads/main
+          git clone --quiet --single-branch --branch main --no-tags https://github.com/happticde/mood-observer.git .
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Test release decisions without publishing
+        run: node --test tests/release/release.test.mjs
+      - name: Verify acceptance and preview the release
+        run: node .github/release.mjs preview
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  publish:
+    needs: preview
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: read
+    steps:
+      - *source
+      - name: Publish and verify the accepted source
+        run: node .github/release.mjs publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
