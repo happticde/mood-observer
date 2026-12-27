@@ -1,9 +1,10 @@
 # v0.1.0 implementation plan
 
 **Implementation scope.** Start with [one account isolation test](#a1).
-The release outcome is a private space that works across devices. Use
-synthetic accounts and observations throughout. [First daily use](../product/roadmap.md)
-targets v0.2.0. The [accepted decisions](overview.md#client-strategy)
+Verify the technical foundation for a private space across devices using
+local services, disposable profiles and synthetic data. The first integrated
+version for [internal testing](../product/roadmap.md) targets v0.2.0.
+The [accepted decisions](overview.md#client-strategy)
 govern. The [security design](security-architecture.md) and
 [protocol](security-protocol.md) remain proposals.
 
@@ -14,7 +15,7 @@ Apply the AI Development Lifecycle (AIDLC) incrementally under
 for one package at a time. Before implementation, define a repeatable
 [end-to-end check](../agents/dev-env.md#end-to-end-examples) for the user
 outcome. Check affected journeys during implementation and independent
-review. If a defect escaped an earlier check, identify the missing
+code review. If a defect escaped an earlier check, identify the missing
 assertion or sequence and add it to the regression tests. Use what the
 check revealed to refine the next related package.
 
@@ -235,9 +236,14 @@ Before scheduling a full run, check the [milestone](https://github.com/happticde
 and [acceptance issue](https://github.com/happticde/mood-observer/issues/2).
 Verify that all required changes have merged and related fixes have passed
 their combined checks. Resolve known release-blocking defects before the run.
-Confirm that the signed archive and restricted export can be tested.
-Check access to an authorized test deployment and desktop and Android
-devices. Make sure an independent reviewer can assess the deployed build.
+Confirm that the [local fixtures](../agents/dev-env.md#choosing-checks)
+can exercise both [signed archive scopes](../agents/dev-env.md#signed-user-archives).
+Check access to disposable desktop profiles and an authorized
+[physical Android test device](../agents/dev-env.md#supplemental-delivery-and-android-roles).
+
+v0.1.0 requires no test deployment, installation guide or independent
+security assessment. Keep the [remaining security questions](security-architecture.md#evidence-still-required)
+visible for later review before personal use.
 
 If a prerequisite is missing, keep the release on hold. Record the
 blocker and next action in the acceptance issue. Continue [focused checks](../agents/dev-env.md#choosing-checks)
@@ -253,7 +259,8 @@ change set since the previous publication. Run A1 through C3 and all
 follow-up regressions on that candidate. Record results as they arrive,
 including failures, skipped checks and reasons. Measure
 [elapsed time including Android](../agents/dev-env.md#accepting-enrollment-results).
-The local experiments alone cannot establish release readiness.
+Report which components were simulated. This evidence covers local
+behavior with synthetic data only.
 
 For local enrollment, accept a clean first pass or a complete
 [matrix after targeted retry](../agents/dev-env.md#accepting-enrollment-results)
@@ -269,13 +276,17 @@ release. Never combine evidence across commits.
 - [ ] Restore a [signed user archive](security-architecture.md#recovery-and-continuity)
   in isolation. Detect missing records and revalidate grants and removals.
   Verify that a restricted export excludes hidden history and full recovery material.
-- [ ] Independently review the deployed trust boundaries, protocol,
-  recovery, metadata and diagnostics. Verify loss, conflict resolution,
-  encrypted backup restoration and the limits of deletion and migration.
-  Link the independent assessment.
-- [ ] Run the [foundation checks](overview.md#evidence-required-before-daily-use)
-  on the same deployed build. Attach separate desktop and Android results.
-  Identify the exact candidate, merged changes, skipped checks and blockers.
+- [ ] Review the [protection boundary](#b1), protocol assumptions,
+  recovery, metadata and diagnostics using the local fixtures. Verify loss,
+  conflict resolution, key rotation and confirmed fresh start. Record
+  limits on deletion, retention and migration.
+- [ ] Run the [foundation checks](overview.md#evidence-required-before-daily-use).
+  Record desktop and physical Android results separately for
+  [unlock](../agents/dev-env.md#local-unlock) and
+  [offline restart](../agents/dev-env.md#offline-recording-and-restart).
+  Exercise authenticated sync separately, including
+  [supplemental delivery and both Android roles](../agents/dev-env.md#supplemental-delivery-and-android-roles).
+- [ ] Identify the exact candidate, merged changes, skipped checks and blockers.
   Release and publication remain with the owner.
 
 Keep external sign-in (F-022) and the full personal security log and

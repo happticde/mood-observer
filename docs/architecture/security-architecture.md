@@ -938,7 +938,8 @@ The [checks](../agents/dev-env.md#alternating-writers-and-confirmed-import)
 exercise the browser controller and a disposable service. The recovery
 archive authenticates a paired author's grant and removal history. It
 lacks the original device's local day binding for an independent date
-check. Repeat on Android and review these limits before release.
+check. Include the [local Android roles](../agents/dev-env.md#supplemental-delivery-and-android-roles)
+and record this limit during acceptance.
 
 ## Calendar and delayed delivery
 
@@ -1077,8 +1078,8 @@ An interrupted transfer without a saved order, or one whose earlier
 references cannot be reproduced after a grant change, can still need
 the exact earlier summary. Changed histories can repeat earlier batches.
 The local log is read in full. Saved orders and distinct pending pages
-must fit the encrypted vault. Inbox retention,
-larger histories, Android and independent security review remain open.
+must fit the encrypted vault. The [Android roles](../agents/dev-env.md#supplemental-delivery-and-android-roles)
+exercise local delivery. Inbox retention and larger histories remain open.
 
 ## Recovery and continuity
 
@@ -1224,6 +1225,11 @@ empty log cannot prove absence of changes.
 
 ## Evidence still required
 
+[v0.1.0 acceptance](implementation-plan.md#final-acceptance) covers local
+fixtures with synthetic data. Keep the independent assessment of a
+deployed system separate from the implementation team's own checks.
+This assessment has no assigned release.
+
 The [interoperability experiment](security-experiment.md) passed for
 the fixed profile and four offline restarts in each of two desktop
 browsers. Both declined persistent storage. Treat retention of pending
@@ -1234,7 +1240,7 @@ exercised signed conflicts after pairing and recovery. The browsers
 enforced restrictions after restart. The service committed one linear
 history. The [resolution tests](#competing-device-changes) extend this
 to tabs, a worker and database transactions. Repeat on the deployed
-client and on Android before release.
+desktop and Android clients before personal use.
 
 Run the [local security checks](../agents/dev-env.md#security-protocol-experiments)
 alongside the [device checks](../agents/dev-env.md#device-availability-experiment).

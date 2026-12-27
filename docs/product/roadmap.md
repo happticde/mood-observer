@@ -1,11 +1,12 @@
 # Product roadmap
 
-The [product review](product-spec.md) confirmed v0.2.0 as the first daily-use
-target. Later increments remain proposals. Dates and publication are open.
+v0.2.0 targets the first integrated version for internal testing and the
+[first daily-use journeys](product-spec.md#first-daily-use). Later increments
+remain proposals. Dates and publication are open.
 
 | Target | User outcome | Evidence to review |
 | --- | --- | --- |
-| v0.1.0 | A private space works across devices. | Verify account isolation, encrypted sync, recovery and loss scenarios with synthetic data before personal use. |
+| v0.1.0 | The technical foundation supports a private space across devices. | Verify account isolation, encrypted sync, recovery and loss with synthetic data in [local desktop and Android checks](../architecture/implementation-plan.md#final-acceptance). |
 | v0.2.0 | A person can record actions and reflect on a daily signal. | Test both [first-use journeys](user-journeys.md) in a desktop browser and on Android with the web app. Measure capture from the phone's home screen before daily use. |
 | v0.3.0 | Patterns of strain and recovery are visible. | Review contrasting histories with equal red-day counts and different distributions. |
 | v0.4.0 | Optional recommendations and reminders support action. | Test dismissal, quiet hours, privacy and linked recording. |

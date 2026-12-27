@@ -373,9 +373,9 @@ sh tests/postgres/check-isolation.sh 18 --enrollment-group "$package" peers
 ```
 
 Run `node --test tests/postgres/parallel-enrollment.test.mjs` to check
-scheduling and failure handling without Docker. Keep the remaining
-[acceptance checks](../architecture/implementation-plan.md#final-acceptance)
-separate, including device, deployment and independent review evidence.
+scheduling and failure handling without Docker. Report the matrix and
+the other [acceptance checks](../architecture/implementation-plan.md#final-acceptance)
+separately, including the local desktop and Android results.
 
 ### Supplemental delivery and Android roles
 
@@ -439,9 +439,9 @@ new tab and temporary loopback ports. It requests a screen wake lock for
 the test page. Visits reload the foreground page with its local database.
 The other devices use disposable desktop profiles. A loopback proxy
 simulates the transport to the local service. Android background permissions
-remain unchanged. This leaves cold browser starts, deployed transport and
-background execution unverified. Run [offline restart](#offline-recording-and-restart)
-and [deployed checks](../architecture/implementation-plan.md#final-acceptance) separately.
+remain unchanged. Run [offline restart](#offline-recording-and-restart)
+separately to cover cold browser starts. Record deployed transport and
+background execution as unverified by these fixtures.
 
 Require the start marker, every ordered result, the completion marker
 and parent exit zero. The worker verifies visit counts, empty test storage,
@@ -702,8 +702,8 @@ done
   [conflicts](#competing-device-changes) and [calendar](#calendar-and-delayed-delivery).
 
 See the [format and trust limits](../architecture/security-architecture.md#signed-user-archives).
-These fixtures use the test encryption provider. Keep deployment checks,
-independent review and the full release matrix separate.
+These fixtures use the test encryption provider. Include these checks
+alongside the full matrix in [local acceptance](../architecture/implementation-plan.md#final-acceptance).
 
 ## Competing device changes
 
