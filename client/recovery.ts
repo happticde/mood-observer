@@ -1,6 +1,6 @@
 import { coverage, covers, grantDigest, parseCoverage } from "./conflicts.js";
 import { checkParent } from "./delivery.js";
-import { createIdentity, digest, hex, sign, unhex, verifyEnrollment } from "./identity.js";
+import { createIdentity, digest, hex, sign, unhex, verifyEnrollment, verifySignedRoot } from "./identity.js";
 import type { Identity } from "./identity.js";
 import { encode, hash, nonce, same, signed, verifies } from "./exchange.js";
 import type { Enrollment } from "./exchange.js";
@@ -12,11 +12,13 @@ import type { RecoveryStore } from "./vault.js";
 
 type Session = ReturnType<typeof createSession>;
 export type Transition = string[];
-type Evidence = { enrollment: Enrollment; state: unknown };
-type Material = Evidence & {
-  archives: (Evidence & { transition: Transition })[];
+export type SignedRoot = Pick<Enrollment, "root" | "signature">;
+type Evidence<E> = { enrollment: E; state: unknown };
+export type Material<E extends SignedRoot = Enrollment> = Evidence<E> & {
+  archives: (Evidence<E> & { transition: Transition })[];
   transition: Transition | null;
 };
+type Checkpoints = Pick<RecoveryStore, "checkPins" | "conflict">;
 type Setup = { identity: Identity; approvalKey: string };
 type Draft = Setup & { parent: string[]; authority: CryptoKey; code: string; content: string };
 
@@ -33,18 +35,19 @@ function check(ok: boolean): asserts ok {
 
 // Every archive describes the generation closed by its transition. The signed
 // parent includes configured grants even when there have been no revocations.
-async function verifyMaterial(value: unknown, account: string, store: RecoveryStore) {
-  const { enrollment, state, archives, transition } = value as Material;
+async function verifyEvidence<E extends SignedRoot>(value: unknown, account: string, store: Checkpoints,
+    verify: (enrollment: E) => Promise<unknown>) {
+  const { enrollment, state, archives, transition } = value as Material<E>;
   check(Array.isArray(archives));
   const sources = [...archives, { enrollment, state }];
-  const generations = new Map<string, { enrollment: Enrollment; state: Awaited<ReturnType<typeof verifyChanges>> }>();
+  const generations = new Map<string, { enrollment: E; state: Awaited<ReturnType<typeof verifyChanges>> }>();
   const tips: string[] = [];
   const excluded = new Set<string>(), revoked: string[] = [];
   const known = await store.conflict();
   let unresolved = false;
   let parent: string[] = [];
   for (const [i, source] of sources.entries()) {
-    await verifyEnrollment(source.enrollment);
+    await verify(source.enrollment);
     const { root } = source.enrollment;
     check(root[4] === account && !generations.has(root[6]));
     if (known?.generation === root[6]) {
@@ -91,7 +94,11 @@ async function verifyMaterial(value: unknown, account: string, store: RecoverySt
   else if (transition !== null) {
     // A fresh start never brings the former history's archive into this one.
     const { root } = enrollment;
-    check(transition.length === 14 && same(transition.slice(0, 5), [...profile, "fresh-start", root[3], account]) &&
+    check(Array.isArray(transition) && transition.length === 14 && transition.every(field => typeof field === "string") &&
+      same(transition.slice(0, 5), [...profile, "fresh-start", root[3], account]) &&
+      [5, 6, 10].every(i => /^[0-9a-f]{32}$/.test(transition[i])) &&
+      [7, 8, 9, 12].every(i => /^[0-9a-f]{64}$/.test(transition[i])) &&
+      transition[12] !== await digest(new Uint8Array(32)) &&
       transition[5] !== root[5] && transition[11] === parent[4] &&
       await verifies(root[12], transition.slice(0, -1), transition[13]));
   }
@@ -102,7 +109,37 @@ async function verifyMaterial(value: unknown, account: string, store: RecoverySt
   return { enrollment, first: sources[0].enrollment.root, generations, parent, transition, revoked, pins, conflict };
 }
 
-type Verified = Awaited<ReturnType<typeof verifyMaterial>>;
+export type Verified = Awaited<ReturnType<typeof verifyEvidence<Enrollment>>>;
+export type PublicVerified = Awaited<ReturnType<typeof verifyEvidence<SignedRoot>>>;
+
+export function verifyMaterial(value: unknown, account: string, store: Checkpoints, publicOnly?: false): Promise<Verified>;
+export function verifyMaterial(value: unknown, account: string, store: Checkpoints, publicOnly: boolean): Promise<PublicVerified>;
+export function verifyMaterial(value: unknown, account: string, store: Checkpoints, publicOnly = false) {
+  return publicOnly ? verifyEvidence(value, account, store, verifySignedRoot)
+    : verifyEvidence(value, account, store, verifyEnrollment);
+}
+
+export async function readRecoveryPage(session: Session, account: string, material: Verified, authority: CryptoKey,
+    after: string, current: () => void, target?: string) {
+  current();
+  const challenge = await session.challenge(account);
+  const fields = [...profile, "recovery-read", ...material.parent.slice(0, 5), after];
+  if (target) fields.push(target);
+  const proof = await sign(authority, encode([...fields, challenge]));
+  current();
+  const { revisions, more } = await session.recoveryRead(account, { after, target, challenge, proof }) as
+    { revisions: Revision[]; more: boolean };
+  current();
+  check(Array.isArray(revisions) && revisions.length <= 2 && typeof more === "boolean" &&
+    (!more || revisions.length === 2));
+  let cursor = after;
+  for (const { record } of revisions) {
+    check(Array.isArray(record) && typeof record[9] === "string" && /^[0-9a-f]{32}$/.test(record[9]) &&
+      record[9] > cursor);
+    cursor = record[9];
+  }
+  return { revisions, more };
+}
 
 async function unlock(material: Verified, document: RecoveryDocument) {
   check(same(document.root, material.first));
@@ -131,22 +168,13 @@ export function recovery(session: Session, hpke: Hpke, account: string, unlocked
 
   async function read(material: Verified, document: RecoveryDocument, authority: CryptoKey,
       after: string, target?: string) {
-    current();
-    const challenge = await session.challenge(account);
-    const fields = [...profile, "recovery-read", ...material.parent.slice(0, 5), after];
-    if (target) fields.push(target);
-    const proof = await sign(authority, encode([...fields, challenge]));
-    current();
-    const { revisions, more } = await session.recoveryRead(account, { after, target, challenge, proof }) as
-      { revisions: Revision[]; more: boolean };
-    check(Array.isArray(revisions) && revisions.length <= 2 && typeof more === "boolean" &&
-      (!more || revisions.length === 2));
+    const { revisions, more } = await readRecoveryPage(session, account, material, authority, after, current, target);
     const records = [];
     let cursor = after;
     for (const revision of revisions) {
       const { record } = revision;
       const source = material.generations.get(record[6]), operation = record[9];
-      check(!!source && operation > cursor);
+      check(!!source);
       const grant = historicalGrant(source.enrollment.root, source.state, record);
       const restored = await withRevisionKey(hpke, source.enrollment, revision, document, async (intent, raw, receipt) => {
         checkParent(record, intent);

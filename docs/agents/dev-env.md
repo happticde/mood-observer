@@ -662,6 +662,49 @@ and `python3 tests/devices/check_recovery_transition.py`.
 
 See [B8 coverage and limits](../architecture/security-architecture.md#content-recovery-and-fresh-start).
 
+## Signed user archives
+
+Use the [local unlock bundle](#local-unlock), Node.js 24 and the
+[browser session prerequisites](#browser-sessions). Use only disposable
+profiles, loopback services and synthetic accounts. Run the direct and
+offline checks, then repeat the affected enrollment groups on the same
+revision. Repeat the two offline commands with Brave via `CHROME_BIN`.
+
+```sh
+node tests/devices/check_archive.mjs
+node tests/offline/archive.mjs "$package"
+node tests/offline/run.mjs "$package"
+for group in core sync history peers; do
+  sh tests/postgres/check-isolation.sh 18 --enrollment-group "$package" "$group" || exit 1
+done
+```
+
+- The [direct checks](../../tests/devices/check_archive.mjs) simulate
+  noon approval and paged reads. Expect two active breaks in the full
+  view and one in the phone view. Inspect test copies independently.
+  Check both moves across the grant, the original day after a zone change,
+  late uploads, undos, older observations, removal and two generations.
+  Reject changed signatures, foreign or extra rows, missing recovery
+  copies, conflicting drafts and the wrong unlock material.
+- The [offline reader](../../tests/offline/archive.mjs) uses a separate
+  profile for each scope and a simulated enrollment for the unrelated
+  account. Stop the publisher before opening either file. Interrupt the
+  isolated save and retry. Check read-only days, lock, cold reopening,
+  stale evidence, a missing undo, headers, diagnostics and cached bytes.
+  The unrelated encrypted queue must survive a matching operation ID.
+- The [peers group](../../tests/postgres/sessions/calendar-browser.mjs)
+  exports through the authenticated controller. Drop a read reply, retry,
+  block the recipient and check both accounts' queues. The
+  [core group](../../tests/postgres/sessions/recovery-browser.mjs)
+  includes signed export after total loss. Check the original breaks,
+  rejection of both old readers and the replacement write. Include the
+  direct checks under [recovery](#content-recovery-and-fresh-start),
+  [conflicts](#competing-device-changes) and [calendar](#calendar-and-delayed-delivery).
+
+See the [format and trust limits](../architecture/security-architecture.md#signed-user-archives).
+These fixtures use the test encryption provider. Keep deployment checks,
+independent review and the full release matrix separate.
+
 ## Competing device changes
 
 Run the [`core` and `sync` groups](#parallel-enrollment) with synthetic data. Run

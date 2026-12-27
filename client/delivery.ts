@@ -23,9 +23,9 @@ function parse(value: string) {
   try { return JSON.parse(value); } catch { throw Error("Invalid encrypted content"); }
 }
 
-function validate(firstDay: string, configuration: Configuration) {
+export function validateConfiguration(configuration: Configuration) {
   const { zone, calendar, indicators, scoring, recommendations, settings } = configuration;
-  check(day(firstDay) && exact(configuration, ["zone", "calendar", "indicators", "scoring", "recommendations", "settings"]) &&
+  check(exact(configuration, ["zone", "calendar", "indicators", "scoring", "recommendations", "settings"]) &&
     text(zone) && !/^[+-]/.test(zone) && text(calendar) &&
     [indicators, scoring, recommendations, settings].every(values => Array.isArray(values) && values.every(text)));
   try { new Intl.DateTimeFormat("en", { timeZone: zone }); } catch { throw Error("Invalid calendar"); }
@@ -42,7 +42,8 @@ async function configurationBinding(request: string[]) {
 
 // Commit to the randomized encrypted snapshot. Never publish a hash of the plaintext settings or day.
 export async function sealConfiguration(hpke: Hpke, request: string[], firstDay: string, configuration: Configuration) {
-  validate(firstDay, configuration);
+  check(day(firstDay));
+  validateConfiguration(configuration);
   const clear = utf8.encode(JSON.stringify({ firstDay, configuration }));
   const raw = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
   try {
@@ -77,7 +78,8 @@ export async function openConfiguration(hpke: Hpke, request: string[], recipient
       const state: { firstDay: string; configuration: Configuration } =
         parse(new TextDecoder("utf-8", { fatal: true }).decode(clear));
       check(exact(state, ["firstDay", "configuration"]));
-      validate(state.firstDay, state.configuration);
+      check(day(state.firstDay));
+      validateConfiguration(state.configuration);
       return state;
     } finally {
       clear.fill(0);

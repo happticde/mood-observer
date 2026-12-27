@@ -6,7 +6,7 @@ import { inBrowser } from "../interop/chrome.mjs";
 const json = JSON.stringify;
 
 // Inspect the whole cache, including URLs. Never print unexpected response bodies.
-async function cached(version) {
+export async function cached(version) {
   const cache = await caches.open(version);
   return Promise.all((await cache.keys()).map(async request => {
     const body = await (await cache.match(request)).arrayBuffer();
@@ -15,7 +15,7 @@ async function cached(version) {
   }));
 }
 
-async function snapshot() {
+export async function snapshot() {
   const request = indexedDB.open("mood-observer");
   const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
   const tx = db.transaction(db.objectStoreNames);
