@@ -1,13 +1,17 @@
 # Mood Observer handoff
 
-**Next session · v0.1.0.** Check the open requirements in
-[final acceptance](https://github.com/happticde/mood-observer/issues/2)
-before starting another run. The [2730cee report](https://github.com/happticde/mood-observer/issues/2#issuecomment-8105383186)
-records a full repeat after one Brave attachment timeout.
-Signed user archive restoration, independent security review
-and deployed desktop and Android evidence remain outstanding.
+**Next session · v0.1.0.** Check the [project](https://github.com/orgs/happticde/projects/3)
+and [open release requirements](https://github.com/happticde/mood-observer/issues/2).
+The [22f37ca report](https://github.com/happticde/mood-observer/issues/2#issuecomment-8117660191)
+records a first-pass matrix and three failures in temporary test adapters.
+[Issue #59](https://github.com/happticde/mood-observer/issues/59) tracks
+durable fixes. Use [focused verification](dev-env.md#choosing-checks)
+for that work, including the required Android roles. The release still
+needs signed archive restoration, deployed desktop and Android evidence
+and independent review.
 
-For a repeat, use one merged candidate. Start the
+Check [release prerequisites](../architecture/implementation-plan.md#release-prerequisites)
+before scheduling a full run. For the selected merged candidate, start the
 [parallel enrollment checks](dev-env.md#parallel-enrollment) early.
 Record results in the issue as they arrive. Follow the
 [retry rules](dev-env.md#targeted-retries) and preserve both attempts.

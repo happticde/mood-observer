@@ -19,11 +19,18 @@ Open only the sections relevant to the current decision or work item.
 
 ## Verification scope and evidence
 
+Choose the [checks for this change](docs/agents/dev-env.md#choosing-checks).
+Verify affected journeys and dependencies during development and after
+merge. Test related fixes together on their common merged revision.
+Reserve [final acceptance](docs/architecture/implementation-plan.md#final-acceptance)
+for a release candidate.
+
 In the issue's Verification section, name the environment, the permitted
-actions and the expected result. Use synthetic accounts, observations,
-credentials and recovery material only. Keep personal profiles, production
-data and third-party systems outside the test. Report sanitized results
-without secrets, raw traffic or database dumps.
+actions, the expected result and why the chosen checks cover the risks.
+Use only synthetic accounts, observations, credentials and recovery
+material. Keep personal profiles, production data and third-party systems
+outside the test. Report sanitized results without secrets, raw traffic
+or database dumps.
 
 - **Local regression tests.** Use the [documented fixtures](docs/agents/dev-env.md)
   with disposable profiles and isolated services. Simulate damage and
@@ -38,8 +45,9 @@ without secrets, raw traffic or database dumps.
   Local tests and the implementation author's own review cannot satisfy
   this requirement.
 
-For [final acceptance](docs/architecture/implementation-plan.md#final-acceptance),
-record each result against the same merged commit. If a required check
+Before a full run, [check release prerequisites](docs/architecture/implementation-plan.md#release-prerequisites).
+While blocked, report the gap and continue focused work. For final acceptance,
+record each result against the same reviewed, merged commit. If a required check
 fails or cannot run, keep its criteria intact. Record the blocker and the
 next step, including any authorization or specialist review needed.
 Keep the release on hold until all required pre-release checks pass.
@@ -55,18 +63,22 @@ Respect narrower requests. Leave merges, releases and documentation
 publication to the user.
 
 1. **Select one issue.** Check live project fields, active work and linked
-   PRs first. Keep one implementation task in progress. Resume it or
-   reconcile its merged PR before selecting new work. If only human
-   review or merge remains, report the PR and stop. If the user names
-   an issue, check its prerequisites and flag any conflict.
+   PRs first. Keep one implementation task in progress. An open final
+   acceptance issue can track blockers while that work proceeds.
+   Resume the task or reconcile its merged PR before selecting new work.
+   If only human review or merge remains, report the PR and stop. If the
+   user names an issue, check its prerequisites and flag any conflict.
    Otherwise choose an unblocked task in the current milestone, using
    priority when available and then board order. Verify dependencies against
    merged work. If the board is unavailable or nothing is ready, explain
    the blocker. Never infer readiness from the handoff alone.
 2. **Confirm scope.** Read the issue, comments, parent, milestone, final
-   acceptance issue and relevant decisions. Identify observable acceptance
-   checks. Resolve routine engineering choices independently. Involve the
-   user only for material trade-offs, product decisions, fundamental
+   acceptance issue and relevant decisions. Before implementation, trace the
+   affected features and existing journeys. Define an end-to-end example
+   with the starting state, actions, expected visible result and what must
+   stay unchanged. Compare known limitations with the parent requirements
+   and accepted decisions. Resolve routine engineering choices independently.
+   Involve the user only for material trade-offs, product decisions, fundamental
    architecture changes, blockers or required permissions. For final
    acceptance, follow the issue's release checks and report readiness.
    Only create a branch and PR when repository changes are needed.
@@ -75,11 +87,13 @@ publication to the user.
    resume the existing task branch. Preserve unrelated work. Set the
    project item to `In Progress` when starting and record the branch
    and planned checks in the issue.
-4. **Implement and review.** Reproduce the problem or establish an
-   acceptance test. Implement the scoped change and update relevant docs.
-   Run the [applicable checks](docs/agents/dev-env.md), including isolation,
-   offline and retry cases where affected. Review the full diff against
-   the acceptance criteria, fix findings and rerun affected checks.
+4. **Implement and review.** Reproduce each defect with a failing test.
+   Include the automated regression test with the fix and verify it passes.
+   For new behavior, establish the acceptance test first. Implement the
+   scoped change and update relevant docs. Run the selected checks. Review
+   the full diff against the task and parent requirements, fix findings
+   and rerun affected checks. If a known limitation violates a requirement,
+   keep the item open until fixed or the owner explicitly revises the scope.
 5. **Deliver for review.** Stage only intended files, check the staged
    diff and commit in English. Push only the task branch. Open or update
    one PR against `main` linking the issue. Verify the remote head, base
@@ -91,8 +105,13 @@ publication to the user.
    human review, use `Review` if available.
    Otherwise keep `In Progress` and note that the PR awaits review.
    Verify saved updates. Report the PR and next task to the user and
-   stop. On resumption, confirm the merge and acceptance criteria before
-   marking the item `Done`. Avoid duplicate PRs and repeated updates.
+   stop. Avoid duplicate PRs and repeated updates.
+7. **Verify the merge on resumption.** Confirm the target and compare
+   the merge commit with the reviewed change. Run the affected integration
+   or documentation checks on that revision. Record the results even if
+   GitHub closed the issue automatically. Mark implementation work `Done`
+   only after its criteria pass. If verification fails or is blocked, track
+   the unresolved work and next step in the issue.
 
 ## Keeping context small
 

@@ -24,7 +24,7 @@ body:
     id: scope
     attributes:
       label: Scope
-      description: State what is included and any important exclusions. Keep the task small enough for one review.
+      description: Name affected features and existing journeys, known limitations and important exclusions. Keep the task small enough for one review.
     validations:
       required: true
   - type: input
@@ -38,8 +38,10 @@ body:
     id: acceptance
     attributes:
       label: Acceptance criteria
-      description: Use checkboxes for observable results that define completion.
-      placeholder: '- [ ] A specific result can be verified.'
+      description: Define the end-to-end outcome before implementation. Check it against the parent requirements and accepted decisions.
+      placeholder: |
+        - [ ] Given the starting state, the user performs an action and sees the expected result.
+        - [ ] A rejected or repeated action preserves the expected state on each affected account and device.
     validations:
       required: true
   - type: textarea
@@ -53,7 +55,11 @@ body:
     id: verification
     attributes:
       label: Verification
-      description: Describe checks and evidence. Include offline retries and cross-account isolation when affected.
+      description: Name the environment, permitted actions and expected results. Explain which checks cover the risks and how to repeat them after merge.
+      placeholder: |
+        - Regression test that exposes the failure and verifies the fix
+        - Affected integrations, including offline retries and cross-account isolation where relevant
+        - Related fixes to verify together and any evidence reserved for final acceptance
     validations:
       required: true
   - type: textarea
@@ -71,7 +77,8 @@ body:
       placeholder: |
         - Review link and checked code version:
         - Completed / remaining:
-        - Checks and results, including skipped checks:
+        - Checks and results, including reasons for skips and remaining risks:
+        - Merged revision and integration results when available:
         - Blockers:
         - Next step:
         - Release target / readiness / blocking issues or checks / next release step:
