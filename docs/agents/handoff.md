@@ -1,26 +1,17 @@
 # Mood Observer handoff
 
-**Next session · v0.1.0.** Check the [project](https://github.com/orgs/happticde/projects/3)
-and [local acceptance scope in #2](https://github.com/happticde/mood-observer/issues/2).
-Verify the scope change on the merged revision. The first integrated
-version for internal testing targets [v0.2.0](../product/roadmap.md).
+**Next session · v0.1.0.** Check [#2](https://github.com/happticde/mood-observer/issues/2)
+and verify the workflow merge. The [accepted source](https://github.com/happticde/mood-observer/commit/2c81fa10dd214add5de2c42efd2cb065063b67b2)
+predates the workflow. Keep the [final report](https://github.com/happticde/mood-observer/issues/2#issuecomment-8123107379)
+and [timed results](https://github.com/happticde/mood-observer/issues/2#issuecomment-8122492063)
+with that exact commit. Changing the release source requires fresh
+[acceptance](../architecture/implementation-plan.md#final-acceptance).
 
-The [22f37ca report](https://github.com/happticde/mood-observer/issues/2#issuecomment-8117660191)
-includes the full matrix, desktop and physical Android checks and adapter
-failures. [#59](https://github.com/happticde/mood-observer/issues/59) records
-both Android roles on b17b5ae. [#62 on 9be6d12](https://github.com/happticde/mood-observer/issues/2#issuecomment-8119480031)
-verified signed archives with recovery and calendar checks. Keep each
-result with its original commit.
-
-Check [release prerequisites](../architecture/implementation-plan.md#release-prerequisites)
-before scheduling a full run. For the selected merged candidate, start the
-[parallel enrollment checks](dev-env.md#parallel-enrollment) early.
-Record results in the issue as they arrive. Follow the
-[retry rules](dev-env.md#targeted-retries) and preserve both attempts.
-Keep [authenticated isolation after restore](dev-env.md#authenticated-isolation-after-restore)
-and the other [release checks](../architecture/implementation-plan.md#final-acceptance)
-on that same revision.
-Leave publication and closing the milestone to the owner.
+Follow the [manual workflow](dev-env.md#publishing-an-accepted-release).
+Record the successful publication run, release URL and resolved tag in
+#2 before marking it Done. Leave publication and milestone closure to
+the owner. The first integrated version for internal testing targets
+[v0.2.0](../product/roadmap.md).
 
 **Security boundary.** Check blocks and [permanent removals](../architecture/security-architecture.md#permanent-device-removal)
 inside every transaction. Keep [conflict restrictions](../architecture/security-architecture.md#competing-device-changes)

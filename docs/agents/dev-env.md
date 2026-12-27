@@ -45,6 +45,60 @@ outside the scope of this change.
   and block each recipient in turn. Verify excluded content stays hidden
   and another account's draft survives.
 
+## Publishing an accepted release
+
+The [release workflow](../../.github/workflows/release.yml) runs only on
+[manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+The release owner controls publication. Merging a pull request never
+publishes a release.
+
+For v0.1.0, use the [accepted source](https://github.com/happticde/mood-observer/commit/2c81fa10dd214add5de2c42efd2cb065063b67b2)
+from [the final report](https://github.com/happticde/mood-observer/issues/2#issuecomment-8123107379).
+The workflow runs from a later commit on `main`. Its run header identifies
+the automation revision. The **Accepted source** in the job summary
+identifies the commit that the tag must resolve to.
+
+1. After verifying the merge, open [Release Mood Observer](https://github.com/happticde/mood-observer/actions/workflows/release.yml).
+   Select **Run workflow** on `main` and leave **Publish** unchecked.
+   Review the source, acceptance report and proposed tag action in the
+   summary. This preview has read access only.
+2. The release owner (`jfk1987`) starts a new run on `main` with **Publish**
+   checked. Only the publish job has write access to repository contents.
+   It repeats the checks, creates the exact tag if needed, publishes the
+   GitHub release and reads back both objects. It uses the automatic
+   [workflow token](https://docs.github.com/en/actions/concepts/security/github_token).
+   No separate credentials or deployment are involved.
+3. After the run succeeds, record its link and the published release URL in
+   [#2](https://github.com/happticde/mood-observer/issues/2). Verify the
+   published version and compare the tag with the full accepted commit.
+   For an annotated tag use the peeled `^{}` entry.
+
+   ```sh
+   git ls-remote --exit-code origin 'refs/tags/v0.1.0' 'refs/tags/v0.1.0^{}'
+   ```
+
+   Close #2 and mark it Done only after that comparison succeeds. The
+   owner closes the milestone separately.
+
+**Recovery.** After a lost response, preview again. A matching tag can be
+reused. A matching published release is verified without changes. A
+different target, draft, prerelease or changed acceptance report stops
+publication. Inspect the state with the owner before proceeding. Never
+move a tag or substitute the current branch tip. If `main` advanced,
+start a fresh dispatch because a [rerun keeps the original revision](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+If repository rules or [GitHub permissions](https://docs.github.com/en/rest/releases/releases#create-a-release)
+block publication, record the failed run and keep #2 open.
+
+**Local verification.** Run `node --test tests/release/release.test.mjs`
+and, when available, `actionlint .github/workflows/release.yml`. The
+[tests](../../tests/release/release.test.mjs) simulate GitHub responses,
+including interrupted writes and conflicting tags. They cannot establish
+hosted runner permissions. For a future release, review the version,
+source, report link and revision, owner, release notes and workflow labels
+in a pull request against that release's own acceptance evidence. The
+[release script](../../.github/release.mjs) keeps the source fixed across
+dispatches. A changed source requires new final acceptance.
+
 ## Device availability experiment
 
 Run `python3 tests/devices/check_key_state.py` with Python 3.9+ and the standard
