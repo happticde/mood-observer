@@ -4,7 +4,7 @@ import { recipient } from "./pairing-browser.mjs";
 import { checkBrowserRecovery } from "./recovery-browser.mjs";
 import { checkBrowserConflicts } from "./conflicts-browser.mjs";
 import { checkBrowserSync, checkConfirmedImport, checkUndoFirst } from "./sync-browser.mjs";
-import { checkBrowserCalendar } from "./calendar-browser.mjs";
+import { checkBrowserCalendar, checkSupplemental } from "./calendar-browser.mjs";
 import { retained } from "./revision-browser.mjs";
 
 const json = JSON.stringify;
@@ -33,7 +33,7 @@ function replayGrant(grant, { record, device }) {
 
 // Two more synthetic accounts share the first profile. One retires voluntarily
 // while the other keeps a remotely revoked device's unsent work.
-export async function checkBrowserRevocation({ browser, applicant, recoveryScreen, sql, signIn, attempts,
+export async function checkBrowserRevocation({ browser, applicant, recoveryScreen, android, sql, signIn, attempts,
     rows, local, secrets, readRow, inspect, abortWrite, lose, scan, restart, group = "all" }) {
   const vault = account => `(${readRow})(${json(account)})`;
   const queue = account => `(${retained})().then(items => items.filter(([key]) => key[2] === ${json(account)}))`;
@@ -41,13 +41,14 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
   const uploads = () => attempts("/revisions");
   const latest = () => JSON.parse(uploads().at(-1).sent);
 
-  async function enroll(writer, username) {
+  async function enroll(writer, username, onPrepared) {
     const user = { username, password: "Aa1!" + secret() }, passphrase = secret();
     const code = sql("SELECT code FROM mood.issue_invitation()", "mood_admin");
     const { document, accountGroup, contentGroup } = await writer(call("prepare", code));
     const { root, accountCode, contentKey, fingerprint } = document;
     const account = root[4];
     assert.match(account, /^[0-9a-f-]{36}$/);
+    onPrepared?.(account);
     secrets.push(code, user.password);
     local.push(passphrase, accountCode, contentKey);
     await writer(call("confirm", accountCode.slice(accountGroup * 8, accountGroup * 8 + 8),
@@ -126,8 +127,29 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
   }
 
   async function checkDelivery(other, kept) {
+    const checkOther = () => browser(async writer => {
+      assert.ok(json(await writer(snapshot(other.account))) === kept);
+      assert.equal(sql(`SELECT count(*) FROM mood.first_enrollments WHERE account_id = '${other.account}'`), "1");
+    });
     const fixture = { browser, applicant, recoveryScreen, sql, attempts, rows, local, lose, enroll, connect,
-      queue, abortWrite, scan, foreign: other.account, vault, inspect, restart };
+      queue, abortWrite, scan, foreign: other.account, vault, inspect, restart, checkOther };
+    if (group === "supplemental") {
+      await restart();
+      return checkSupplemental(fixture);
+    }
+    if (group === "android-limited" || group === "android-full") {
+      // Only the selected peer moves to the device. Retain the unrelated draft on desktop.
+      const limited = group === "android-limited";
+      fixture[limited ? "applicant" : "recoveryScreen"] = android;
+      const scenarios = limited
+        ? [checkBrowserCalendar, checkConfirmedImport, checkUndoFirst, checkBrowserSync, checkBrowserConflicts]
+        : [checkBrowserCalendar, checkBrowserSync];
+      for (const scenario of scenarios) {
+        await restart();
+        await scenario(fixture);
+      }
+      return checkOther();
+    }
     if (group === "all" || group === "sync") {
       await restart();
       await checkBrowserConflicts(fixture);
@@ -142,18 +164,19 @@ export async function checkBrowserRevocation({ browser, applicant, recoveryScree
       await restart();
       await checkBrowserCalendar(fixture, group);
     }
-    await browser(async writer => {
-      assert.ok(json(await writer(snapshot(other.account))) === kept);
-    });
+    await checkOther();
   }
 
   // Each independent group needs a real second account with a retained encrypted draft.
   if (group !== "all" && group !== "core") {
     const other = await browser(prepareOther);
-    const kept = await browser(writer => removeOther(writer, other));
-    await checkDelivery(other, kept);
-    scan();
-    sql(`DELETE FROM mood.local_accounts WHERE account_id = '${other.account}'`);
+    try {
+      const kept = await browser(writer => removeOther(writer, other));
+      await checkDelivery(other, kept);
+      scan();
+    } finally {
+      sql(`DELETE FROM mood.local_accounts WHERE account_id = '${other.account}'`);
+    }
     return;
   }
 

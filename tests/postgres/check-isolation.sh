@@ -14,8 +14,8 @@ case "${2:-}" in
 esac
 if [ "${2:-}" = --enrollment-group ]; then
     case "${4:-}" in
-        core|sync|peers|history) group=$4 ;;
-        *) echo "Expected enrollment group: core, sync, peers or history" >&2; exit 2 ;;
+        core|sync|peers|history|supplemental|android-limited|android-full) group=$4 ;;
+        *) echo "Expected core, sync, peers, history, supplemental, android-limited or android-full" >&2; exit 2 ;;
     esac
     echo "Partial enrollment check: $group only"
 fi

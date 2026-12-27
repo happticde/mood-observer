@@ -9,6 +9,17 @@ export function matchesResult(expected, line) {
 
 // Keep this independent of the worker so skipping a scenario leaves a visible gap.
 export function expectedResults(group, recovery) {
+  if (group === "supplemental") return [
+    "Two provisional gaps survived two visits and both original edits arrived after approval evidence.",
+    "Blocked delivery sent no copies and recovered after approval, a lost reply and restart with the first device closed.",
+  ];
+  if (group === "android-limited" || group === "android-full") {
+    const calendar = [...expectedResults("peers"), ...expectedResults("history")];
+    const [siblings, removals, undo, imported, competing, ...alternating] = expectedResults("sync");
+    return group === "android-limited"
+      ? [...calendar, imported, competing, undo, ...alternating, siblings, removals]
+      : [...calendar, ...alternating];
+  }
   if (group === "core") return [
     "Offline break, lost reply, restart, exact retry, retained record and conflict passed.",
     "Blocked sync, retained offline edits, restart and authenticated return passed.",

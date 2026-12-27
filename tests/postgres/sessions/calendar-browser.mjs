@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { envelope } from "../../devices/revision-client.mjs";
 import * as hpke from "../../interop/web/hpke.mjs";
+import { initialHistory, supplementalCase } from "./supplemental.mjs";
 
 const json = JSON.stringify;
 const pair = (action, ...args) => `pair.${action}(...${json(args)})`;
@@ -83,7 +84,7 @@ async function calendarDevices({ browser, recoveryScreen, local, enroll, connect
   return { owner, phone, helper, calendar, secret, call, tap, configure, fullReader };
 }
 
-async function pairedVisits(fixture, username) {
+async function pairedVisits(fixture, username, delayed = false) {
   const { browser, applicant, recoveryScreen, sql, attempts, connect } = fixture;
   const { owner, phone, helper, call, tap, configure, fullReader } =
     await calendarDevices(fixture, username);
@@ -102,15 +103,13 @@ async function pairedVisits(fixture, username) {
 
   const { firstDay, id, peerId } = await visit(owner, async writer => {
     const peer = await fullReader(writer);
-    const grant = await applicant(async reader => {
+    const approve = () => applicant(async reader => {
       const grant = await configure(writer, reader, phone);
       assert.equal((await reader(pair("refresh"))).access, "limited");
       await reader("session.logout()");
       return grant;
     });
-    // Both readers start with empty history and the full reader knows the approval day.
-    await writer(call("sendHistory", peer.id));
-    await writer(call("sendHistory", grant.id));
+    const grant = await initialHistory(peer.id, approve, target => writer(call("sendHistory", target)), delayed);
     return { ...grant, peerId: peer.id };
   });
   const noon = Date.parse(firstDay) + 12 * hour;
@@ -138,6 +137,64 @@ async function pairedVisits(fixture, username) {
   await visit(helper, async reader => check(await reader(sync)));
   return { owner, phone, helper, call, sync, visit, save, check, checkRows, readTwice, noon, id, peerId,
     before, operations, active };
+}
+
+async function checkPeerDelivery(fixture, delayed) {
+  const { attempts, lose } = fixture;
+  const { owner, phone, helper, call, sync, visit, save, check, checkRows, readTwice, noon, id, peerId, before } =
+    await pairedVisits(fixture, delayed ? "DelayedApproval" : "BlockedReturn", delayed);
+  const copies = () => attempts("/relay").filter(item => {
+    const fields = JSON.parse(item.sent).fields;
+    return fields[2] === "relay" && fields[4] === owner.account && fields[7] === id && fields[9] === peerId;
+  });
+  await visit(phone, async (writer, offline) => {
+    check(await writer(sync));
+    if (!delayed) await writer(call("changeDeviceAccess", "block", peerId));
+    await offline(true);
+    await save(writer, noon);
+    await save(writer, noon + 24 * hour);
+    await offline(false);
+    check(await writer(sync));
+    check(await writer(sync));
+  });
+  checkRows();
+  if (delayed) {
+    assert.equal(copies().length, 1);
+    for (let i = 0; i < 2; ++i) await visit(helper, async reader => {
+      const result = await reader(sync);
+      assert.equal(result.active.length, 0);
+      assert.equal(result.gaps, 2);
+      assert.equal(result.provisional, true);
+      assert.equal(result.pending, 0);
+    });
+    // Only the approving device can now supply the missing day and original edits.
+    await visit(owner, async writer => check(await writer(sync)));
+  } else {
+    // The first device stays closed. The limited writer approves the return.
+    assert.equal(copies().length, 0);
+    await visit(phone, async writer => {
+      await writer(call("changeDeviceAccess", "unblock", peerId, phone.passphrase));
+      lose("relay");
+      await assert.rejects(writer(sync));
+      assert.equal(copies().length, 1);
+      assert.equal(copies()[0].status, 200);
+      assert.equal((await writer(call("pendingRevisions"))).length, 0);
+    });
+    await visit(phone, async writer => check(await writer(sync)));
+    assert.equal(copies().length, 2);
+  }
+  await readTwice(helper);
+  checkRows();
+  assert.ok(copies().every(item => item.status === 200));
+  assert.equal(attempts("/revisions").length - before, 2);
+}
+
+export async function checkSupplemental(fixture) {
+  await supplementalCase(fixture, scenario => checkPeerDelivery(scenario, true));
+  console.log("Two provisional gaps survived two visits and both original edits arrived after approval evidence.");
+  await fixture.restart();
+  await supplementalCase(fixture, scenario => checkPeerDelivery(scenario, false));
+  console.log("Blocked delivery sent no copies and recovered after approval, a lost reply and restart with the first device closed.");
 }
 
 async function checkOfflineFirstDevice(fixture) {

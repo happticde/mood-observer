@@ -94,13 +94,19 @@ function evidence(group, recovery) {
 
 export async function run([target, bundle, jobs = "4", ...extra], launch = spawn, verify = checkedArgon,
     snapshot = inputs) {
-  if (!["17", "18", "--matrix"].includes(target) || !bundle || !/^[1-4]$/.test(jobs) || extra.length) {
+  const focused = target === "--focused";
+  const valid = focused ? ["supplemental", "android-limited", "android-full"].includes(jobs) :
+    ["17", "18", "--matrix"].includes(target) && /^[1-4]$/.test(jobs);
+  if (!valid || !bundle || extra.length) {
     console.error("Usage: node tests/postgres/parallel-enrollment.mjs 17|18|--matrix DIR [1-4]");
+    console.error("   or: node tests/postgres/parallel-enrollment.mjs --focused DIR supplemental|android-limited|android-full");
     return 2;
   }
   // Reject a missing or outdated bundle before building any of the test hosts.
   verify(bundle);
-  const start = performance.now(), tasks = plan(target), matrix = target === "--matrix";
+  const start = performance.now(), matrix = target === "--matrix";
+  const tasks = focused ? [{ major: "18", group: jobs, label: jobs }] : plan(target);
+  const limit = focused ? 1 : Number(jobs);
   const environment = { ...process.env };
   const baseline = matrix && snapshot(tasks);
   const attempts = new Map(tasks.map(task => [task.label, []]));
@@ -141,7 +147,7 @@ export async function run([target, bundle, jobs = "4", ...extra], launch = spawn
   }
 
   async function wave(pending) {
-    await Promise.all(Array.from({ length: Number(jobs) }, () => worker(pending)));
+    await Promise.all(Array.from({ length: limit }, () => worker(pending)));
     if (matrix && !interrupted) {
       try {
         verify(bundle);
@@ -172,7 +178,7 @@ export async function run([target, bundle, jobs = "4", ...extra], launch = spawn
   }
   const remaining = tasks.filter(task => invalidated || !latest(task)?.passed);
   const count = invalidated ? 0 : tasks.reduce((sum, task) => sum + (latest(task)?.count ?? 0), 0);
-  const expected = matrix ? 176 : 44;
+  const expected = focused ? expectedResults(jobs).length : matrix ? 176 : 44;
   const success = !interrupted && !remaining.length && count === expected;
   const retried = tasks.filter(task => attempts.get(task.label).length > 1);
   if (remaining.length) console.error("Unverified groups:", remaining.map(task => task.label).join(", "));

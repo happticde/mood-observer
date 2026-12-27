@@ -94,8 +94,9 @@ async function pairedDevices({ browser, applicant, sql, local, enroll, connect }
   async function visit(device, run) {
     const launch = device === owner ? browser : applicant;
     assert.equal(sql(`SELECT count(*) FROM mood.sessions WHERE account_id = '${account}'`), "0");
-    return launch(async (screen, offline, page) => {
-      if (await screen("'SyncManager' in window")) {
+    return launch(async (screen, offline, page, { android = false } = {}) => {
+      // Only change permissions in a disposable desktop profile.
+      if (!android && await screen("'SyncManager' in window")) {
         await page("Browser.setPermission", { origin: await screen("location.origin"),
           permission: { name: "background-sync" }, setting: "denied" });
         assert.equal(await screen('navigator.permissions.query({name:"background-sync"}).then(p => p.state)'), "denied");

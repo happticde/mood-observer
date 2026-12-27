@@ -44,17 +44,25 @@ export async function startBrowserFixture(bundle) {
     };`);
   if (bundle) scripts.set("/argon.js", checkedArgon(bundle));
   const { key, cert, pin } = certificate();
-  const publisher = createServer({ key, cert }, (req, res) => {
+  function publish(req, res, android = false) {
     const wasm = bundle ? " 'wasm-unsafe-eval'" : "";
     res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'" + wasm +
-      "; connect-src " + api + "; frame-ancestors 'none'; base-uri 'none'");
+      "; connect-src " + (android ? "'self'" : api) + "; frame-ancestors 'none'; base-uri 'none'");
     if (req.url === "/") {
       res.writeHead(200, { "Content-Type": "text/html" }).end(
         (bundle ? '<script src="/argon.js"></script>' : '') + '<script type="module" src="/client.js"></script>');
     } else if (scripts.has(req.url)) {
-      res.writeHead(200, { "Content-Type": "text/javascript" }).end(scripts.get(req.url));
+      const bridge = android && req.url === "/client.js" ? `
+        const request = window.fetch;
+        const api = ${JSON.stringify(api)};
+        window.fetch = (url, options) => {
+          if (!url.startsWith(api + "/")) throw Error("Unexpected service");
+          return request("/api" + url.slice(api.length), options);
+        };` : "";
+      res.writeHead(200, { "Content-Type": "text/javascript" }).end(bridge + scripts.get(req.url));
     } else res.writeHead(404).end();
-  });
+  }
+  const publisher = createServer({ key, cert }, publish);
   const proxy = createServer({ key, cert });
   const close = () => {
     for (const server of [proxy, publisher]) {
@@ -218,6 +226,6 @@ export async function startBrowserFixture(bundle) {
     }
     console.log("Separate HTTPS origins, rejected redirects, two-account session traffic and empty storage passed.");
   }
-  const enroll = options => enrollInBrowser({ ...options, origin, api, pin, proxy });
+  const enroll = options => enrollInBrowser({ ...options, origin, api, pin, proxy, publish });
   return { origin, enroll, check, close };
 }

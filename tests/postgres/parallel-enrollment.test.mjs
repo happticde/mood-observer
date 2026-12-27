@@ -9,6 +9,7 @@ import { expectedResults, matchesResult } from "./enrollment-results.mjs";
 const run = (args, launch, snapshot = () => "same inputs") =>
   runGroups(args, launch, bundle => assert.equal(bundle, "test bundle"), snapshot);
 const matrix = ["--matrix", "test bundle"];
+const focus = group => ["--focused", "test bundle", group];
 const output = () => console.log.mock.calls.map(call => call.arguments.join(" ")).join("\n");
 // Use two existing executables for the preflight. The fixture never launches either one.
 const chrome = process.execPath, brave = "/bin/sh";
@@ -85,6 +86,24 @@ function fixture(faults = {}) {
   }
   return { launch, started, finished, variants, drained, peak: () => peak };
 }
+
+test("focused adapters run just the requested group on 18 and require every result and a clean exit", async () => {
+  for (const [group, count] of [["supplemental", 2], ["android-limited", 17], ["android-full", 12]]) {
+    const attempt = fixture();
+    assert.equal(await run(focus(group), attempt.launch), 0);
+    assert.deepEqual(attempt.variants, [["18", chrome, "1", group]]);
+    assert.equal(expectedResults(group).length, count);
+    for (const fault of ["gap", "order", "missing", "exit", "cleanup", "timeout", "interrupt"]) {
+      const failed = fixture([fault]);
+      assert.equal(await run(focus(group), failed.launch), 1);
+      assert.deepEqual(failed.started, [group]);
+      assert.deepEqual(failed.finished, [group]);
+    }
+  }
+  const invalid = fixture();
+  assert.equal(await run(focus("other"), invalid.launch), 2);
+  assert.deepEqual(invalid.started, []);
+});
 
 const groups = ["core", "sync", "history", "peers"];
 

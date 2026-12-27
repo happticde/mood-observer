@@ -4,9 +4,9 @@
 and [open release requirements](https://github.com/happticde/mood-observer/issues/2).
 The [22f37ca report](https://github.com/happticde/mood-observer/issues/2#issuecomment-8117660191)
 records a first-pass matrix and three failures in temporary test adapters.
-[Issue #59](https://github.com/happticde/mood-observer/issues/59) tracks
-durable fixes. Use [focused verification](dev-env.md#choosing-checks)
-for that work, including the required Android roles. The release still
+Verify [#59](https://github.com/happticde/mood-observer/issues/59) on
+the merged revision with the [supplemental delivery and both Android roles](dev-env.md#supplemental-delivery-and-android-roles).
+Keep each failed attempt in the issue. The release still
 needs signed archive restoration, deployed desktop and Android evidence
 and independent review.
 
