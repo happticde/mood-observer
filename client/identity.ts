@@ -158,14 +158,24 @@ async function verifySetup(identity: ActiveIdentity, verifier?: string) {
 export async function verifyEnrollment(enrollment: Identity["enrollment"]) {
   exactFields(enrollment, ["root", "signature", "package", "proof"]);
   const { root, signature, package: sealed, proof } = enrollment;
+  check(typeof proof === "string" && /^[0-9a-f]{128}$/.test(proof));
+  const verified = await verifySignedRoot({ root, signature });
+  check(typeof sealed === "string" && sealed.length === 2 * (12 + 64 + 16) && root[14] === await digest(unhex(sealed)));
+  return verified;
+}
+
+// Restricted archives carry only the signed root. Callers must still anchor
+// the recovery authority to independently trusted evidence.
+export async function verifySignedRoot(enrollment: Pick<Identity["enrollment"], "root" | "signature">) {
+  exactFields(enrollment, ["root", "signature"]);
+  const { root, signature } = enrollment;
   check(Array.isArray(root) && root.length === 15 && root.every(value => typeof value === "string"));
   check(root[0] === "mood-observer" && root[1] === "1" && root[2] === "first-full");
   check(uuid.test(root[3]) && uuid.test(root[4]));
   check(root.slice(5, 8).every(id => /^[0-9a-f]{32}$/.test(id)));
   const points = root.slice(8, 14);
   check(new Set(points).size === 6 && points.every(point => /^04[0-9a-f]{128}$/.test(point)));
-  check(typeof sealed === "string" && sealed.length === 2 * (12 + 64 + 16) && root[14] === await digest(unhex(sealed)));
-  check([signature, proof].every(value => typeof value === "string" && /^[0-9a-f]{128}$/.test(value)));
+  check(/^[0-9a-f]{64}$/.test(root[14]) && typeof signature === "string" && /^[0-9a-f]{128}$/.test(signature));
   const body = utf8.encode(JSON.stringify(root));
   const [service, writer, , , authority] = await Promise.all(points.map((point, index) =>
     index === 3 || index === 5

@@ -6,7 +6,7 @@ import { encode, hash, newApplicant, same, verifyApplicant } from "./exchange.js
 import type { Applicant, Enrollment } from "./exchange.js";
 import { pairing } from "./pairing.js";
 import type { PairState } from "./pairing.js";
-import type { Hpke, RecoveryDocument } from "./revision.js";
+import type { Hpke, RecoveryDocument, Revision } from "./revision.js";
 import { revocations, verifyChanges } from "./revocation.js";
 import type { ActiveIdentity, Identity } from "./identity.js";
 import type { createSession } from "./session.js";
@@ -18,6 +18,8 @@ import type { Edit, RecoveredEdit } from "./offline.js";
 import { changeAccess } from "./device-access.js";
 import type { AccessChange } from "./device-access.js";
 import type { Transition } from "./recovery.js";
+import { exportArchive } from "./archive.js";
+import type { Configuration } from "./delivery.js";
 
 // The trusted static client supplies local Argon2id. No fallback or network derivation.
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -871,6 +873,52 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
         let preview: string[] | undefined;
         return {
           accountId, controller, changes, available, transfer,
+          exportArchive(document: RecoveryDocument, configuration: Configuration, target?: string, prior?: string) {
+            return dispatch(origin, accountId, async () => {
+              const { enrollment: actor, access, provisional } = authorized();
+              if (access !== "full") throw Error("Unlock a full-history device first");
+              if (provisional) throw Error("Finish receiving history before exporting from this peer");
+              const { root } = identity.enrollment, { restore } = device;
+              const previous = latest, store = recoveryVault(origin, accountId, argon, available);
+              const calendar = transfer.calendar();
+              if (calendar) Object.assign(configuration, { zone: calendar.zone, calendar: calendar.calendar });
+              const boundaries = { ...device.boundaries };
+              if (device.pairing?.active && device.pairing.approval)
+                boundaries[await hash(device.pairing.approval)] = device.pairing.active.firstDay;
+              const receipts = [];
+              if (restore?.transition[2] === "recover") {
+                if (!restore.completed || restore.remaining.length) throw Error("Finish recovery first");
+                const inventory = await archiveInventory(key, scope, restore);
+                if (inventory.missing) throw Error("Repair the local archive first");
+                for (const { operation, receipt } of inventory.rows) receipts.push({ operation, receipt });
+              }
+              const queue = attempts(previous, key);
+              const { records, pendingIds } = await queue.records(available);
+              const pending: Revision[] = [];
+              for (const operation of pendingIds) {
+                const { data } = await queue.load(operation, available);
+                try {
+                  const { revision } = JSON.parse(data);
+                  if (revision.record[9] !== operation) throw Error();
+                  pending.push(revision);
+                } catch {
+                  throw Error("Cannot verify a pending draft");
+                }
+              }
+              const excludedKeys = [...(device.excludedKeys ?? []), ...(device.ledger?.excludedKeys ?? [])];
+              return exportArchive(session, hpke, { root, actor, boundaries, configuration, receipts, excludedKeys,
+                records, pending, current: available, async guard(tips) {
+                  await guard();
+                  if (previous !== latest || device.retiring || device.rotating || latest.conflict ||
+                      review(device.ledger).restricted || device.ledger?.tips.some(tip => !tips.includes(tip)) ||
+                      device.tip && !tips.includes(device.tip) ||
+                      await transaction(false, tx => tx.objectStore("recovery").count([origin, accountId])) ||
+                      await store.conflict() || !same(pendingIds, await queue.pending()))
+                    throw Error("Verify device changes before exporting");
+                  await store.checkPins(root, tips, false);
+                } }, document, target, prior);
+            });
+          },
           async retirement() {
             authorized();
             const needsRecovery = await changes.retirement();

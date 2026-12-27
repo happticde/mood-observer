@@ -761,8 +761,8 @@ update. A lost local checkpoint removes its rollback protection. Old
 copies remain readable with their original keys. The service relies on
 the trusted client for consent and document checks. A recent account
 login can replace the active history but cannot open the earlier one
-without recovery material. Importing retained edits and a general backup
-format remain separate work.
+without recovery material. See the [separate portable archive](#signed-user-archives)
+for isolated, read-only restoration.
 
 ## Competing device changes
 
@@ -1116,6 +1116,83 @@ Migrate by decrypting on a trusted client and encrypting for the destination
 scope after explicit approval. Warn before plaintext export. Delete active
 copies and stop redistribution on confirmed deletion. Document backup
 expiry and limits on remote erasure before shipping deletion.
+
+### Signed user archives
+
+The [F-017 implementation](../../client/archive.ts) uses a proposed
+version 1 format. Both exports need a recently authenticated session, an
+unlocked, confirmed full reader and the matching content recovery document.
+The [enrollment controller](../../client/enrollment.ts) exposes
+`exportArchive(accountId, document, configuration, target?, previous?)`.
+Pass the current settings as in pairing. The vault supplies the verified
+calendar when available. Omit the target for a full copy. For a restricted
+copy provide the exact limited enrollment ID. An empty ID is invalid.
+The result contains the encrypted file as text and, only for a restricted
+export, a separate ticket. Keep the ticket private and deliver it separately
+to the intended recipient through a trusted channel.
+
+The client uses the existing recovery read proofs to fetch every available
+page for this history. It checks signed grants, generation transitions,
+removals and confirmations, compares the service device list and checks
+local conflicts, pins, receipts and pending edits. A block can stop an
+export. It cannot grant access. Recheck membership and access before
+returning the file. The service never receives the document or ticket.
+
+| Scope | Encrypted contents | Independent unlock material |
+| --- | --- | --- |
+| Full | All verified revisions and original device and recovery copies, membership evidence, encrypted recovery packages, known approval days and current configuration. Unconfirmed drafts stay separate. | The original recovery document with its root, fingerprint and content key. Account credentials alone give no access. |
+| Restricted | Signed public roots and membership evidence, current configuration, the target's fixed approval day and the permitted edits. No original ciphertext, revision keys, recovery packages or drafts. | A fresh per-file ticket with a random 256-bit secret, root fingerprint, target, approval digest and first day. Possession of this ticket and file permits offline viewing. |
+
+Neither export includes sessions, device private keys or the recovery
+document. The recovery authorization key signs both inventories using
+the existing P-256 signature profile. The reader matches the first root
+against the separately trusted fingerprint, verifies its authority and
+checks the complete signed transition chain. An enrollment's record or
+approval key cannot sign an inventory. The signed scope includes the
+instance, account, history, generation, exporting device, access level and
+recipient. The inventory covers the evidence and settings, draft IDs and
+an ordered list of operation IDs with SHA-256 digests of the entire rows.
+The reader recomputes that list from the file and verifies original
+signatures and recovery copies in full archives.
+
+The UTF-8 JSON envelope is an array containing `mood-observer`, `1`,
+`user-archive`, a 32-byte salt, a 12-byte nonce and authenticated
+ciphertext, with binary fields in lowercase hex. The first five fields
+are authenticated as additional data. Web Crypto derives a 256-bit AES-GCM
+key with HKDF-SHA-256 from the content key or ticket secret, the random
+salt and the three format fields followed by access level and fingerprint.
+The sealed object contains `inventory`, `signature` and `rows`. Use the
+exact compact JSON encoding in the client. The signature covers the format
+fields, the purpose `inventory` and the serialized inventory. File size
+and format remain visible. Review the format before interoperability use.
+
+The [history checks](../../client/archive-history.ts) use the approval
+digest to find its original day in the protected vault. A previous full
+file can supply missing bindings after device loss. Verify that file
+independently and compare its committed entries. A new zone never changes
+the grant. [Cross-boundary moves](decisions/008-device-identity-and-recovery.md#date-corrections)
+become arrivals or withdrawals without the hidden day or version.
+If an author's day is unknown, withhold the affected chain and flag the
+gap. Without the recipient's day, refuse restricted export. Keep older
+opaque observations in the full archive only.
+
+From the locked page choose **Open a read-only archive**. Select the file
+and trusted document or ticket in JSON format. The [isolated store](../../client/archive-store.ts)
+saves only ciphertext under its digest. Reopen offline with this ID and
+the same material. A restore cannot enroll, import, upload, start a new
+history or change live records. Compare available local device pins,
+verified checkpoints in this reader and saved full files that the document
+can authenticate. A different restricted file needs its own ticket after
+a restart. A missing known undo could change the list, so withhold the
+active view on a checkpoint gap. Even an intact file remains provisional.
+An offline reader cannot detect every withheld change or prove freshness.
+
+Files have no enforced expiry. A removed device can keep old plaintext,
+keys and previously delivered views. Remote erasure cannot recall them.
+Keep replacement writes and new tickets away from removed readers.
+Loss of browser storage also loses local comparison evidence. Retain the
+original file separately. Live import, deletion and migration require
+separate decisions and consent. See the [local checks and limits](../agents/dev-env.md#signed-user-archives).
 
 ## Metadata and security review
 

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { captureBreak } from "../../../client/offline.ts";
 import { envelope } from "../../devices/revision-client.mjs";
 import * as hpke from "../../interop/web/hpke.mjs";
 import { initialHistory, supplementalCase } from "./supplemental.mjs";
@@ -228,10 +229,57 @@ async function checkOfflineFirstDevice(fixture) {
   console.log("Both paired writers converged twice with the first device offline and after its return.");
 }
 
+async function checkArchives({ attempts, foreign, queue, lose, local }, { owner, call, visit, id, noon, operations }) {
+  const { account, recovery: { document } } = owner;
+  const [kept, undone] = operations, yesterday = new Date(noon - 24 * hour);
+  const zone = "America/New_York";
+  await visit(owner, async (writer, offline) => {
+    const { configuration, firstDay, target } = await writer(pair("refresh"));
+    assert.ok(target === id && firstDay === day(noon));
+    const unrelated = await writer(queue(foreign));
+    assert.equal(unrelated.length, 1);
+    // Reuse the other account's pending operation ID for a late, service-only edit.
+    const hidden = unrelated[0][0].at(-1), intent = json(captureBreak(yesterday, configuration));
+    local.push(intent, yesterday.toISOString());
+    await writer(call("stageRevision", intent, hidden));
+    await writer(call("commitRevision", hidden));
+    await writer(call("commitRevision", await writer(call("undoBreak", undone))));
+    await writer(call("changeZone", zone));
+    const draft = await writer(call("recordBreak", configuration));
+    const queued = await writer(queue(account));
+    const full = call("exportArchive", document, configuration);
+    const restricted = call("exportArchive", document, configuration, id);
+    const writes = () => ["/revisions", "/recovery-commit", "/enrollment"].map(path => attempts(path).length);
+    const before = writes(), reads = attempts("/recovery-read").length;
+    lose("/recovery-read");
+    await assert.rejects(writer(full));
+    assert.equal(attempts("/recovery-read").length, reads + 1);
+    const backup = await writer(full), limited = await writer(restricted);
+    await writer(call("changeDeviceAccess", "block", id));
+    await assert.rejects(writer(restricted));
+    await writer("setup.lock()");
+    await writer(`Promise.all([import("/archive.js"), import("/hpke.js")]).then(([archive, hpke]) => {
+      window.restore = (file, key) => archive.openArchive(hpke, file, key);
+    })`);
+    await offline(true);
+    const all = await writer(`restore(...${json([backup.file, document])})`);
+    const view = await writer(`restore(...${json([limited.file, limited.ticket])})`);
+    assert.ok(all.drafts.length === 1 && all.drafts[0].operation === draft && !view.drafts.length);
+    assert.ok(all.provisional && view.provisional && view.firstDay === firstDay && view.configuration.zone === zone);
+    assert.ok(all.active.length === 2 && all.active.some(e => e.operation === hidden && e.day === day(yesterday)));
+    assert.ok(view.active.length === 1 && !json(view).includes(hidden) && !json(view).includes(draft));
+    for (const result of [all, view]) assert.ok(result.active.some(e => e.operation === kept && e.day === firstDay));
+    assert.ok(json(await writer(queue(foreign))) === json(unrelated));
+    assert.ok(json(await writer(queue(account))) === json(queued));
+    assert.deepEqual(writes(), before);
+    await offline(false);
+  });
+}
+
 async function checkRecipientOrder(fixture) {
   const { attempts, lose, vault, rows, inspect, local } = fixture;
-  const { owner, phone, helper, call, sync, visit, save, check, checkRows, readTwice, noon, id, peerId, before } =
-    await pairedVisits(fixture, "RecipientOrder");
+  const paired = await pairedVisits(fixture, "RecipientOrder");
+  const { owner, phone, helper, call, sync, visit, save, check, checkRows, readTwice, noon, id, peerId, before } = paired;
   const { account, root, passphrase } = owner;
   await visit(phone, async reader => check(await reader(sync)));
   const sends = () => attempts("/relay").map(item => JSON.parse(item.sent).fields)
@@ -299,6 +347,7 @@ async function checkRecipientOrder(fixture) {
     checkRows();
   }
   assert.equal(attempts("/revisions").length - before, 2);
+  await checkArchives(fixture, paired);
   fixture.scan();
   fixture.sql(`DELETE FROM mood.local_accounts WHERE account_id = '${account}'`);
   console.log("Both recipient orders, unchanged blocked checkpoints and approved return after lost replies passed.");

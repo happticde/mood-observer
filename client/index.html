@@ -15,6 +15,29 @@
     <label>Local passphrase<input id="passphrase" type="password" required autocomplete="off"></label>
     <button class="primary">Unlock locally</button>
   </form>
+  <details id="archives">
+    <summary>Open a read-only archive</summary>
+    <form id="open-archive" autocomplete="off">
+      <p>Choose an encrypted file to save a separate copy on this device, or enter a saved archive ID.
+        Your live history and pending edits stay unchanged.</p>
+      <label>Encrypted archive<input id="archive-file" type="file"></label>
+      <label>Or saved archive ID<input id="saved-id" autocapitalize="off" spellcheck="false"></label>
+      <label>Recovery document or restricted ticket (JSON)
+        <input id="archive-key" type="file" required aria-describedby="trusted-key">
+      </label>
+      <p id="trusted-key">Use a trusted copy kept separately from the archive. A restricted archive needs only its ticket.</p>
+      <button class="primary">Open offline</button>
+    </form>
+  </details>
+  <section id="archive-view" hidden>
+    <h1 tabindex="-1">Archived breaks</h1>
+    <strong id="archive-scope"></strong>
+    <p id="archive-notice"></p>
+    <ul id="archive-entries"></ul>
+    <p id="archive-empty">No verified active breaks to show.</p>
+    <p>Save this archive ID to reopen with the same document or ticket. Keep your original file.</p>
+    <code id="archive-id"></code>
+  </section>
   <section id="capture" hidden>
     <h1>Breaks</h1>
     <button id="record" class="primary">Record a break</button>

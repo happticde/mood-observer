@@ -1,3 +1,6 @@
+import { archiveStore } from "./archive.js";
+import type { ArchiveKey } from "./archive.js";
+import { ArchiveError } from "./archive-history.js";
 import { createEnrollment } from "./enrollment.js";
 import type { Configuration } from "./delivery.js";
 import type { Hpke } from "./revision.js";
@@ -46,8 +49,13 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
   const entries = element("entries"), pending = element("pending");
   const message = element("message"), record = element<HTMLButtonElement>("record");
   const submit = form.querySelector("button")!;
+  const archives = element<HTMLDetailsElement>("archives"), viewer = element("archive-view");
+  const open = element<HTMLFormElement>("open-archive"), key = element<HTMLInputElement>("archive-key");
+  const copy = element<HTMLInputElement>("archive-file"), saved = element<HTMLInputElement>("saved-id");
+  const store = archiveStore(hpke);
   let generation = 0, timer: number, expires = 0;
   let account: string | undefined;
+  let reading: AbortController | undefined;
   function show(text: string, failed = false) {
     message.setAttribute("role", failed ? "alert" : "status");
     message.textContent = text;
@@ -55,6 +63,14 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
   function clear() {
     generation++;
     window.clearTimeout(timer);
+    reading?.abort();
+    reading = undefined;
+    viewer.hidden = true;
+    element("archive-empty").hidden = true;
+    for (const id of ["archive-scope", "archive-id", "archive-notice", "archive-entries"])
+      element(id).replaceChildren();
+    archives.open = archives.hidden = false;
+    open.reset();
     account = undefined;
     entries.replaceChildren();
     pending.textContent = "";
@@ -66,12 +82,13 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
   }
   const setup = createEnrollment(createSession(api), argon, hpke, clear);
   const timeout = 5 * 60 * 1000;
+  const unlocked = () => account || reading || key.files?.length;
   function checkIdle() {
-    if (account && Date.now() >= expires) setup.lock();
+    if (unlocked() && Date.now() >= expires) setup.lock();
   }
   function activity() {
     checkIdle();
-    if (!account) return;
+    if (!unlocked()) return;
     window.clearTimeout(timer);
     expires = Date.now() + timeout;
     timer = window.setTimeout(setup.lock, timeout);
@@ -83,6 +100,62 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
   element("persist").onclick = () => storage(true);
   void storage();
 
+  key.onchange = () => {
+    expires = Date.now() + timeout;
+    activity();
+  };
+  archives.ontoggle = () => { if (!archives.open) open.reset(); };
+  open.onsubmit = async event => {
+    event.preventDefault();
+    const file = copy.files?.[0], id = saved.value.trim(), material = key.files?.[0];
+    if (!material || !!file === !!id) {
+      show("Choose an archive file or enter a saved ID. Select the matching document or ticket.", true);
+      return;
+    }
+    // Drop both file controls before reading. Locking cancels any pending
+    // save and prevents an earlier callback from revealing the result.
+    setup.lock();
+    archives.hidden = form.hidden = true;
+    reading = new AbortController();
+    const { signal } = reading;
+    expires = Date.now() + timeout;
+    activity();
+    show("Checking archive…");
+    try {
+      const [text, data] = await Promise.all([material.text(), file?.text()]);
+      checkIdle();
+      if (signal.aborted) return;
+      const unlock: ArchiveKey = JSON.parse(text);
+      const result = data === undefined ? await store.reopen(id, unlock) : await store.restore(data, unlock, signal);
+      checkIdle();
+      if (signal.aborted) return;
+      element("archive-scope").textContent = result.firstDay ?
+        "Restricted archive from " + result.firstDay : "Full archive";
+      element("archive-notice").textContent = "Provisional list. " + result.notice;
+      element("archive-id").textContent = result.id;
+      element("archive-empty").hidden = result.active.length > 0;
+      element("archive-entries").replaceChildren(...result.active.map(({ operation, day, at, zone }) =>
+        breakRow(operation, day, at, zone).row));
+      viewer.hidden = false;
+      show("Archive open · Read-only");
+      viewer.querySelector("h1")!.focus();
+    } catch (error) {
+      if (signal.aborted) return;
+      setup.lock();
+      archives.open = true;
+      show("Archive unavailable. " + (error instanceof ArchiveError ? error.message :
+        "Check the file or ID, trusted document or ticket, device access and local storage."), true);
+    }
+  };
+
+  function breakRow(operation: string, day: string, at?: string, zone?: string) {
+    const row = document.createElement("li");
+    row.dataset.operation = operation;
+    const time = at && new Date(at).toLocaleTimeString(undefined, { timeZone: zone });
+    row.textContent = time ? day + " · " + time : day;
+    return { row, time };
+  }
+
   async function render(id: string, start: number) {
     const { active, pending: count, provisional, conflicts } = await setup.localBreaks(id);
     if (start !== generation) return;
@@ -93,10 +166,7 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
     ].filter(Boolean).join(" ");
     element("empty").hidden = active.length !== 0;
     entries.replaceChildren(...active.map(({ at, day, zone, operation, correction, restricted, recovered }) => {
-      const row = document.createElement("li");
-      row.dataset.operation = operation;
-      const time = at && new Date(at).toLocaleTimeString(undefined, { timeZone: zone });
-      row.textContent = time ? day + " · " + time : day;
+      const { row, time } = breakRow(operation, day, at, zone);
       if (recovered) {
         row.append(" · Recovered (read-only)");
         return row;
@@ -122,7 +192,7 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
     // Starting any unlock also clears the form and invalidates prior callbacks.
     const unlocking = setup.unlock(id, element<HTMLInputElement>("passphrase").value);
     const start = generation;
-    submit.disabled = true;
+    archives.hidden = submit.disabled = true;
     show("Unlocking…");
     try {
       await unlocking;

@@ -14,6 +14,7 @@ import type { Enrollment } from "./exchange.js";
 import { hash } from "./exchange.js";
 import { revokeWithRecovery } from "./revocation.js";
 import type { Recovery } from "./revocation.js";
+import type { Configuration } from "./delivery.js";
 
 type Unlocked = Extract<Awaited<ReturnType<typeof unlockVault>>, { status: "active" }>;
 
@@ -194,6 +195,10 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     },
     restoredRevision(accountId: string, operation: string) {
       return authorized(accountId).restoredRevision(operation);
+    },
+    exportArchive(accountId: string, document: RecoveryDocument, configuration: Configuration,
+        target?: string, previous?: string) {
+      return authorized(accountId).exportArchive(structuredClone(document), structuredClone(configuration), target, previous);
     },
     observeConflict(accountId: string, evidence: Evidence) {
       return authorized(accountId).changes.observe(evidence);

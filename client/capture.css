@@ -32,5 +32,9 @@ li { padding: .5rem 0; border-top: 1px solid var(--rule); flex-wrap: wrap; }
 p, footer { font-size: .93rem; color: #41576b; }
 #message { margin: 1.5rem 0 .6rem; color: var(--accent); font-weight: 600; }
 #message[role=alert] { color: #98324f; }
+#archives { margin-top: 1.25rem; }
+summary { cursor: pointer; color: var(--accent); font-weight: 600; padding-block: .6rem; }
+input[type=file] { background: white; }
+#archive-id { user-select: all; overflow-wrap: anywhere; }
 footer { margin-top: 2rem; padding-top: .5rem; border-top: 1px solid var(--rule); }
 footer p { margin: .55rem 0; }

@@ -238,7 +238,15 @@ export async function checkBrowserRecovery({ browser, applicant, sql, signIn, at
     assert.ok(record[6] === recovered[6] && record[7] === recovered[7]);
     for (const open of [first.unwrap, exposure.unwrap])
       for (const copy of [device, recovery]) await assert.rejects(open(copy), { name: "OperationError" });
+    const config = { zone: "UTC", calendar: observation, indicators: [], settings: [], scoring: [], recommendations: [] };
+    const backup = await screen(call("exportArchive", account, document, config));
+    for (const reader of oldReaders) await assert.rejects(screen(call("exportArchive", account, document, config, reader)));
     await offline(true);
+    const restored = await screen(`Promise.all([import("/archive.js"), import("/hpke.js")]).then(
+      ([archive, hpke]) => archive.openArchive(hpke, ...${json([backup.file, document])}))`);
+    assert.ok(restored.active.length === 2 && restored.active.every(item => history.has(item.operation)));
+    assert.ok(restored.other.some(item => item.operation === operation && item.intent === observation));
+    assert.equal(restored.checkpoint.entries.length, 4);
     const pending = await screen(call("recordBreak", account, { zone: "UTC", calendar: observation }));
     const sealed = json(await screen(queue(account)));
     rows.push(sealed);
