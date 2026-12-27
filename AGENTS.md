@@ -37,19 +37,23 @@ or database dumps.
   interruptions only in test copies. Check both the permitted operation
   and the expected rejection. Verify what stays unchanged across restarts,
   retries and background work, including other accounts and pending edits.
-- **Deployed client checks.** Use only the authorized test deployment and
-  devices. Record desktop and Android results separately. Identify any
-  simulated components and the behavior they leave unverified.
-- **Independent security review.** Link a separate review of the deployed
-  system against the [security requirements](docs/architecture/security-architecture.md#evidence-still-required).
-  Local tests and the implementation author's own review cannot satisfy
-  this requirement.
+- **Device checks.** Use authorized test devices. Record desktop and
+  Android results separately. Identify simulated components and the
+  behavior they leave unverified. For v0.1.0 use the documented local
+  fixtures for offline recording and authenticated sync.
+
+Use the [milestone's acceptance criteria](docs/architecture/implementation-plan.md#final-acceptance)
+to decide which evidence is required. v0.1.0 covers the technical foundation.
+Deployment and independent security assessment are outside this milestone.
+Keep [questions about deployment and personal use](docs/architecture/security-architecture.md#evidence-still-required)
+separate. Use only authorized test deployments for any future checks.
+Record owner-approved scope changes in the acceptance issue.
 
 Before a full run, [check release prerequisites](docs/architecture/implementation-plan.md#release-prerequisites).
 While blocked, report the gap and continue focused work. For final acceptance,
 record each result against the same reviewed, merged commit. If a required check
 fails or cannot run, keep its criteria intact. Record the blocker and the
-next step, including any authorization or specialist review needed.
+next step, including any authorization needed.
 Keep the release on hold until all required pre-release checks pass.
 
 ## Standard AIDLC workflow
