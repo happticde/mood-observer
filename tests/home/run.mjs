@@ -1,35 +1,37 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { createServer as secureServer } from "node:https";
 import { certificate } from "../postgres/sessions/browser.mjs";
 import { desktop } from "./browser.mjs";
+import { enrollment } from "./enrollment.mjs";
 import { operate } from "./manual.mjs";
 import { publisher } from "./publisher.mjs";
 import { ready, boundaries } from "./service-checks.mjs";
 
 const [database, builder, sdk, mode] = process.argv.slice(2);
 const manual = mode === "manual";
-function docker(...args) {
-  try {
-    return execFileSync("docker", args, { encoding: "utf8", timeout: 30000, stdio: "pipe" }).trim();
-  } catch {
-    // Docker arguments can include the instance identifier.
-    throw Error("Home fixture Docker command failed: " + args[0]);
-  }
+function run(args, input, logs = false) {
+  const result = spawnSync("docker", args, { input, encoding: "utf8", timeout: 30000 });
+  // Keep the query, returned rows and logs private, including on failure.
+  if (result.status !== 0) throw Error("Home fixture Docker command failed: " + args[0]);
+  return logs ? result.stdout + result.stderr : result.stdout.trim();
 }
+const docker = (...args) => run(args);
 const service = "http://" + docker("port", database, "8080/tcp");
 assert.match(service, /^http:\/\/127\.0\.0\.1:\d+$/);
+const sql = (query, user = "mood_migration", name = "first") => run([
+  "exec", "-i", database, "psql", "-XqAt", "-h", "/tmp", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", name,
+], query);
 function identity(name) {
-  return docker("exec", database, "psql", "-XqAt", "-h", "/tmp", "-U", "mood_migration", "-d", name,
-    "-c", "SELECT instance_id FROM mood.registration_policy");
+  return sql("SELECT instance_id FROM mood.registration_policy", "mood_migration", name);
 }
 const instance = identity("first");
 assert.ok(instance !== identity("second"), "Expected distinct test instances");
 
-async function listen(server) {
-  await once(server.listen(0, "127.0.0.1"), "listening");
+async function listen(server, port = 0) {
+  await once(server.listen(port, "127.0.0.1"), "listening");
   return (manual ? "http" : "https") + "://127.0.0.1:" + server.address().port;
 }
 function close(server) {
@@ -47,8 +49,8 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => p
 
 async function start(name, origin) {
   const id = identity(name);
-  container = docker("run", "--rm", "-d", "--init", "--pull=never", "--network=container:" + database,
-    "--volumes-from", builder + ":ro", "-w", "/out", sdk, "dotnet", "Home.dll", origin, id);
+  container = docker("run", "--rm", "-d", "--init", "--ulimit", "core=0", "--pull=never", "--network=container:" + database,
+    "--volumes-from", builder + ":ro", "-w", "/out", sdk, "dotnet", "Home.dll", origin, id, ...(manual ? [] : [name]));
   await ready(service, origin, id);
 }
 
@@ -56,18 +58,83 @@ async function start(name, origin) {
 const tls = manual ? null : certificate();
 const site = manual ? createServer() : secureServer(tls);
 let probes = 0;
-const gateway = manual ? null : secureServer(tls, (req, res) => {
-  if (req.method !== "GET" || req.url !== "/instance") return res.writeHead(404).end();
-  ++probes;
-  const upstream = request(service + "/instance", { headers: req.headers }, response => {
-    response.pipe(res.writeHead(response.statusCode, response.headers));
+const gateway = manual ? null : secureServer(tls);
+const paths = ["/registration-scope", "/register", "/login", "/session", "/enrollment"];
+
+function observe(origin, api) {
+  const host = new URL(api).host;
+  const secrets = new Set(), privateValues = new Set(), traffic = [], responses = [];
+  const remember = (...values) => values.forEach(secret => secrets.add(secret));
+  let lost, unsafe = false;
+  gateway.on("request", (req, res) => {
+    const { method, url, headers } = req;
+    const probe = method === "GET" && url === "/instance";
+    if (headers.host !== host || headers.origin !== origin || headers.cookie || headers.referer ||
+        (!probe && (!paths.includes(url) || !["OPTIONS", url === "/session" ? "GET" : "POST"].includes(method)))) {
+      unsafe = true;
+      return res.writeHead(403).end();
+    }
+    if (probe) ++probes;
+    // Include requests even when the disposable service is stopped or a reply is lost.
+    let sent = "";
+    req.on("data", data => { sent += data; });
+    req.on("end", () => traffic.push(JSON.stringify([headers, sent])));
+    const upstream = request(service + url, { method, headers }, response => {
+      const { statusCode: status, headers: reply } = response;
+      let received = "";
+      response.on("data", data => { received += data; });
+      response.on("end", () => {
+        traffic.push(JSON.stringify([reply, received]));
+        if (reply["cache-control"] !== "no-store" || reply["set-cookie"] ||
+            reply["access-control-allow-credentials"] || reply["access-control-allow-origin"] !== origin) unsafe = true;
+        if (method !== "OPTIONS") {
+          responses.push({ url, status });
+          if (url === "/login" && status === 200) {
+            try { remember(JSON.parse(received).handle); } catch { unsafe = true; }
+          }
+          // The service has committed, but the client never receives the receipt.
+          if (lost === url && (status === 201 || status === 200)) {
+            lost = undefined;
+            return res.writeHead(503, { "Access-Control-Allow-Origin": origin, "Cache-Control": "no-store" }).end();
+          }
+        }
+        res.writeHead(status, reply).end(received);
+      });
+    });
+    upstream.on("error", () => res.destroy());
+    req.pipe(upstream);
   });
-  upstream.on("error", () => res.destroy()).end();
-});
+  function inspect() {
+    const rows = sql(["invitations", "local_accounts", "sessions", "first_enrollments", "revisions"]
+      .map(table => "COPY mood." + table + " TO STDOUT;").join("\n"));
+    const logs = run(["logs", container], null, true) + run(["exec", database, "cat", "/tmp/server.log"], null, true);
+    for (const secret of secrets) {
+      assert.ok(secret && [logs, rows].every(item => !item.includes(secret) &&
+        !item.includes(Buffer.from(secret).toString("hex"))), "Setup secret retained in logs or database");
+    }
+    const wire = traffic.join("\n").toLowerCase();
+    for (const secret of privateValues)
+      assert.ok(!wire.includes(secret.toLowerCase()), "Local setup secret in transit");
+    assert.ok(!unsafe && !lost, "Unexpected enrollment traffic or missing interruption");
+  }
+  return {
+    remember, inspect, sql,
+    local(...values) {
+      remember(...values);
+      values.forEach(secret => privateValues.add(secret));
+    },
+    drop(path) {
+      assert.ok(!lost && ["/register", "/enrollment"].includes(path));
+      lost = path;
+    },
+    attempts: path => responses.filter(item => item.url === path),
+  };
+}
 try {
   const api = manual ? service : await listen(gateway);
   site.on("request", publisher(api, instance));
   const origin = await listen(site);
+  const audit = manual ? null : observe(origin, api);
   await start("first", origin);
   await boundaries(service, origin);
   const fixture = {
@@ -82,7 +149,23 @@ try {
       return start("first", origin);
     },
   };
-  await (manual ? operate : desktop)(fixture);
+  if (manual) await operate(fixture);
+  else {
+    await enrollment({
+      ...fixture, ...audit,
+      stop() {
+        audit.inspect();
+        fixture.stop();
+      },
+      async restore() {
+        await fixture.restore();
+        if (!site.listening) await listen(site, Number(new URL(origin).port));
+      },
+    });
+    audit.inspect();
+    probes = 0;
+    await desktop(fixture);
+  }
   assert.ok(identity("first") === instance, "Original instance changed");
 } finally {
   if (site.listening) close(site);

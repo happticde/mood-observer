@@ -21,13 +21,14 @@ for regression checks. [PR #89](https://github.com/happticde/mood-observer/pull/
 merged and passed its [push run](https://github.com/happticde/mood-observer/actions/runs/52312818851).
 Repeat both journeys for a separate [owner verdict on the integrated app](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
 
-**Two-device regression · [A4 #91](https://github.com/happticde/mood-observer/issues/91).**
-[A3 passed after merge](https://github.com/happticde/mood-observer/issues/70#issuecomment-8165279551).
-Check the [same rehearsal](home-runbook.md#check-both-devices-together)
-with desktop Chrome and the emulator in GitHub Actions and with an
-[authorized physical phone locally](dev-env.md#desktop-and-android-together).
-Record the three results separately. Verify the A4 push run and repeat
-the phone check on the merged commit before [B1 #71](https://github.com/happticde/mood-observer/issues/71).
+**First browser · [B1 #71](https://github.com/happticde/mood-observer/issues/71).**
+[A3](https://github.com/happticde/mood-observer/issues/70#issuecomment-8165279551)
+and [A4](https://github.com/happticde/mood-observer/issues/91#issuecomment-8165665944)
+passed after merge. The owner accepted the [separate setup example](../product/product-decisions.md#first-browser-setup).
+Check B1's review and merge status. Repeat the [integrated desktop check](dev-env.md#home-test-instance)
+on the merge commit before [B2 #72](https://github.com/happticde/mood-observer/issues/72).
+The [two-device rehearsal](dev-env.md#desktop-and-android-together)
+checks connectivity separately from enrollment.
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)

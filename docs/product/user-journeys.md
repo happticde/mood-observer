@@ -1,12 +1,35 @@
 # User journeys
 
 Use these synthetic scenarios to review the [feature catalog](feature-catalog.md).
-The first two journeys represent independent ways to benefit from v0.2.0.
-For both, first save the [recovery document](../architecture/decisions/006-local-account-recovery.md#one-recovery-document)
-and enter the requested parts of both secrets. Verify them locally before
-recording the first personal observation. Try the default hold gesture first.
+After [first setup](#set-up-the-first-browser), taking breaks and noticing
+a difference are independent ways to benefit from v0.2.0.
+Try the default hold gesture first.
 For the one-tap steps below, enable single tap in personal preferences
 as described in [D-048](product-decisions.md#a2-feedback-on-ten-indicators).
+
+## Set up the first browser
+
+1. At home, check a single-use invitation. Save one [recovery document](../architecture/decisions/006-local-account-recovery.md#one-recovery-document)
+   outside the browser. The account code resets the password. The content
+   key restores encrypted content. Keep both private.
+2. Read one requested group from each part of the saved copy. Choose a
+   separate local passphrase. Both answers are checked on this browser,
+   even offline. An empty, partial or incorrect answer leaves history
+   locked. A save attempt creates neither a record nor a queued change.
+3. Restart offline before verification. Discard the unfinished copy and
+   repeat with the unused invitation at home. After verification, the
+   protected setup survives a restart. No observation can be saved yet.
+4. Finish registration and activation at home. If the registration reply
+   was lost, try signing in first. Continue on this browser with the same
+   local passphrase. Reusing the invitation cannot create another account
+   or grant. Another account's pending break remains unchanged.
+5. Only completed activation gives the first browser full history. It
+   grants no administrator rights. Save a short break offline. Only that
+   explicit action appears as pending. The document check is never part
+   of routine recording.
+
+This [owner decision](product-decisions.md#first-browser-setup) covers
+F-016 and F-017. Repeat with synthetic data during integrated validation.
 
 ## Take more breaks without waiting for a warning
 

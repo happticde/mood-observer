@@ -76,6 +76,11 @@ Use the [offline break and correction](../product/user-journeys.md#take-more-bre
 as the first example for the [pilot review](#development-process).
 Repeat both journeys for [integrated validation](#owner-validation-on-the-integrated-app).
 
+The owner separately accepted [first browser setup](../product/product-decisions.md#first-browser-setup)
+in B1. Repeat the [setup journey](../product/user-journeys.md#set-up-the-first-browser)
+with the integrated client. Check the locked state through an offline
+restart and a lost registration or activation reply.
+
 ## Work packages
 
 The [v0.2.0 milestone](https://github.com/happticde/mood-observer/milestone/2)

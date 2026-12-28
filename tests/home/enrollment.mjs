@@ -1,0 +1,363 @@
+import assert from "node:assert/strict";
+import { argon2Sync, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { inBrowser } from "../interop/chrome.mjs";
+
+const json = JSON.stringify;
+const same = (left, right) => json(left) === json(right);
+const random = () => randomBytes(24).toString("hex");
+const bytes = value => Buffer.from(value, "hex");
+
+// JSON syntax errors can include a fragment of the decrypted input.
+function decode(data) {
+  try { return JSON.parse(data); }
+  catch { throw Error("Unreadable test data"); }
+}
+
+async function until(test, message) {
+  for (let i = 0; i < 150; ++i) {
+    if (await test()) return;
+    await delay(100);
+  }
+  throw Error(message);
+}
+
+// Run in the disposable browser. Never open a missing database just to inspect it.
+async function storage() {
+  const names = await indexedDB.databases();
+  if (localStorage.length || sessionStorage.length || document.cookie ||
+      names.some(entry => entry.name !== "mood-observer")) throw Error("Unexpected storage");
+  const result = { vaults: [], records: [], attempts: [] };
+  if (!names.length) return result;
+  const open = indexedDB.open("mood-observer");
+  const db = await new Promise((resolve, reject) => {
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = reject;
+  });
+  const tx = db.transaction(db.objectStoreNames);
+  db.close();
+  const requests = Array.from(tx.objectStoreNames, name => {
+    const store = tx.objectStore(name);
+    return { name, keys: store.getAllKeys(), rows: store.getAll() };
+  });
+  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+  for (const { name, keys, rows } of requests)
+    result[name] = rows.result.map((value, i) => ({ key: keys.result[i], value }));
+  return result;
+}
+
+// Open the test vault independently with Node to check the stored grant, break and queue.
+function inspect(rows, { passphrase, root }, api, status, saved, secrets) {
+  const scope = [api, ...root.slice(3, 8)];
+  const row = rows.vaults.find(entry => same(entry.key, [api, root[4]]))?.value;
+  assert.ok(row && same(row.scope, scope), "Vault must belong to this enrollment");
+  function open(key, purpose, value, binding = scope) {
+    const data = bytes(value);
+    const cipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
+    cipher.setAAD(Buffer.from(json(["mood-observer", 1, purpose, ...binding])));
+    cipher.setAuthTag(data.subarray(-16));
+    return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]);
+  }
+  const wrapper = argon2Sync("argon2id", { message: Buffer.from(passphrase), nonce: bytes(row.salt),
+    memory: 65536, passes: 3, parallelism: 4, tagLength: 32 });
+  const key = open(wrapper, "vault", row.wrapped);
+  const clear = open(key, "snapshot", row.snapshot).toString();
+  assert.ok(secrets.every(value => !clear.includes(value)), "Setup secret in decrypted vault");
+  const { identity, status: actual } = decode(clear);
+  assert.ok(actual === status && same(identity.enrollment.root, root), "Unexpected vault state");
+  assert.equal("verifier" in identity, status === "pending");
+  if (!saved) return;
+  const match = entry => same(entry.key.slice(0, -1), scope);
+  const record = rows.records.find(match), attempt = rows.attempts.find(match);
+  assert.ok(record && attempt && same(record.key, attempt.key), "Missing corresponding pending break");
+  const edit = decode(open(key, "record", record.value, record.key));
+  const { revision } = decode(open(key, "attempt", attempt.value, attempt.key));
+  assert.ok(decode(edit.observation).kind === "break" && revision.record[9] === record.key.at(-1) &&
+    same(revision.record.slice(3, 8), root.slice(3, 8)), "Expected a break from the first browser");
+}
+
+function controls(evaluate, page) {
+  const element = id => 'document.getElementById(' + json(id) + ')';
+  const visible = id => evaluate(element(id) + '?.checkVisibility()');
+  const wait = id => until(() => visible(id), "Missing visible #" + id);
+  const expect = (id, value) => until(() => evaluate(element(id) + '?.checkVisibility() && ' +
+    element(id) + '.innerText.startsWith(' + json(value) + ')'), "Unexpected #" + id);
+  async function fill(id, value) {
+    await wait(id);
+    await evaluate(element(id) + '.focus(); ' + element(id) + '.select()');
+    if (value) await page("Input.insertText", { text: value });
+    else for (const type of ["keyDown", "keyUp"])
+      await page("Input.dispatchKeyEvent", { type, key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+    assert.ok(await evaluate(element(id) + ".value.length === " + value.length), "Incomplete test input #" + id);
+  }
+  async function enter(id) {
+    await wait(id);
+    await until(() => evaluate('!' + element(id) + '.disabled'), "Still disabled #" + id);
+    await evaluate(element(id) + ".focus()");
+    assert.ok(await evaluate("document.activeElement === " + element(id)), "Focus missing on #" + id);
+    for (const type of ["keyDown", "keyUp"])
+      await page("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  }
+  async function accessible(role, name) {
+    const { nodes } = await page("Accessibility.getFullAXTree");
+    assert.ok(nodes.some(node => !node.ignored && node.role.value === role &&
+      (!name || node.name?.value.includes(name))), "Missing accessible " + role);
+  }
+  async function blocked() {
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "Setup overflows");
+    await enter("save");
+    await expect("save-result", "Nothing saved or queued.");
+    await expect("count", "0 pending");
+    await expect("access", "History locked");
+  }
+  async function credentials(user, action) {
+    if (action === "finish" && await visible("invitation")) await fill("invitation", user.code);
+    await fill("username", user.username);
+    await fill("password", user.password);
+    await fill("passphrase", user.passphrase);
+    await enter(action);
+  }
+  return { visible, wait, expect, fill, enter, accessible, blocked, credentials };
+}
+
+export async function enrollment({ origin, api, instance, pin, sql, drop, attempts, remember, local,
+    stop, restore }) {
+  const temp = mkdtempSync(join(tmpdir(), "mood-home-first-"));
+  const profile = join(temp, "profile");
+  const secrets = [];
+  let diagnostics = "", otherRows;
+  function account(username) {
+    const code = sql("SELECT code FROM mood.issue_invitation()", "mood_admin");
+    const password = "Aa1!" + random(), passphrase = random();
+    secrets.push(code, password, passphrase);
+    remember(code, password);
+    local(passphrase);
+    return { username, code, password, passphrase };
+  }
+  function counts(accounts, grants) {
+    assert.equal(sql("SELECT count(*) FROM mood.local_accounts"), String(accounts));
+    assert.equal(sql("SELECT count(*) FROM mood.first_enrollments"), String(grants));
+  }
+  function committed({ username, root }) {
+    const result = sql(`SELECT convert_from(e.root, 'UTF8') FROM mood.first_enrollments e
+      JOIN mood.local_accounts a USING (account_id) WHERE a.username = '${username}'`);
+    assert.ok(result === json(root), "Unexpected first browser in the service");
+  }
+  const visit = (offline, run, directory = profile) => inBrowser(directory, origin, offline,
+    async (evaluate, network, page) => {
+      const ui = controls(evaluate, page);
+      assert.ok(await ui.visible("begin"), "The home page must offer first setup");
+      if (otherRows) await page("Emulation.setDeviceMetricsOverride",
+        { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
+      await ui.accessible("button", "Check invitation");
+      await ui.accessible("button", "Save short break");
+      await ui.blocked();
+      async function rows(vaults, edits) {
+        const data = await evaluate(`(${storage})()`);
+        const serialized = json(data);
+        assert.ok(secrets.every(value => !serialized.includes(value)), "Setup secret in IndexedDB");
+        assert.equal(data.vaults.length, vaults);
+        assert.equal(data.attempts.length, edits);
+        assert.equal(data.records.length, edits);
+        if (otherRows && directory === profile) {
+          for (const name of ["vaults", "records", "attempts"])
+            assert.ok(data[name].some(entry => same(entry, otherRows[name][0])), "Other account changed");
+        }
+        return data;
+      }
+      async function challenge(user) {
+        await ui.fill("invitation", user.code);
+        await ui.enter("begin");
+        await ui.wait("download");
+        assert.ok(await evaluate('document.getElementById("kept").disabled'), "Check offered before download");
+        await ui.blocked();
+        const downloadPath = mkdtempSync(join(temp, "copy-"));
+        await page("Page.setDownloadBehavior", { behavior: "allow", downloadPath });
+        await ui.enter("download");
+        const files = () => readdirSync(downloadPath).filter(file => file.endsWith(".json"));
+        await until(() => files().length === 1, "Missing saved recovery document");
+        let copy;
+        try { copy = JSON.parse(readFileSync(join(downloadPath, files()[0]), "utf8")); }
+        catch { throw Error("Unreadable recovery document"); }
+        const { root, fingerprint, accountCode, contentKey, accountGroups, contentGroups } = copy;
+        assert.ok(root[3] === instance && fingerprint === createHash("sha256").update(json(root)).digest("hex"),
+          "Document must identify this instance and enrollment");
+        for (const [secret, groups] of [[accountCode, accountGroups], [contentKey, contentGroups]])
+          assert.ok(/^[a-f0-9]{64}$/.test(secret) && Object.keys(groups).join() === "1,2,3,4,5,6,7,8" &&
+            same(Object.values(groups), secret.match(/.{8}/g)), "Invalid group numbering");
+        await ui.enter("kept");
+        await ui.wait("account-part");
+        const group = async (id, label) => {
+          const index = await evaluate(`Number(document.getElementById("${id}-part").dataset.group)`);
+          assert.ok(Number.isInteger(index) && index >= 1 && index <= 8);
+          await evaluate(`document.getElementById("${id}-part").focus()`);
+          const { nodes } = await page("Accessibility.getFullAXTree");
+          assert.ok(nodes.some(node => !node.ignored && node.name?.value.includes(label + " · group " + index) &&
+            node.properties?.some(p => p.name === "focused" && p.value.value)), "Missing accessible group label");
+          return index;
+        };
+        const first = accountGroups[await group("account", "Account code")];
+        const second = contentGroups[await group("content", "Content key")];
+        local(accountCode, contentKey, first, second);
+        secrets.push(accountCode, contentKey, first, second);
+        await ui.accessible("button", "Check both parts");
+        await ui.blocked();
+        user.root = root;
+        return [first, second];
+      }
+      async function verify(user, [first, second], valid) {
+        const calls = () => ["/registration-scope", "/register", "/login", "/session", "/enrollment"]
+          .map(path => attempts(path).length);
+        const before = calls();
+        await ui.fill("account-part", first);
+        await ui.fill("content-part", second);
+        await ui.fill("passphrase", user.passphrase);
+        await ui.enter("verify");
+        if (valid) await ui.wait("finish");
+        else {
+          await ui.wait("setup-error");
+          await ui.accessible("alert");
+        }
+        await ui.blocked();
+        assert.deepEqual(calls(), before, "Checking the document must stay local");
+      }
+      async function save(user, count) {
+        await ui.expect("access", "Full history");
+        await ui.expect("count", "0 pending");
+        committed(user);
+        await network(true);
+        await ui.enter("save");
+        await ui.expect("save-result", "Short break saved locally.");
+        await ui.expect("count", "1 pending");
+        const data = await rows(count, count);
+        inspect(data, user, api, "active", true, secrets);
+        return data;
+      }
+      await run({ ...ui, network, challenge, verify, save, rows, evaluate });
+      assert.ok(secrets.every(value => !diagnostics.includes(value)), "Setup secret in browser diagnostics");
+      assert.equal((await page("Network.getCookies", { urls: [origin, api] })).cookies.length, 0);
+    }, { pin, readySelector: "#preparation[data-ready]", observe: data => { diagnostics += data; } });
+
+  try {
+    const other = account("Control"), user = account("Pilot");
+    // A real, pending break for another account in the same profile must survive every step.
+    await visit(false, async ui => {
+      const parts = await ui.challenge(other);
+      await ui.verify({ ...other, passphrase: other.passphrase.slice(0, 14) }, parts, false);
+      await ui.expect("setup-error", "Choose a local passphrase of 15 to 1024 characters.");
+      await ui.verify(other, parts, true);
+      await ui.credentials({ ...other, password: other.passphrase }, "finish");
+      await ui.expect("setup-error", "Choose a different password");
+      await ui.blocked();
+      assert.equal(attempts("/register").length, 0);
+      await ui.credentials(other, "finish");
+      otherRows = await ui.save(other, 1);
+      await ui.enter("lock");
+      await ui.expect("access", "History locked");
+      assert.ok(!await ui.visible("count"), "A locked browser must hide the pending count");
+      await ui.rows(1, 1);
+    });
+    counts(1, 1);
+
+    let abandoned;
+    await visit(false, async ui => {
+      const [a, b] = abandoned = await ui.challenge(user);
+      const wrong = part => (part[0] === "f" ? "0" : "f") + part.slice(1);
+      for (const pair of [["", ""], [a, ""], ["", b], [a.slice(1), b], [wrong(a), b], [a, wrong(b)]]) {
+        await ui.verify(user, pair, false);
+        await ui.rows(1, 1);
+      }
+      await ui.network(true);
+      await ui.verify(user, [a, b.slice(1)], false);
+      await ui.rows(1, 1);
+    });
+    await stop();
+    await visit(true, async ui => {
+      assert.ok(!await ui.visible("account-part") && !await ui.visible("download"));
+      // The visible continuation path must not bypass either local check.
+      await ui.enter("continue");
+      assert.ok(!await ui.evaluate('document.querySelector("article ol")?.innerText.includes("✓")'));
+      await ui.enter("back");
+      await ui.wait("begin");
+      await ui.enter("continue");
+      await ui.blocked();
+      await restore();
+      await ui.network(false);
+      await ui.credentials(user, "finish");
+      await ui.wait("setup-error");
+      await ui.blocked();
+      await ui.rows(1, 1);
+    });
+    counts(1, 1);
+    committed(other);
+    await visit(false, async ui => {
+      const parts = await ui.challenge(user);
+      await ui.verify(user, abandoned, false);
+      await ui.network(true);
+      await ui.verify(user, parts, true);
+      inspect(await ui.rows(2, 1), user, api, "pending", false, secrets);
+    });
+    assert.equal(attempts("/register").length, 1);
+
+    // Losing a reply is different from losing the request. Check the service after each loss.
+    await visit(true, async ui => {
+      await ui.rows(2, 1);
+      await ui.network(false);
+      await ui.enter("retry");
+      await ui.expect("status", "Instance reachable");
+      await ui.enter("continue");
+      await ui.blocked();
+      drop("/register");
+      await ui.credentials(user, "finish");
+      await ui.wait("setup-error");
+      await ui.blocked();
+      await ui.rows(2, 1);
+    });
+    counts(2, 1);
+    assert.deepEqual(attempts("/register").map(call => call.status), [201, 201]);
+    assert.equal(attempts("/enrollment").length, 1);
+    await visit(false, async ui => {
+      await ui.enter("continue");
+      await ui.credentials(other, "resume");
+      await ui.wait("setup-error");
+      await ui.blocked();
+      await ui.rows(2, 1);
+      drop("/enrollment");
+      await ui.credentials(user, "resume");
+      await ui.wait("setup-error");
+      assert.equal(attempts("/enrollment").length, 2, "Wrong login blocked same-page retry");
+      await ui.blocked();
+      inspect(await ui.rows(2, 1), user, api, "pending", false, secrets);
+    });
+    counts(2, 2);
+    committed(user);
+    await visit(true, async ui => {
+      await ui.network(false);
+      await ui.enter("retry");
+      await ui.expect("status", "Instance reachable");
+      await ui.enter("continue");
+      await ui.credentials(user, "resume");
+      await ui.save(user, 2);
+    });
+    await visit(false, async ui => {
+      await ui.fill("invitation", user.code);
+      await ui.enter("begin");
+      await ui.wait("setup-error");
+      assert.equal(attempts("/registration-scope").at(-1)?.status, 400);
+      assert.ok(!await ui.visible("download"));
+      await ui.blocked();
+      await ui.rows(0, 0);
+    }, join(temp, "replay"));
+    assert.deepEqual(attempts("/enrollment").map(call => call.status), [200, 200, 200]);
+    assert.equal(attempts("/register").length, 2);
+    counts(2, 2);
+    committed(user);
+    committed(other);
+    console.log("First setup passed. Saved copies, local checks, offline restarts, lost replies, replay and two isolated queues.");
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}

@@ -78,9 +78,10 @@ of reports.
 USB and unencrypted loopback traffic simulate the home route. The public identifier can
 detect a mix-up. It provides no proof of server authenticity. This run
 cannot establish [deployment trust](../architecture/security-architecture.md#trust-and-deployment),
-encrypted transport or database availability after startup. A3 exposes
-no account routes and uses no content encryption provider. Enrollment,
-offline unlock and sync remain untested here.
+encrypted transport or database availability after startup. These HTTP
+rehearsals expose no account routes. Only the [separate HTTPS desktop
+test](dev-env.md#home-test-instance) exercises first enrollment and a
+local encrypted write. Offline unlock and sync remain untested here.
 
 ## Backup, update, rollback and restore for D1
 

@@ -5,11 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <Import Project="../SessionService.props" />
   <ItemGroup>
     <Compile Include="../isolation/Runtime.cs" />
-    <Compile Include="../../../server/AccountTransaction.cs" />
-    <Compile Include="../../../server/registration/*.cs" />
-    <Compile Include="../../../server/sessions/*.cs" />
-    <PackageReference Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
 </Project>

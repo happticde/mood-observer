@@ -81,7 +81,8 @@ home screen with the app closed. Use this baseline to evaluate mobile shortcuts.
   when a device still holds an older key. Document unavoidable metadata separately.
 - Give each user a personal recovery key, a way to authorize another device
   and encrypted backup and restore. Support export, migration and deletion.
-- Give the first device full history after recovery verification. Additional
+- Give the first browser full history after [local recovery verification
+  and activation](user-journeys.md#set-up-the-first-browser). Additional
   devices receive the current configuration and access from the start of
   their authorization day in the [user's time zone](domain-model.md#calendar-days-and-corrections).
   Offer a separate

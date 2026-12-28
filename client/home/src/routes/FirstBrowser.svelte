@@ -1,0 +1,289 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  import { firstBrowser, recoveryFile } from "../../first-browser";
+  import type { Instance } from "../../probe";
+  import { argon, hpke } from "../../providers";
+
+  let { home }: { home: Instance } = $props();
+  type Browser = ReturnType<typeof firstBrowser>;
+  type Step = "invite" | "document" | "check" | "finish" | "active" | "locked";
+  const steps = ["invite", "document", "check", "finish"];
+  let browser: Browser;
+  let step = $state<Step>("invite");
+  let busy = $state(false);
+  let failure = $state("");
+  let result = $state("");
+  let pending = $state(0);
+  let invitation = $state("");
+  let username = $state("");
+  let password = $state("");
+  let passphrase = $state("");
+  let code = $state("");
+  let key = $state("");
+  let groups = $state([0, 0]);
+  let requested = $state(false);
+  let resuming = $state(false);
+  let copy: Blob | undefined;
+  let title: HTMLHeadingElement;
+  let timer: number;
+  let deadline = 0;
+
+  function clearSecrets() {
+    invitation = password = passphrase = code = key = "";
+    copy = undefined;
+    requested = false;
+  }
+
+  function locked() {
+    window.clearTimeout(timer);
+    deadline = 0;
+    clearSecrets();
+    username = result = failure = "";
+    pending = 0;
+    step = "locked";
+  }
+
+  function checkIdle() {
+    if (deadline && Date.now() >= deadline) browser.lock();
+  }
+
+  function activity() {
+    checkIdle();
+    if (step === "locked" || (step === "invite" && !invitation)) return;
+    window.clearTimeout(timer);
+    deadline = Date.now() + 300000;
+    timer = window.setTimeout(() => browser.lock(), 300000);
+  }
+
+  onMount(() => {
+    browser = firstBrowser(home, argon, hpke, locked);
+    const hide = () => browser.close();
+    window.addEventListener("pagehide", hide);
+    document.addEventListener("visibilitychange", checkIdle);
+    window.addEventListener("keydown", activity);
+    window.addEventListener("input", activity);
+    window.addEventListener("pointerdown", activity);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      document.removeEventListener("visibilitychange", checkIdle);
+      window.removeEventListener("keydown", activity);
+      window.removeEventListener("input", activity);
+      window.removeEventListener("pointerdown", activity);
+      browser.close();
+    };
+  });
+
+  async function go(to: Step) {
+    step = to;
+    result = failure = "";
+    await tick();
+    title?.focus();
+  }
+
+  async function run(action: () => Promise<void>, problem: string) {
+    checkIdle();
+    if (busy || step === "locked") return;
+    busy = true;
+    failure = result = "";
+    try { await action(); }
+    catch {
+      if (!isLocked()) failure = problem;
+    } finally { busy = false; }
+  }
+
+  // An asynchronous step can be interrupted by another tab or page lock.
+  function isLocked() {
+    return step === "locked";
+  }
+
+  function begin() {
+    return run(async () => {
+      const draft = await browser.prepare(invitation.trim());
+      copy = recoveryFile(draft.document);
+      groups = [draft.accountGroup + 1, draft.contentGroup + 1];
+      await go("document");
+    }, "Invitation unavailable. Check your home connection and unused invitation, or continue an existing setup.");
+  }
+
+  function download() {
+    checkIdle();
+    if (!copy) return;
+    const link = document.createElement("a");
+    link.download = "mood-observer-recovery.json";
+    link.href = URL.createObjectURL(copy);
+    try {
+      link.click();
+      requested = true;
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 0);
+    }
+  }
+
+  function verify() {
+    if (!/^[a-f0-9]{8}$/i.test(code) || !/^[a-f0-9]{8}$/i.test(key)) {
+      failure = "Enter eight characters from each group.";
+      return;
+    }
+    if (passphrase.length < 15 || passphrase.length > 1024) {
+      failure = "Choose a local passphrase of 15 to 1024 characters.";
+      return;
+    }
+    return run(async () => {
+      await browser.confirm(code.toLowerCase(), key.toLowerCase(), passphrase);
+      if (isLocked()) return;
+      code = key = "";
+      await go("finish");
+    }, "Could not verify and protect this setup. Check both groups and local storage, then retry.");
+  }
+
+  function finish(register: boolean) {
+    if (!username.trim() || !password || !passphrase || (register && !invitation.trim())) {
+      failure = register ? "Enter the same invitation, a username, password and local passphrase."
+        : "Enter your username, account password and local passphrase.";
+      return;
+    }
+    if (password && password === passphrase) {
+      failure = "Choose a different password for your account. Your local passphrase stays on this device.";
+      return;
+    }
+    return run(async () => {
+      const promise = browser.finish(username.trim(), password, passphrase, register ? invitation.trim() : undefined);
+      clearSecrets();
+      await promise;
+      if (!isLocked()) await go("active");
+    }, "Setup not confirmed. At home, try signing in to finish. If the account was not created, retry with the same invitation.");
+  }
+
+  async function save() {
+    checkIdle();
+    if (busy) return;
+    if (step !== "active") {
+      result = "Nothing saved or queued. Finish setup and unlock this browser first.";
+      return;
+    }
+    result = "";
+    busy = true;
+    try {
+      const count = await browser.save();
+      if (isLocked()) return;
+      pending = count;
+      result = "Short break saved locally.";
+    } catch {
+      if (!isLocked()) result = "Save unconfirmed. Check local storage before trying again.";
+    } finally { busy = false; }
+  }
+</script>
+
+<article aria-labelledby="setup-title">
+  {#if step !== "active" && step !== "locked" && !resuming}
+    <ol aria-label="First browser setup">
+      {#each ["Invitation", "Save", "Check", "Access"] as label, i}
+        <li aria-current={steps[i] === step ? "step" : undefined}>
+          {steps.indexOf(step) > i ? "✓" : i + 1} {label}
+        </li>
+      {/each}
+    </ol>
+  {/if}
+  <h1 id="setup-title" bind:this={title} tabindex="-1">
+    {#if step === "invite"}Set up your first browser
+    {:else if step === "document"}Save your recovery document
+    {:else if step === "check"}Check your saved copy
+    {:else if step === "finish"}{resuming ? "Continue setup at home" : "Both parts checked locally"}
+    {:else if step === "locked"}Browser locked
+    {:else}{pending ? "Short breaks" : "Your first browser is ready"}{/if}
+  </h1>
+  {#if step === "invite"}
+    <p>Use a test invitation and synthetic data only. To start over after an interrupted check, discard the unverified copy and save a new one.</p>
+    <label for="invitation">Single-use invitation</label>
+    <input id="invitation" type="password" autocomplete="off" disabled={busy} bind:value={invitation} />
+    <div class="actions">
+      <button id="begin" disabled={busy} onclick={begin}>Check invitation</button>
+      <button id="continue" class="secondary" disabled={busy}
+        onclick={() => { resuming = true; void go("finish"); }}>Continue verified setup</button>
+    </div>
+  {:else if step === "document"}
+    <p>Keep this file somewhere safe outside this browser. Anyone with the file has both secrets.</p>
+    <dl>
+      <dt>Account code</dt><dd>Reset your password. This does not open your history.</dd>
+      <dt>Content key</dt><dd>Restore your encrypted content. This cannot reset your password.</dd>
+    </dl>
+    <div class="actions">
+      <button id="download" disabled={busy} onclick={download}>Download document</button>
+      <button id="kept" class="secondary" disabled={!requested || busy}
+        onclick={() => { copy = undefined; void go("check"); }}>Check saved copy</button>
+    </div>
+  {:else if step === "check"}
+    <p>Find each numbered group in your downloaded file. Both answers are checked here, even offline.</p>
+    <label for="account-part">Account code · group {groups[0]} in accountGroups</label>
+    <input id="account-part" type="password" data-group={groups[0]} autocomplete="off" disabled={busy} bind:value={code} />
+    <label for="content-part">Content key · group {groups[1]} in contentGroups</label>
+    <input id="content-part" type="password" data-group={groups[1]} autocomplete="off" disabled={busy} bind:value={key} />
+  {:else if step === "finish"}
+    <p>Finish at home to give this browser full history. Registration uses the invitation once. If a reply was lost, try signing in first.</p>
+    {#if resuming}
+      <p>You need a copy already checked on this browser. If you stopped before that check, start again with your invitation.</p>
+      <button id="back" class="secondary" disabled={busy}
+        onclick={() => { clearSecrets(); username = ""; resuming = false; void go("invite"); }}>Back to invitation</button>
+    {/if}
+    <label for="username">Account username</label>
+    <input id="username" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} bind:value={username} />
+    <label for="password">Account password</label>
+    <input id="password" type="password" autocomplete="off" disabled={busy} bind:value={password} />
+    <small>For registration, use at least six characters with upper and lower case, a number and a symbol.</small>
+    <label for="invitation">Same invitation · only for registration</label>
+    <input id="invitation" type="password" autocomplete="off" disabled={busy} bind:value={invitation} />
+  {:else if step === "active"}
+    {#if !pending}
+      <p>This browser has full access to your history. This does not give you administrator rights.</p>
+    {/if}
+    <p>Test encryption only. Unsynced breaks can be lost if the browser clears site data.</p>
+    <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
+  {:else}
+    <p>Reopen to start or continue setup. Unlocking a completed account is outside this setup test.</p>
+    <button onclick={() => location.reload()}>Reopen</button>
+  {/if}
+  {#if step === "check" || step === "finish"}
+    <label for="passphrase">{step === "check" ? "Choose a local passphrase" : "Local passphrase"}</label>
+    <input id="passphrase" type="password" autocomplete="off" disabled={busy} bind:value={passphrase} />
+    <small>Use 15 to 1024 characters, different from your account password. This stays on this device.</small>
+    <div class="actions">
+      {#if step === "check"}
+        <button id="verify" disabled={busy} onclick={verify}>Check both parts</button>
+      {:else}
+        <button id="finish" disabled={busy} onclick={() => finish(true)}>Register and finish</button>
+        <button id="resume" class="secondary" disabled={busy} onclick={() => finish(false)}>Sign in and finish</button>
+      {/if}
+    </div>
+  {/if}
+  {#if busy}<p role="status">Working…</p>{/if}
+  {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
+  <footer>
+    <div>
+      <strong id="access">{step === "active" ? "Full history" : "History locked"}</strong>
+      {#if step !== "locked"}<div id="count">{pending} pending{step === "active" ? "" : " for this setup"}</div>{/if}
+    </div>
+    <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={save}>Save short break</button>
+  </footer>
+  <p id="save-result" role="status">{result}</p>
+</article>
+
+<style>
+  article { margin-top: 1.5rem; border: 1px solid var(--line); border-radius: 1rem; padding: clamp(.85rem, 4vw, 1.5rem); }
+  h1 { font-size: 1.55rem; line-height: 1.2; letter-spacing: -.03em; margin: 1.25rem 0 .5rem; }
+  ol { padding: 0; display: flex; gap: .4rem; list-style: none; font-size: .85rem; margin-top: 0; }
+  li { flex: 1; border-bottom: 3px solid var(--line); padding-bottom: .5rem; overflow-wrap: anywhere; }
+  [aria-current] { border-color: var(--accent); color: var(--accent); font-weight: bold; }
+  dl { background: light-dark(#e8f1ed, #223637); border-radius: .75rem; padding: 1rem; }
+  dt:first-child { margin: 0; }
+  dd { font: inherit; }
+  label { display: block; font-weight: 600; margin-top: .75rem; }
+  input { box-sizing: border-box; width: 100%; padding: .65rem; margin: .25rem 0; font: inherit; border: 1px solid var(--accent); border-radius: .5rem; }
+  .actions, footer { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.25rem; align-items: center; }
+  footer { justify-content: space-between; padding-top: 1rem; border-top: 1px solid var(--line); }
+  button { padding: .65rem .9rem; font-size: .93rem; min-height: 44px; }
+  button.secondary { background: transparent; color: var(--accent); border: 1px solid currentColor; }
+  button:disabled { cursor: default; }
+  [role="alert"] { color: light-dark(#962d20, #ffb6a3); }
+  #save-result { margin-bottom: 0; }
+  @media (max-width: 32rem) { button { width: 100%; } }
+</style>

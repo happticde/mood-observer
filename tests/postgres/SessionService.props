@@ -1,0 +1,8 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../../server/AccountTransaction.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../server/registration/*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../server/sessions/*.cs" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
+  </ItemGroup>
+</Project>
