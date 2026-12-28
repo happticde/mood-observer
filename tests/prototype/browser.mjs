@@ -59,6 +59,26 @@ try {
       }
       return list.map(row => row.match(/\d{1,2}:\d{2}/)[0]);
     }
+    async function beforeDecision() {
+      assert.ok(!await visible("#signal"));
+      assert.ok(!await visible("#comparisons"));
+      assert.ok(!await visible("#show"));
+      assert.ok(await visible("#skip"));
+      const { nodes } = await page("Accessibility.getFullAXTree");
+      const buttons = nodes.filter(node => !node.ignored && node.role.value === "button");
+      assert.ok(buttons.some(node => /\bskip\b/i.test(node.name.value)));
+      assert.ok(!buttons.some(node => /^show .*\b(result|signal)\b/i.test(node.name.value)));
+      return nodes;
+    }
+    async function checkSaveConfirmation() {
+      const nodes = await beforeDecision();
+      const confirmation = await text("#status");
+      assert.match(confirmation, /saved|pending/i);
+      assert.doesNotMatch(confirmation, /\b(green|yellow|red|unknown)\b/i);
+      const status = nodes.find(node => node.role.value === "status" && !node.ignored);
+      assert.ok(status && nodes.some(node => status.childIds.includes(node.nodeId)
+        && node.role.value === "StaticText" && node.name.value === confirmation));
+    }
 
     const shortBreak = ".indicator[data-key=break]";
     const activation = () => evaluate(`${element("#activation")}.value`);
@@ -74,23 +94,17 @@ try {
     await click("#unlock");
     await checkWidth(360);
     assert.ok(await visible("#answer-green"));
+    await beforeDecision();
     await pressEnter(shortBreak);
     await entries(1, /Pending/);
     assert.ok(await visible("#answer-green"));
-    assert.ok(!await visible("#signal"));
-    assert.match(await text("#status"), /saved|pending/i);
-    assert.doesNotMatch(await text("#status"), /\b(green|yellow|red|unknown)\b/i);
-    const { nodes } = await page("Accessibility.getFullAXTree");
-    const status = nodes.find(node => node.role.value === "status" && !node.ignored);
-    const confirmation = await text("#status");
-    assert.ok(status && nodes.some(node => status.childIds.includes(node.nodeId)
-      && node.role.value === "StaticText" && node.name.value === confirmation));
+    await checkSaveConfirmation();
 
     await click("#reopen");
     await choose("#connection", "offline");
     await click("#unlock");
     assert.ok(await visible("#check"));
-    assert.ok(!await visible("#signal"));
+    await beforeDecision();
     await entries(1, /Pending/);
     await click(shortBreak, shortBreak);
     await choose("#connection", "home");
@@ -105,8 +119,7 @@ try {
     await click("#entries li:nth-child(2) button", "#sync");
     assert.deepEqual(await entries(2, /Confirmed/), [original[0], original[2]]);
     await click(".indicator[data-key=red]");
-    assert.ok(!await visible("#signal"));
-    assert.doesNotMatch(await text("#status"), /\bred\b/i);
+    await checkSaveConfirmation();
     await click("#check", "#answer-green", "#sync");
     assert.match(await text("#signal"), /Red/);
     assert.match(await text("#signal"), /Overload/);
@@ -128,7 +141,7 @@ try {
     await checkWidth(360);
 
     await click("#next", "#unlock");
-    assert.ok(!await visible("#signal"));
+    await beforeDecision();
     await click("#skip", "#reopen", "#unlock");
     assert.ok(!await visible("#answer-green"));
     assert.deepEqual(await rows("#comparisons"), []);
@@ -156,13 +169,41 @@ try {
     await choose("#prompt", "off");
     await click("#setup", "#sync", "#next", "#unlock", shortBreak);
     assert.ok(!await visible("#answer-green"));
-    await click("#show");
+    await checkSaveConfirmation();
+    await click("#reopen", "#unlock");
+    await beforeDecision();
+    await click("#skip", "#sync");
     assert.match(await text("#signal"), /Green/);
 
-    // Both groups fit on their first page without paging controls.
+    // The phone learns today's skip only when it receives it at home.
     await click("#phone", "#unlock");
+    await beforeDecision();
     await choose("#connection", "home");
-    await click("#sync", "#settings");
+    await click("#sync");
+    assert.match(await text("#signal"), /Green/);
+    assert.deepEqual(await rows("#comparisons"), []);
+
+    // An incoming answer must not interrupt an open manual check.
+    await click("#next", "#unlock", shortBreak);
+    await checkSaveConfirmation();
+    await click("#check", "#answer-green", "#sync", "#desktop", "#unlock");
+    await beforeDecision();
+    await click("#check", "#sync");
+    await beforeDecision();
+    assert.ok(await visible("#answer-yellow"));
+    await click("#skip");
+    assert.match(await text("#signal"), /Green/);
+    assert.equal((await rows("#comparisons")).length, 1);
+
+    // Without an open check, receiving today's answer reveals the result immediately.
+    await click("#next", "#unlock", "#check", "#answer-yellow", "#sync", "#phone", "#unlock");
+    await beforeDecision();
+    await click("#sync");
+    assert.match(await text("#signal"), /Unknown/);
+    assert.match(await text("#comparisons"), /Yellow/);
+
+    // Both groups fit on their first page without paging controls.
+    await click("#settings");
     await choose("#prompt", "phone");
     await click("#setup", "#sync", "#next");
     await choose("#connection", "away");

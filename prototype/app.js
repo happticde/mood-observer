@@ -34,6 +34,7 @@ function view(id) {
 function lock(device) {
   app.device = device;
   view("lock");
+  byId("reflection").replaceChildren();
   byId("status").textContent = "";
   byId("locked-day").textContent = date();
   byId("locked-title").textContent = title(device) + " locked";
@@ -100,21 +101,20 @@ function badge(color) {
 }
 
 function checkIn() {
+  const skip = '<button class="plain" id="skip">Skip for today</button>';
   if (app.asking) {
     return `<p class="eyebrow">Optional check-in</p>
       <h2 id="question" tabindex="-1">How does today feel?</h2>
       <div class="answers">${["green", "yellow", "red"].map(c =>
         `<button id="answer-${c}">${badge(c)}</button>`).join("")}</div>
-      <button class="plain" id="skip">Skip today</button>`;
+      ${skip}`;
   }
   const check = '<button id="check">Check in</button>';
   const result = app.result;
   if (!result) {
-    const chosen = app.settings.prompt === app.device && !app.comparisons.length;
     return `<h2>Daily check-in</h2>
-      <p>${app.comparisons.length ? "A saved comparison is available." : "Your first impression is optional."}</p>
-      <div class="actions">${check}${chosen ? '<button id="skip">Skip today</button>'
-        : '<button id="show">Show today’s result</button>'}</div>`;
+      <p>Your result stays hidden until you check in or skip for today.</p>
+      <div class="actions">${check}${skip}</div>`;
   }
   return `<div id="signal" tabindex="-1">
     <p class="eyebrow">Today’s signal${result.provisional ? " · Provisional" : ""}</p>
@@ -174,9 +174,9 @@ byId("reflection").onclick = event => {
   if (id === "check") {
     app.startCheck();
     render("", "question");
-  } else if (id === "skip" || id === "show") {
-    app.reveal();
-    render(id === "skip" ? "Skipped for today." : "", "signal");
+  } else if (id === "skip") {
+    app.skip();
+    render("Skipped for today.", "signal");
   } else if (id?.startsWith("answer-")) {
     app.answer(id.slice(7));
     render("Check-in saved here · Pending sync", "signal");

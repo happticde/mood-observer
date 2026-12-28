@@ -93,3 +93,13 @@ uses half a second followed by release and a shared recording preference.
 It puts the most recently starred indicator first in each group. Check the
 [one-tap acceptance criterion](https://github.com/happticde/mood-observer/issues/67)
 with single tap enabled. The integrated check remains open.
+
+### When to show the daily signal
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-049 | Show or announce today's result only after the user submits a personal impression or explicitly skips the check for that account day. Apply this on every device, even with automatic prompts off. Recording, reopening and disabling prompts leave the choice open. | Protect the user's first impression while keeping the check voluntary. |
+
+This clarifies D-024, D-044 and D-046. In the [A2 example](user-journeys.md#choose-where-to-offer-the-self-check),
+a device can use the same day's decision once it receives it at home.
+An open manual check still waits for the user's own action.

@@ -66,7 +66,8 @@ user found a favorite.
 1. On the chosen device, the first opening of the day offers a self-check
    after unlock. The user can record a red indicator and several green ones.
    The signal stays hidden in the interface, save confirmations and screen
-   reader announcements.
+   reader announcements. Reopen offline without answering. The user can
+   still answer or explicitly skip. Neither happens automatically.
 2. They choose green as their impression. The app shows both perspectives
    and names the indicator that makes the result red. Reopening on the same
    device that day preserves the comparison without asking again.
@@ -77,7 +78,8 @@ user found a favorite.
    self-assessment appears in their history.
 5. Repeat with no entries yet. Answering reveals an unknown result. A later
    break changes the live signal to green. The earlier comparison still
-   shows unknown. With the prompt disabled, recording remains one tap.
+   shows unknown. On the next day, disable automatic prompts. Recording
+   remains one tap. The result still waits for an answer or explicit skip.
 
 Ask whether the difference prompted useful reflection. Never optimize for
 the number of red results or disagreements. Covers F-003 and F-015.
@@ -86,13 +88,16 @@ the number of red results or disagreements. Covers F-003 and F-015.
 
 1. Choose the desktop for automatic prompts. Sync both devices at home.
    Disconnect the phone before opening the desktop app the next morning.
-2. Answer the desktop prompt. Open the phone away from home. Even without
-   the answer, it shows no automatic prompt. Recording remains one tap away.
+2. Answer the desktop prompt. Open the phone away from home. It shows
+   neither an automatic prompt nor a result. The phone offers a manual
+   check or an explicit skip. Recording remains one tap away.
 3. Return home and sync twice. The desktop comparison appears once on
    the authorized phone. Reopening either device leaves the comparison intact.
-4. On another day, start the self-check manually on the offline phone before
-   viewing the signal. Skip it. No impression is invented. Repeat with an
-   answer. Sync and verify that the impression never changes the calculation.
+4. On another day, explicitly skip on the offline phone. No impression is
+   invented. The desktop can show the result once it receives today's skip.
+   Repeat with a manual check open as a decision arrives. The check stays
+   open and the result hidden until the user answers or skips. Verify that
+   the impression never changes the calculation.
 5. Choose the phone instead and sync both devices. On the next account day
    only the phone prompts. Neither device gains new access to history.
    Disabling the prompt stops automatic offers on both after sync.

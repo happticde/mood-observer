@@ -56,13 +56,13 @@ real timing, device access or recovery.
 
 ### Decisions to test before implementation
 
-These three questions remain open for the owner to try in the prototype.
+The owner chose [when to show the daily signal](../product/product-decisions.md#when-to-show-the-daily-signal)
+in A2. Repeat that interaction on both layouts, including confirmations,
+screen reader announcements, reopening and a new account day. Never
+prefill today's impression from yesterday.
 
-- **When and how should the daily signal appear?** Try waiting for an
-  answer or skip on the chosen device and offering separate “Check in”
-  and “Show today's result” actions elsewhere. Check confirmations and
-  screen reader announcements. Reopen before answering, after skipping
-  and on the next account day. Never prefill today's impression from yesterday.
+Two questions remain open for the owner to try in the prototype.
+
 - **How should a pending device change appear while the old device is
   offline?** Try switching devices before both can sync. Keep manual
   checks and recording available throughout.

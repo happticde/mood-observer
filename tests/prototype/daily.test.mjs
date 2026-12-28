@@ -47,6 +47,100 @@ test("capture before answering, reopen offline, retry at home and undo just the 
   assert.equal(app.result, null);
 });
 
+for (const choice of ["answer", "skip"]) {
+  test(`only today's explicit ${choice} reveals the result, including after sync with prompts off`, () => {
+    const app = morning("off");
+    app.record("red");
+    app.open("phone");
+    app.connect("home");
+    app.sync();
+    assert.equal(app.result, null);
+    app.open("desktop");
+    app.sync();
+    assert.equal(app.result, null);
+    assert.equal(app.asking, false);
+    app.connect("offline");
+    if (choice === "answer") {
+      app.startCheck();
+      app.answer("green");
+    } else {
+      app.skip();
+      app.skip();
+    }
+    assert.equal(app.result.color, "red");
+    assert.equal(app.pending.length, 1);
+    assert.equal(app.pending[0].kind, choice);
+    app.open("phone");
+    app.sync();
+    assert.equal(app.result, null);
+    app.open("desktop");
+    assert.equal(app.result.color, "red");
+    app.connect("home");
+    app.sync();
+    app.open("phone");
+    assert.equal(app.result, null);
+    app.sync();
+    app.sync();
+    assert.equal(app.result.color, "red");
+    assert.equal(app.comparisons.length, choice === "answer" ? 1 : 0);
+    assert.equal(app.entries.length, 1);
+    app.nextDay();
+    for (const device of ["phone", "desktop"]) {
+      app.open(device);
+      app.sync();
+      assert.equal(app.result, null);
+      assert.deepEqual(app.comparisons, []);
+    }
+  });
+}
+
+test("an empty answer, disabling the prompt and yesterday's late skip cannot reveal today's signal", () => {
+  const app = morning();
+  app.skip();
+  app.nextDay();
+  app.open("desktop");
+  app.record("red");
+  app.sync();
+  app.open("phone");
+  assert.ok(app.asking);
+  app.answer("");
+  assert.ok(app.asking);
+  assert.deepEqual(app.comparisons, []);
+  app.configure({ ...app.settings, prompt: "off" });
+  assert.equal(app.asking, false);
+  assert.equal(app.result, null);
+  app.connect("home");
+  app.sync();
+  assert.equal(app.result, null);
+  app.open("desktop");
+  app.sync();
+  assert.equal(app.result, null);
+  app.skip();
+  assert.equal(app.result.color, "red");
+});
+
+test("a skip reaches the prompt device without interrupting a manual check or inventing an answer", () => {
+  const app = morning("desktop");
+  app.skip();
+  app.connect("home");
+  app.sync();
+  app.open("desktop");
+  assert.ok(app.asking);
+  assert.equal(app.result, null);
+  app.sync();
+  assert.equal(app.asking, false);
+  assert.equal(app.result.color, "unknown");
+  assert.deepEqual(app.comparisons, []);
+  app.startCheck();
+  app.sync();
+  assert.ok(app.asking);
+  assert.equal(app.result, null);
+  app.answer("yellow");
+  assert.equal(app.comparisons.length, 1);
+  assert.equal(app.comparisons[0].impression, "yellow");
+  assert.equal(app.result.color, "unknown");
+});
+
 test("comparison survives correction, reopening, skip and a blank new day", () => {
   const app = morning();
   const red = app.record("red");
@@ -68,7 +162,7 @@ test("comparison survives correction, reopening, skip and a blank new day", () =
   assert.equal(app.result, null);
   app.record("red");
   app.record("break");
-  app.reveal();
+  app.skip();
   app.open("phone");
   assert.equal(app.asking, false);
   assert.equal(app.result.color, "red");
@@ -161,7 +255,7 @@ test("a daily selection toggles without reinterpreting earlier repeats", () => {
   const original = app.record("break");
   app.configure({ ...app.settings, mode: "daily", color: "red" });
   app.record("break");
-  app.reveal();
+  app.skip();
   assert.equal(app.result.color, "red");
   app.record("break");
   assert.deepEqual(app.entries, [original]);
@@ -249,7 +343,7 @@ test("ten choices preserve independent daily selections through offline retry an
   app.record("break");
   app.record("break");
   assert.deepEqual(app.entries.map(e => e.key), ["break", "lunch"]);
-  app.reveal();
+  app.skip();
   assert.equal(app.result.color, "green");
 });
 

@@ -12,7 +12,7 @@ class DailyExample {
     this.home.set(id, { id, day: 0, device: "desktop", kind: "settings", settings });
     for (const name of ["desktop", "phone"]) {
       this.devices[name] = {
-        connection: "home", signedIn: true, log: new Map(this.home), revealed: new Set(),
+        connection: "home", signedIn: true, log: new Map(this.home),
         opened: null, acknowledged: settings.prompt, peerPrompt: settings.prompt,
       };
     }
@@ -54,6 +54,7 @@ class DailyExample {
   }
   get comparisons() { return this.today.filter(e => e.kind === "answer"); }
   get answeredHere() { return this.comparisons.some(c => c.device === this.device); }
+  get decidedToday() { return this.today.some(e => e.kind === "answer" || e.kind === "skip"); }
 
   get handover() {
     const peer = this.other === "phone" ? "Phone" : "Desktop";
@@ -70,8 +71,7 @@ class DailyExample {
   open(device) {
     this.device = device;
     this.manual = false;
-    this.asking = this.local.opened !== this.day && this.settings.prompt === device
-      && !this.local.revealed.has(this.day) && !this.comparisons.length;
+    this.asking = this.local.opened !== this.day && this.settings.prompt === device && !this.decidedToday;
     this.local.opened = this.day;
   }
 
@@ -94,7 +94,7 @@ class DailyExample {
     // Learn the other device's last acknowledged choice only through a home sync.
     this.local.peerPrompt = this.devices[this.other].acknowledged;
     this.local.acknowledged = this.settings.prompt;
-    if (!this.manual && (this.settings.prompt !== this.device || this.comparisons.length)) this.asking = false;
+    if (!this.manual && (this.settings.prompt !== this.device || this.decidedToday)) this.asking = false;
     return true;
   }
 
@@ -159,19 +159,24 @@ class DailyExample {
     this.asking = true;
   }
 
-  reveal() {
+  skip() {
+    if (!this.decidedToday) this.add("skip", {});
     this.asking = false;
-    this.local.revealed.add(this.day);
+    this.manual = false;
   }
 
   answer(impression) {
-    if (!this.asking || this.answeredHere) return;
-    this.reveal();
-    this.add("answer", { impression, result: this.result });
+    if (!this.asking || this.answeredHere || !["green", "yellow", "red"].includes(impression)) return;
+    this.add("answer", { impression, result: this.#calculateSignal() });
+    this.asking = false;
+    this.manual = false;
   }
 
   get result() {
-    if (this.asking || !this.local.revealed.has(this.day)) return null;
+    return this.asking || !this.decidedToday ? null : this.#calculateSignal();
+  }
+
+  #calculateSignal() {
     const entries = this.entries;
     const color = ["red", "yellow", "green"].find(c => entries.some(e => e.color === c)) ?? "unknown";
     const names = [...new Set(entries.filter(e => e.color === color).map(e => e.label))].join(" and ");
