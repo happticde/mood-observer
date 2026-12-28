@@ -1,7 +1,7 @@
 "use strict";
 
 // Two independently paged groups. Editing stars never calls the recording action.
-function makePicker(root, record) {
+function makePicker(root, record, toggleFavorite) {
   const edit = root.querySelector("#edit-favorites");
   const hint = root.querySelector(".hint");
   const pages = { repeat: 0, daily: 0 };
@@ -79,11 +79,8 @@ function makePicker(root, record) {
 
   function activate(button) {
     const key = button.dataset.key;
-    if (!editing) return record(key);
-    const favorites = state.favorites;
-    if (favorites.includes(key)) favorites.splice(favorites.indexOf(key), 1);
-    else favorites.unshift(key);
-    draw(); // Leave the buttons in place until editing ends.
+    if (editing) toggleFavorite(key);
+    else record(key);
   }
 
   edit.onclick = () => {
@@ -158,11 +155,12 @@ function makePicker(root, record) {
     cancel,
     update(next, reset) {
       cancel();
+      const changed = !state || state.favorites.length !== next.favorites.length ||
+        next.favorites.some((key, index) => key !== state.favorites[index]);
       state = next;
-      if (!order || reset) {
-        editing = false;
-        rank();
-      }
+      if (reset) editing = false;
+      // Apply incoming favorites immediately, but never move buttons mid-edit.
+      if (!editing && (reset || changed)) rank();
       draw();
     },
   };

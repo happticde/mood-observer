@@ -220,14 +220,20 @@ try {
     assert.deepEqual(await indicators("#repeat", 6), first);
     assert.deepEqual(await indicators("#daily", 4), daily);
     assert.deepEqual(await rows("#entries"), saved);
+    assert.match(await text("#queue"), /^1 pending\b/);
     await click("#edit-favorites");
     const favorite = "#repeat .indicator[aria-pressed=false]";
     const key = await evaluate(`${element(favorite)}.dataset.key`);
+    const eventButton = `#repeat [data-key="${key}"]`;
     await click(favorite);
-    assert.ok(await visible(`#repeat [data-key="${key}"][aria-pressed=true]`));
+    assert.ok(await visible(eventButton + "[aria-pressed=true]"));
+    assert.deepEqual(await indicators("#repeat", 6), first);
     await click("#edit-favorites");
-    assert.equal((await indicators("#repeat", 6))[0], key);
+    const starred = await indicators("#repeat", 6);
+    assert.equal(starred[0], key);
+    assert.match(await text("#queue"), /^2 pending\b/);
     assert.deepEqual(await rows("#entries"), saved);
+    assert.ok(!await visible("#signal"));
 
     await click("#settings");
     assert.equal(await activation(), "hold");
@@ -296,23 +302,59 @@ try {
     await click("#desktop", "#unlock");
     await checkWidth(1280);
     assert.deepEqual(await indicators("#repeat", 6), first);
+    assert.ok(!await visible(eventButton + " .star"));
     await pressEnter(shortBreak, true);
     await entries(1, /Pending/);
     await gesture("break", "short");
     assert.doesNotMatch(await text("#status"), /saved/i);
     await entries(1, /Pending/);
 
-    // The activation setting reaches the other device only through home sync.
+    // Both preferences reach the desktop only after each device syncs.
     await click("#phone", "#unlock", "#settings");
     await choose("#activation", "tap");
     await click("#setup");
     await choose("#connection", "home");
-    await click("#sync", "#desktop", "#unlock", "#settings");
+    await click("#sync", "#sync", "#desktop", "#unlock");
+    assert.deepEqual(await indicators("#repeat", 6), first);
+    assert.ok(!await visible(eventButton + " .star"));
+    await click("#settings");
     assert.equal(await activation(), "hold");
-    await click("#cancel", "#sync", "#settings");
+    await click("#cancel", "#sync");
+    assert.deepEqual(await indicators("#repeat", 6), starred);
+    assert.ok(await visible(eventButton + " .star"));
+    assert.ok(!await visible("#signal"));
+    await click("#settings");
     assert.equal(await activation(), "tap");
     await click("#cancel");
+    await entries(2, /Confirmed/);
     const synced = await rows("#entries");
+
+    // Remove the event star and promote a daily attribute on desktop.
+    await click("#edit-favorites", eventButton);
+    const attribute = "#daily .indicator[aria-pressed=false]";
+    const promoted = await evaluate(`${element(attribute)}.dataset.key`);
+    await click(attribute);
+    assert.deepEqual(await indicators("#repeat", 6), starred);
+    assert.deepEqual(await indicators("#daily", 4), daily);
+    await click("#edit-favorites");
+    const reordered = await indicators("#daily", 4);
+    assert.equal(reordered[0], promoted);
+    assert.deepEqual(await indicators("#repeat", 6), first);
+    assert.deepEqual(await rows("#entries"), synced);
+    assert.ok(!await visible("#signal"));
+    await click("#sync", "#sync", "#phone", "#unlock");
+    assert.deepEqual(await indicators("#repeat", 6), starred);
+    assert.deepEqual(await indicators("#daily", 4), daily);
+    await click("#sync");
+    assert.deepEqual(await indicators("#repeat", 6), first);
+    assert.deepEqual(await indicators("#daily", 4), reordered);
+    await click("#sync", "#reopen", "#unlock");
+    assert.ok(!await visible(eventButton + " .star"));
+    assert.ok(await visible(`#daily [data-key="${promoted}"] .star`));
+    assert.deepEqual(await indicators("#daily", 4), reordered);
+    assert.deepEqual(await rows("#entries"), synced);
+    assert.ok(!await visible("#signal"));
+    await click("#desktop", "#unlock");
     await gesture("break", "short");
     assert.equal((await rows("#entries")).length, synced.length + 1);
 

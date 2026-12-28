@@ -50,6 +50,13 @@ on both layouts for F-001 and F-002.
    Changing the preference leaves all earlier observations intact.
 5. Move a different event into daily attributes. Browse the fifth attribute
    by swipe or arrow. The event group stays in place. No entry changes.
+6. While the phone is away, star an event on it. On the desktop, star
+   a daily attribute. Each device still shows only its own changes.
+   At home, sync the phone, desktop and phone again. Both favorites now
+   appear first in their groups on both devices.
+7. Remove the event star on the desktop. Sync both devices twice and
+   reopen. The daily star remains. The observations and unanswered
+   self-check are unchanged.
 
 Ask whether holding prevented unintended entries and how easily the
 user found a favorite.

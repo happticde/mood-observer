@@ -8,8 +8,10 @@ const form = document.querySelector("form");
 let app;
 const settingKeys = ["color", "mode", "prompt", "activation"];
 const panel = document.querySelector(".picker");
-const picker = makePicker(panel, capture);
-const favorites = { phone: ["break", "lunch"], desktop: ["break", "lunch"] };
+const picker = makePicker(panel, capture, key => {
+  app.toggleFavorite(key);
+  render("Favorites updated here · Pending sync");
+});
 panel.addEventListener("pointerdown", () => { byId("status").textContent = ""; });
 
 function date() {
@@ -140,7 +142,7 @@ function render(message = "", focus) {
   byId("date").textContent = date();
   picker.update({
     indicators: app.indicators, entries: app.entries,
-    favorites: favorites[app.device], hold: app.settings.activation === "hold",
+    favorites: app.favorites, hold: app.settings.activation === "hold",
   }, focus === "picker");
 
   // All markup uses only fixed sample labels, simulated times and predefined choices.

@@ -282,3 +282,70 @@ test("hold is the default and tap follows the simulated account only after sync"
   assert.equal(app.settings.activation, "hold");
   assert.deepEqual(app.entries, [pending]);
 });
+
+test("favorites travel both ways at home without adding observations or revealing a signal", () => {
+  const app = morning();
+  const entry = app.record("break");
+  app.toggleFavorite("walk");
+  assert.ok(app.asking);
+  assert.equal(app.result, null);
+  assert.equal(app.sync(), false);
+  app.open("phone");
+  assert.deepEqual(app.favorites, ["walk", "break", "lunch"]);
+  assert.deepEqual(app.entries, [entry]);
+  assert.equal(app.pending.length, 2);
+  app.open("desktop");
+  app.sync();
+  assert.deepEqual(app.favorites, ["break", "lunch"]);
+  app.open("phone");
+  app.connect("home");
+  app.sync();
+  app.open("desktop");
+  assert.deepEqual(app.favorites, ["break", "lunch"]);
+  app.sync();
+  assert.deepEqual(app.favorites, ["walk", "break", "lunch"]);
+  app.toggleFavorite("walk");
+  app.toggleFavorite("sleep");
+  app.sync();
+  app.sync();
+  app.open("phone");
+  app.sync();
+  assert.deepEqual(app.entries, [entry]);
+  assert.equal(app.result, null);
+  assert.deepEqual(app.pending, []);
+  app.nextDay();
+  for (const device of ["phone", "desktop"]) {
+    app.open(device);
+    assert.deepEqual(app.favorites, ["sleep", "break", "lunch"]);
+    assert.deepEqual(app.entries, []);
+  }
+});
+
+test("offline star changes merge per indicator in either sync order", () => {
+  for (const first of ["phone", "desktop"]) {
+    const app = morning();
+    app.toggleFavorite("break");
+    app.toggleFavorite("walk");
+    app.toggleFavorite("sleep");
+    app.open("desktop");
+    app.connect("offline");
+    app.toggleFavorite("lunch");
+    app.toggleFavorite("walk");
+    app.toggleFavorite("stretch");
+    app.configure({ ...app.settings, activation: "tap" });
+    const second = first === "phone" ? "desktop" : "phone";
+    app.open(first);
+    app.connect("home");
+    app.sync();
+    for (const device of [second, first, second]) {
+      app.open(device);
+      app.connect("home");
+      app.sync();
+      assert.deepEqual(app.favorites, ["stretch", "walk", "sleep"]);
+      assert.equal(app.settings.activation, "tap");
+      assert.deepEqual(app.entries, []);
+      assert.deepEqual(app.comparisons, []);
+      assert.deepEqual(app.pending, []);
+    }
+  }
+});

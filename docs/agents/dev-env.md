@@ -70,8 +70,11 @@ devices at home. Later syncs involve only the selected device. Away
 simulates internet access without a route home. Offline has no network.
 
 The [ten-indicator example](../product/user-journeys.md#find-a-favorite-among-ten-indicators)
-starts with six events and four daily attributes. Mark favorites separately
-on each device. To try paging, change Short break to a daily attribute.
+starts with six events and four daily attributes. Each star change joins
+the selected device's pending edits. **Done** reorders the buttons.
+Sync both devices at home to share changes. The example applies each
+indicator's last choice in simulated action order, regardless of which
+device uploads first. To try paging, change Short break to a daily attribute.
 Only the overflowing group gains arrows and a second page to swipe to.
 
 By default, hold an indicator for half a second and release to record.

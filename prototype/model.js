@@ -29,6 +29,17 @@ class DailyExample {
     }
     return settings;
   }
+  get favorites() {
+    // Replay explicit choices per indicator in the simulation's action order.
+    // Syncing an older device must not replace the other device's whole list.
+    let keys = ["break", "lunch"];
+    for (const edit of this.edits) {
+      if (edit.kind !== "favorite") continue;
+      keys = keys.filter(key => key !== edit.key);
+      if (edit.starred) keys.unshift(edit.key);
+    }
+    return keys;
+  }
   get pending() { return this.edits.filter(edit => !this.home.has(edit.id)); }
   get today() { return this.edits.filter(edit => edit.day === this.day); }
   get active() {
@@ -121,6 +132,10 @@ class DailyExample {
       { key: "extra", label: "Overtime", color: "yellow", mode: "daily" },
       { key: "head", label: "Headache", color: "red", mode: "daily" },
     ];
+  }
+
+  toggleFavorite(key) {
+    this.add("favorite", { key, starred: !this.favorites.includes(key) });
   }
 
   record(key) {

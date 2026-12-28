@@ -86,10 +86,10 @@ Record later changes with their evidence and identify which decisions they repla
 
 | ID | Direction | Reason |
 | --- | --- | --- |
-| D-048 | Group indicators under “Events” (“Ereignisse”) and “Daily attributes” (“Tagesmerkmale”). Start with six event slots and four daily slots. Put favorites first and let each group page independently by swipe or button when it overflows. Default to holding an indicator to record it. Offer a personal setting for a single tap or click. | Keep familiar choices close, distinguish repeated events from daily toggles and prevent accidental entries while browsing. |
+| D-048 | Group indicators under “Events” (“Ereignisse”) and “Daily attributes” (“Tagesmerkmale”). Start with six event slots and four daily slots. Put favorites first and sync them between authorized devices at home. Let each group page independently by swipe or button when it overflows. Default to holding an indicator to record it. Offer a personal setting for a single tap or click. | Keep familiar choices in the same place across devices, distinguish repeated events from daily toggles and prevent accidental entries while browsing. |
 
 The [A2 example](user-journeys.md#find-a-favorite-among-ten-indicators)
-uses half a second followed by release, a shared recording preference and
-device-specific favorites. These details still need a trial. Check the
+uses half a second followed by release and a shared recording preference.
+It puts the most recently starred indicator first in each group. Check the
 [one-tap acceptance criterion](https://github.com/happticde/mood-observer/issues/67)
 with single tap enabled. The integrated check remains open.
