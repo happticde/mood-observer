@@ -111,8 +111,9 @@ check the question and notice immediately after saving. Sync the desktop,
 phone and desktop in that order. The last sync confirms receipt and clears
 the notice on the desktop.
 
-Verify actual speech separately with a screen reader. The example cannot
-establish real device access, storage durability, encryption, delivery,
+The automated check covers announcement text for A2. The pilot plan
+assigns manual screen reader checks to the [integrated interface](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
+The example cannot establish real device access, storage durability, encryption, delivery,
 recovery or capture speed. Track the owner's feedback in
 [A2 #69](https://github.com/happticde/mood-observer/issues/69).
 
