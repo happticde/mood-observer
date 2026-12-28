@@ -45,7 +45,6 @@ export function observer({ origin, api, instance, signal }, name, evaluate) {
   return async (status, retry) => {
     // The marker and resource timing count belong to this document only.
     // A previous success or a second tab's request cannot satisfy a retry.
-    if (name === "Android emulator" && count === 3) await evaluate('document.querySelector("#retry").disabled = true');
     const started = retry ? await evaluate(`(() => {
       if (!window.homeCheck ||
           performance.getEntriesByName("${api}/instance", "resource").length !== ${count}) return;

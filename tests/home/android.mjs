@@ -96,9 +96,8 @@ async function openChrome(command, debug) {
 
 // Chrome can advertise the target URL before the new document commits.
 export async function waitForPage(evaluate, url) {
-  const ready = new URL(url).pathname === "/" ? '!!document.getElementById("status")' : 'document.title === "Fixture"';
   for (let i = 0; i < 150; ++i) {
-    if (await evaluate(`location.href === "${url}" && document.readyState === "complete" && ${ready}`)) return;
+    if (await evaluate(`location.href === "${url}" && document.readyState === "complete"`)) return;
     await delay(100);
   }
   throw Error("Android did not load the expected test document");
@@ -136,18 +135,21 @@ export async function withPhone({ origin, api, signal }, mode, transport, run) {
       await withTab(debug, cold ? root : blank, async socket => {
         const client = androidPage(socket);
         const { evaluate, page } = client;
-        if (!cold) {
-          await waitForPage(evaluate, blank);
-          assert.ok(await evaluate(empty), "Expected an unused Android test origin");
-          ownsData = true;
-          const result = await page("Page.navigate", { url: root });
-          if (result.errorText) throw Error("Android navigation failed");
-        }
+        let keepForRestart = false;
         try {
+          if (!cold) {
+            await waitForPage(evaluate, blank);
+            assert.ok(await evaluate('document.title === "Fixture"'), "Missing Android setup page");
+            assert.ok(await evaluate(empty), "Expected an unused Android test origin");
+            ownsData = true;
+            const result = await page("Page.navigate", { url: root });
+            if (result.errorText) throw Error("Android navigation failed");
+          }
           await waitForPage(evaluate, root);
           await check(evaluate);
+          keepForRestart = !cold;
         } finally {
-          if (cold) await clear(client);
+          if (ownsData && !keepForRestart) await clear(client);
         }
       }, command);
     }
@@ -160,8 +162,11 @@ export async function withPhone({ origin, api, signal }, mode, transport, run) {
         await openChrome(command, debug);
         await withTab(debug, root, async socket => {
           const client = androidPage(socket);
-          await waitForPage(client.evaluate, root);
-          await clear(client);
+          try {
+            await waitForPage(client.evaluate, root);
+          } finally {
+            await clear(client);
+          }
         }, command);
       }
     }

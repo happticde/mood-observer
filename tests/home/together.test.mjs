@@ -88,6 +88,11 @@ test("a visible Android target can still have an earlier document", async () => 
     location: { href: pages.shift() }, document: { readyState: "complete", title: "Fixture" },
   }), url);
   assert.equal(pages.length, 0);
+  // Cleanup must work even when the home page failed to render its controls.
+  const fixtureRoot = new URL("/", url).href;
+  await waitForPage(expression => runInNewContext(expression, {
+    location: { href: fixtureRoot }, document: { readyState: "complete", getElementById: () => null },
+  }), fixtureRoot);
 });
 
 test("the documented command rejects missing or invalid targets before starting Docker", t => {
