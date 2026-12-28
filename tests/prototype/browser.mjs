@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { inBrowser } from "../interop/chrome.mjs";
+import { runPrototype } from "./startup.mjs";
 
-const profile = mkdtempSync(join(tmpdir(), "mood-prototype-"));
-try {
+await runPrototype(async profile => {
   const file = pathToFileURL("prototype/index.html");
   await inBrowser(profile, file.href + "?test", true, async (evaluate, _, page) => {
     const element = selector => `document.querySelector(${JSON.stringify(selector)})`;
@@ -507,7 +504,5 @@ try {
     await switchToDesktop();
     await checkWidth(1280);
   }, { requireWorker: false });
-} finally {
-  rmSync(profile, { recursive: true, force: true });
-}
+});
 console.log("Prototype browser checks passed at 1280, 360 and 320 CSS pixels.");
