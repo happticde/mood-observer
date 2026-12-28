@@ -1,7 +1,8 @@
 # Mood Observer product specification
 
 The product owner approved the Product Validation Gate on 2026-12-22.
-The first daily-use target is v0.2.0.
+The [owner's private daily use](product-decisions.md#private-use-and-development-practice)
+on desktop and Android is the first target for v0.2.0.
 
 ## Who this helps
 
@@ -52,8 +53,9 @@ home screen with the app closed. Use this baseline to evaluate mobile shortcuts.
 
 ## Boundaries
 
-- Aim for open-source, self-hosted use by individuals and groups. Keep users'
-  data separate. A hosted service and an independent local mode remain options.
+- Support open-source self-hosting and keep accounts separate. The owner
+  has no plans to run a commercial service or host other people's records.
+  An independent local mode remains an option.
 - Require end-to-end encryption from the first release. Operators must be
   unable to read personal content, including self-checks, actions, derived
   signals and shared observations. Calculate signals on authorized devices.

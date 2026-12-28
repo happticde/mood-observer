@@ -53,5 +53,15 @@ independently of [feature IDs](feature-catalog.md).
 | D-040 | Let a newly authorized device record with verified current configuration while [eligible history is pending](user-journeys.md#request-access-to-earlier-observations). Mark the result as provisional until known gaps close. Allow any capable authorized device or user-controlled recovery to supply missing keys. | Recording need not wait for the original writer. A late observation may change the result. |
 | D-041 | After [loss of all trusted device state](user-journeys.md#recover-after-losing-all-trusted-device-state), recover available history with the saved content key after reauthentication. Start future writes with just one fresh enrollment. Require fresh approval for every returning device. | An authentic but outdated device list may omit a revocation. Repeating enrollment protects future observations. |
 
+## Private use and development practice
+
+The owner clarified these priorities while planning v0.2.0. They refine
+D-001, D-009 and D-022. The existing privacy and recovery decisions still apply.
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-042 | Build for the owner's private daily use first. Keep self-hosting and support for separate accounts. Exclude commercial operation and hosting other people's data from the product goal. | Evaluate the product against the owner's routine and the effort of running it personally. |
+| D-043 | Learn the [Appsfactory AI Development Lifecycle](https://www.appsfactory.de/en/our-cases/aidlc-whitepaper) by applying it. Explain significant adaptations and make repeatable checks part of [continuous integration](../../AGENTS.md#continuous-integration) on GitHub. | The owner should be able to follow a decision from intent to verification and see which checks ran without having to request automation each time. |
+
 Review these decisions against the [success questions](product-spec.md).
 Record later changes with their evidence and identify which decisions they replace.

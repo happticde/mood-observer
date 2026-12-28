@@ -26,12 +26,33 @@ shared path changes, a check fails or the impact is unclear.
 | Related fixes have merged | Run their shared journey on a commit containing all the fixes. Vary order and failure points across the fixes. Link the combined result from each issue. |
 | Test tooling only | Exercise the changed runner or adapter, including failure, cleanup and process exit. Run the affected scenarios with real fixtures. For scheduling changes, start with the [runner tests](#diagnostic-runs). |
 | Documentation only | Check links, decisions, dependencies, task form and whitespace. Walk through changed instructions against the actual commands and project fields. |
-| Release candidate | Check [release prerequisites](../architecture/implementation-plan.md#release-prerequisites) before starting the [full acceptance run](../architecture/implementation-plan.md#final-acceptance). |
+| Release candidate | Check the current milestone's prerequisites and acceptance issue before the full run. See the [v0.1.0 plan](../architecture/implementation-plan.md#release-prerequisites) for the previous release. |
 
 For mixed changes, combine the relevant checks. Record the revision,
 commands, expected and actual outcomes, failures, skips and remaining
 risks in the issue. Distinguish a missing required check from a check
 outside the scope of this change.
+
+### Fast checks for continuous integration
+
+These are the local commands proposed for the [first workflow](../product/roadmap.md#proposed-v020-plan).
+Run from the root with Node.js 24.24.0, Python 3.9+ and the time zone data
+used by the [device models](#device-availability-experiment). Stop on the
+first failing command so a later success cannot hide the failure.
+
+```sh
+(
+  set -e
+  node --test tests/postgres/parallel-enrollment.test.mjs tests/postgres/sessions/*.test.mjs tests/release/*.test.mjs
+  for check in tests/devices/check_*.mjs; do node "$check"; done
+  for check in tests/devices/check_*.py; do python3 -B "$check"; done
+)
+```
+
+The scripts exercise client logic, models, test tooling and release decisions.
+They simulate external services and publication. Record hosted results
+against the tested commit. Track database, browser and physical Android
+evidence separately.
 
 ### End-to-end examples
 
