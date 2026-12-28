@@ -1,0 +1,72 @@
+"""Exercise setup and shutdown without Docker or real devices."""
+from contextlib import contextmanager, nullcontext, redirect_stderr
+from io import StringIO
+import signal
+import unittest
+from unittest.mock import Mock, patch
+
+import host
+
+
+class HostTests(unittest.TestCase):
+    def test_driver_loss_reports_unverified_android_cleanup_and_stops_service(self):
+        device, driver = Mock(), Mock()
+        errors = StringIO()
+
+        def disconnected(process, action, port):
+            action("start", "first")
+            action("android-open", "synthetic")
+            raise RuntimeError("Browser runner disconnected")
+
+        with patch.object(host, "address"), patch.object(host, "docker", return_value="fixture") as docker, \
+                patch.object(host.signal, "signal"), patch.object(host.subprocess, "run"), \
+                patch.object(host.phone, "connect", return_value=nullcontext(device)), \
+                patch.object(host, "start_driver", return_value=driver), \
+                patch.object(host.bridge, "serve", disconnected), redirect_stderr(errors):
+            with self.assertRaisesRegex(RuntimeError, "disconnected"):
+                host.run("db", "builder", "sdk", "android", "test")
+            self.assertIn("Android test tab and site data", errors.getvalue())
+            docker.assert_called_with("stop", "-t", "2", "fixture")
+            driver.wait.assert_called_once()
+
+    def test_interruption_during_setup_never_starts_either_browser(self):
+        for phase in ("connect", "driver"):
+            with self.subTest(phase=phase):
+                self.check_interrupt(phase)
+
+    def check_interrupt(self, phase):
+        device, driver = Mock(), Mock()
+        callbacks = {}
+
+        @contextmanager
+        def connect(*_):
+            if phase == "connect":
+                callbacks[signal.SIGTERM]()
+            try:
+                yield device
+            finally:
+                device.cleanup()
+
+        def start(*_):
+            if phase == "driver":
+                callbacks[signal.SIGTERM]()
+            return driver
+
+        with patch.object(host, "address"), patch.object(host, "docker"), \
+                patch.object(host.signal, "signal", callbacks.__setitem__), \
+                patch.object(host.subprocess, "run"), patch.object(host.phone, "connect", connect), \
+                patch.object(host, "start_driver", side_effect=start) as launch, \
+                patch.object(host.bridge, "serve") as serve:
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                host.run("db", "builder", "sdk", "android", "test")
+            serve.assert_not_called()
+            device.cleanup.assert_called_once()
+            if phase == "connect":
+                launch.assert_not_called()
+            else:
+                driver.terminate.assert_called_once()
+                driver.wait.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

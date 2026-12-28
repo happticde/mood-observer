@@ -3,7 +3,7 @@
 **[v0.2.0 pilot](../architecture/implementation-plan-v0.2.0.md).** Follow one
 break from offline capture to sync at home and an explained daily signal.
 The [milestone](https://github.com/happticde/mood-observer/milestone/2)
-tracks the [16 work packages](../architecture/implementation-plan-v0.2.0.md#work-packages),
+tracks the [17 work packages](../architecture/implementation-plan-v0.2.0.md#work-packages),
 [R1 acceptance](https://github.com/happticde/mood-observer/issues/67) and
 [R2 manual release preparation](https://github.com/happticde/mood-observer/issues/84).
 
@@ -21,11 +21,13 @@ for regression checks. [PR #89](https://github.com/happticde/mood-observer/pull/
 merged and passed its [push run](https://github.com/happticde/mood-observer/actions/runs/52312818851).
 Repeat both journeys for a separate [owner verdict on the integrated app](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
 
-**Home test instance · [A3 #70](https://github.com/happticde/mood-observer/issues/70).**
-Run the [automated checks](dev-env.md#home-test-instance) and follow the
-[draft runbook](home-runbook.md) on desktop and authorized physical Android.
-Verify both cold starts, rejection of a different instance and return to
-the original. Check the issue for missing evidence before starting B1.
+**Two-device regression · [A4 #91](https://github.com/happticde/mood-observer/issues/91).**
+[A3 passed after merge](https://github.com/happticde/mood-observer/issues/70#issuecomment-8165279551).
+Check the [same rehearsal](home-runbook.md#check-both-devices-together)
+with desktop Chrome and the emulator in GitHub Actions and with an
+[authorized physical phone locally](dev-env.md#desktop-and-android-together).
+Record the three results separately. Verify the A4 push run and repeat
+the phone check on the merged commit before [B1 #71](https://github.com/happticde/mood-observer/issues/71).
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)

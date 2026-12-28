@@ -52,7 +52,7 @@ test("a disconnected device preserves the scenario error as well as the failed c
 
 test("a failed first lookup closes only the new Android tab by its exact URL", async t => {
   const url = "http://127.0.0.1:2002/test";
-  const tabs = [{ type: "page", id: "other", url: url + "-other" }];
+  const tabs = [{ type: "page", id: "other", url }];
   const opened = (...args) => {
     assert.ok(args.includes(url));
     tabs.push({ type: "page", id: "own", url });
@@ -60,7 +60,7 @@ test("a failed first lookup closes only the new Android tab by its exact URL", a
   let first = true;
   t.mock.method(globalThis, "fetch", async address => {
     const path = new URL(address).pathname;
-    if (path === "/json/list" && first) {
+    if (path === "/json/list" && tabs.length === 2 && first) {
       first = false;
       throw Error("Lookup interrupted");
     }
@@ -68,5 +68,6 @@ test("a failed first lookup closes only the new Android tab by its exact URL", a
     return Response.json(tabs);
   });
   await assert.rejects(withTab("http://127.0.0.1:2001", url, assert.fail, opened), /Lookup interrupted/);
+  assert.equal(first, false);
   assert.deepEqual(tabs.map(tab => tab.id), ["other"]);
 });

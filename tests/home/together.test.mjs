@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { observer, rehearse } from "./together.mjs";
+import { waitForPage } from "./android.mjs";
+
+function rehearsal(fault) {
+  const steps = [];
+  const device = name => async (cold, run) => {
+    steps.push(name + (cold ? " reopen" : " open"));
+    try {
+      if (fault === "skip" && cold && name === "phone") return;
+      await run(async (status, retry) => {
+        steps.push(name + (retry ? " retry " : " ") + status);
+        if (fault === "timeout" && name === "phone" && retry) throw Error("timeout");
+      });
+    } finally {
+      steps.push(name + " close");
+    }
+  };
+  const controller = new AbortController();
+  const run = () => rehearse({
+    stop: () => steps.push("stop"),
+    replace: () => steps.push("replace"),
+    restore: () => steps.push("restore"),
+    signal: controller.signal,
+  }, device("desktop"), device("phone"), () => {
+    steps.push("quit");
+    if (fault === "interrupt") controller.abort();
+  });
+  return { steps, run };
+}
+
+test("both tabs confirm each phase before either advances", async () => {
+  const { run, steps } = rehearsal();
+  await run();
+  assert.deepEqual(steps, [
+    "desktop open", "phone open", "desktop Instance reachable", "phone Instance reachable",
+    "stop", "phone close", "desktop close", "quit", "desktop reopen", "phone reopen",
+    "desktop Service unavailable", "phone Service unavailable", "replace",
+    "desktop retry Unexpected instance", "phone retry Unexpected instance", "restore",
+    "desktop retry Instance reachable", "phone retry Instance reachable",
+    "desktop retry Instance reachable", "phone retry Instance reachable", "phone close", "desktop close",
+  ]);
+});
+
+test("a skipped visit, failed phase or interrupted restart never passes", async () => {
+  for (const fault of ["skip", "timeout", "interrupt"]) {
+    const { run, steps } = rehearsal(fault);
+    await assert.rejects(run);
+    assert.ok(!steps.includes("restore"));
+    assert.ok(steps.includes("phone close") && steps.includes("desktop close"));
+    if (fault === "interrupt") assert.ok(!steps.includes("desktop reopen"));
+  }
+});
+
+test("a background request cannot stand in for the final retry", async () => {
+  const fixture = { origin: "http://127.0.0.1:81", api: "http://127.0.0.1:82", instance: "test",
+    signal: new AbortController().signal };
+  const text = { status: "Instance reachable", preparation: "Ready to reopen offline",
+    service: fixture.api, instance: fixture.instance };
+  const requests = [{ startTime: 0, initiatorType: "fetch" }];
+  const browser = {
+    window: {}, location: { href: fixture.origin + "/" }, navigator: { serviceWorker: { controller: {} } },
+    document: { querySelector: () => ({ click() {} }), getElementById: id => ({
+      innerText: text[id], hasAttribute: () => true, checkVisibility: () => true,
+    }) },
+    performance: { now: () => 10, getEntriesByName: () => requests },
+  };
+  const check = observer(fixture, "Synthetic", expression => runInNewContext(expression, browser));
+  await check("Instance reachable");
+  requests.push({ startTime: 5, initiatorType: "fetch" });
+  await assert.rejects(check("Instance reachable", true), /before retry/);
+});
+
+test("a visible Android target can still have an earlier document", async () => {
+  const url = "http://127.0.0.1:81/fixture";
+  const pages = ["about:blank", url];
+  await waitForPage(expression => runInNewContext(expression, {
+    location: { href: pages.shift() }, document: { readyState: "complete", title: "Fixture" },
+  }), url);
+  assert.equal(pages.length, 0);
+  // Cleanup must work even when the home page failed to render its controls.
+  const fixtureRoot = new URL("/", url).href;
+  await waitForPage(expression => runInNewContext(expression, {
+    location: { href: fixtureRoot }, document: { readyState: "complete", getElementById: () => null },
+  }), fixtureRoot);
+});

@@ -5,25 +5,34 @@ Use synthetic data on an authorized isolated test system only.
 the client can reopen and recognize the same service under
 [D-042](../product/product-decisions.md#private-use-and-development-practice)
 and [D-045](../product/product-decisions.md#first-use-at-home-and-away).
+[A4 #91](https://github.com/happticde/mood-observer/issues/91) automates
+this check under [D-043](../product/product-decisions.md#private-use-and-development-practice).
 Keep both listeners on `127.0.0.1`. Do not expose the home network.
 
 ## Set up and start
 
-Follow the [prerequisites](dev-env.md#home-test-instance). Use a disposable
-desktop browser profile and a dedicated test profile on an authorized
-physical Android device. Connect only this phone by USB and authorize
-debugging for this test computer. Start the runner from the repository root.
+Run the [automated check](dev-env.md#desktop-and-android-together) with
+an authorized physical phone. Docker runs Node.js for the build and the
+test driver. Python controls the local browsers. The command handles
+setup, the [shared steps](#check-both-devices-together) and cleanup.
 
-```sh
-sh tests/postgres/check-isolation.sh 18 --home --manual
-```
-
-Keep the runner open. Each run creates fresh PostgreSQL databases. Setup
-reads the public identifier from `mood.registration_policy.instance_id`
+Each run creates fresh PostgreSQL databases. Setup reads the
+public identifier from `mood.registration_policy.instance_id`
 and supplies it to the stateless ASP.NET Core service at startup.
 The separate static publisher provides the client, expected identifier
 and service address. The browser caches the client and checks the live
 service response against that expectation.
+
+### Manual rehearsal
+
+For a guided check, use the [desktop prerequisites](dev-env.md#home-test-instance)
+including host Node.js, a disposable desktop profile and the
+[same phone setup](dev-env.md#desktop-and-android-together). Start the
+runner from the repository root and keep it open.
+
+```sh
+sh tests/postgres/check-isolation.sh 18 --home --manual
+```
 
 In another terminal, use Android Debug Bridge (`adb`) to forward **both**
 printed ports to the same numbers on the phone. Replace `PORT` with the
@@ -39,26 +48,32 @@ created for this run and restart with fresh ports.
 ## Check both devices together
 
 Wait for both devices at each step. Use regular tabs without installation.
+Only the manual rehearsal requires pressing Enter and removing rules by hand.
 
-1. Open the printed client root address on both devices. Check that the
+1. Open the same client root address on both devices. Check that the
    service address and expected identifier agree. Wait for **Instance
    reachable** and **Ready to reopen offline**.
 2. Press Enter in the runner to stop both hosts. Fully quit the desktop
    test browser and force stop Chrome in the dedicated Android test profile.
    Reopen the same root address in each original profile. Expect
-   **Service unavailable** and the unchanged expected identifier.
+   **Service unavailable**. The expected identifier, service address and
+   **Ready to reopen offline** must stay unchanged through every retry.
 3. Press Enter to start a different instance at the same service address.
-   Retry on both devices. Expect **Unexpected instance**. Keep the original
-   identifier and the same tabs.
-4. Press Enter to restore the original service. Retry twice on each device.
-   Expect **Instance reachable** for the original identifier each time.
+   Retry in both tabs. Each browser must make a fresh request and show
+   **Unexpected instance**.
+4. Press Enter to restore the original service. Retry twice in the same
+   tabs. Each retry must make a fresh request and show **Instance
+   reachable** for the original identifier on both devices.
 5. Press Enter to finish. On exit or interruption, remove each forwarding
    rule created above with `adb reverse --remove tcp:PORT`. Verify removal
    with `adb reverse --list`. Clear only this test site's data.
 
 Record the revision, browser, outcome at each step and cleanup separately
-for desktop and Android. A failed step or a missing device leaves that
-check open. Keep identifiers, traffic and device details out of reports.
+for desktop, emulator and physical Android in [A4 #91](https://github.com/happticde/mood-observer/issues/91).
+If cleanup fails, inspect `adb reverse --list` and `adb forward --list`
+locally. Remove only rules known to belong to this run. Leave any
+unverified step open. Keep identifiers, traffic and device details out
+of reports.
 
 USB and unencrypted loopback traffic simulate the home route. The public identifier can
 detect a mix-up. It provides no proof of server authenticity. This run

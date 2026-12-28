@@ -41,8 +41,10 @@ export async function withTab(debug, url, run, command = adb) {
     return response;
   };
   const targets = async () => (await request("list")).json();
-  const find = async () => (await targets()).find(item => item.type === "page" && item.url === url);
   await request("version");
+  const original = new Set((await targets()).map(item => item.id));
+  const find = async () => (await targets()).find(item =>
+    item.type === "page" && item.url === url && !original.has(item.id));
   await using cleanup = new AsyncDisposableStack();
   let tab;
   cleanup.defer(async () => {
@@ -55,20 +57,25 @@ export async function withTab(debug, url, run, command = adb) {
     }
     throw Error("Android test tab still open");
   });
-  command("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, "-p", "com.android.chrome");
+  await command("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, "-p", "com.android.chrome");
   for (let i = 0; i < 100 && !tab; ++i) {
     await delay(100);
     tab = await find();
   }
   assert.ok(tab, "Open Chrome on the unlocked Android test profile");
-  const socket = new WebSocket(debug.replace("http:", "ws:") + "/devtools/page/" + tab.id);
+  return await withPageSocket(debug, tab.id, run);
+}
+
+export async function withPageSocket(debug, id, run) {
+  using cleanup = new DisposableStack();
+  const socket = new WebSocket(debug.replace("http:", "ws:") + "/devtools/page/" + id);
   cleanup.defer(() => socket.close());
   await once(socket, "open", { signal: AbortSignal.timeout(15000) });
   return await run(socket);
 }
 
-async function visits(socket, origin, blank, observe, expected, run) {
-  let sequence = 0, count = 0;
+export function pageClient(socket, observe = () => {}) {
+  let sequence = 0;
   const pending = new Map();
   socket.addEventListener("message", ({ data }) => {
     const { id, result, error, method } = JSON.parse(data);
@@ -85,22 +92,28 @@ async function visits(socket, origin, blank, observe, expected, run) {
       pending.set(id, (error, result) => {
         clearTimeout(timer);
         pending.delete(id);
-        if (error) reject(Error("Android command failed: " + method));
+        if (error) reject(Error("Chrome command failed: " + method));
         else resolve(result);
       });
       socket.send(JSON.stringify({ id, method, params }));
     });
   }
-  const offline = value => page("Network.emulateNetworkConditions", {
-    offline: value, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
-  });
   async function evaluate(expression) {
     const { result, exceptionDetails } = await page("Runtime.evaluate", {
       expression, returnByValue: true, awaitPromise: true,
     });
-    if (exceptionDetails) throw Error("Android evaluation failed");
+    if (exceptionDetails) throw Error("Chrome evaluation failed");
     return result.value;
   }
+  return { page, evaluate };
+}
+
+async function visits(socket, origin, blank, observe, expected, run) {
+  let count = 0;
+  const { page, evaluate } = pageClient(socket, observe);
+  const offline = value => page("Network.emulateNetworkConditions", {
+    offline: value, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+  });
   // A page-scoped wake lock expires on every navigation. Never change device settings.
   const awake = () => evaluate('navigator.wakeLock.request("screen").then(lock => { window.awake = lock; })');
   async function navigate(url, ready) {
