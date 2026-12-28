@@ -81,3 +81,47 @@ These v0.2.0 choices clarify D-017, D-024, D-030, D-037 and D-042.
 
 Review these decisions against the [success questions](product-spec.md).
 Record later changes with their evidence and identify which decisions they replace.
+
+### A2 feedback on ten indicators
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-048 | Group indicators under “Events” (“Ereignisse”) and “Daily attributes” (“Tagesmerkmale”). Start with six event slots and four daily slots. Put favorites first and sync them between authorized devices at home. Let each group page independently by swipe or button when it overflows. Default to holding an indicator to record it. Offer a personal setting for a single tap or click. | Keep familiar choices in the same place across devices, distinguish repeated events from daily toggles and prevent accidental entries while browsing. |
+
+The [A2 example](user-journeys.md#find-a-favorite-among-ten-indicators)
+uses half a second followed by release and a shared recording preference.
+It puts the most recently starred indicator first in each group. Check the
+[one-tap acceptance criterion](https://github.com/happticde/mood-observer/issues/67)
+with single tap enabled. The integrated check remains open.
+
+### When to show the daily signal
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-049 | Show or announce today's result only after the user submits a personal impression or explicitly skips the check for that account day. Apply this on every device, even with automatic prompts off. Recording, reopening and disabling prompts leave the choice open. | Protect the user's first impression while keeping the check voluntary. |
+
+This clarifies D-024, D-044 and D-046. In the [A2 example](user-journeys.md#choose-where-to-offer-the-self-check),
+a device can use the same day's decision once it receives it at home.
+An open manual check still waits for the user's own action.
+
+### Switching the daily prompt
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-050 | When the user selects the current device for daily check-ins, activate it immediately. Offer today's question on save unless an answer or skip is already known. Warn that the previous device may still ask until it syncs. | The user can switch while the previous device is offline and understand why both devices might ask. |
+
+This clarifies D-044 and D-046. Keep [D-049](#when-to-show-the-daily-signal)
+in effect throughout the switch. In the [A2 example](user-journeys.md#switch-while-the-phone-is-offline)
+the new device clears its notice when it learns that the previous device
+has received the change.
+
+### Comparing independent impressions
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-051 | List today's impressions vertically, newest first by capture time. Show the time, device, personal impression and daily signal as seen at that moment together for each check-in. Keep the current signal separate. | Both impressions remain understandable when devices sync in a different order or later observations change the current signal. |
+
+Label the saved result “Result at check-in” and keep its
+[original explanation and provisional status](domain-model.md#daily-signal)
+with each comparison. Apply [D-049](#when-to-show-the-daily-signal) before
+showing the list.

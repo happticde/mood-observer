@@ -56,6 +56,67 @@ commit on pushes to `main`. Record the pull request head, the checked-out
 commit printed in the log and the [separate runs](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
 Track database, browser and physical Android evidence separately.
 
+### Daily prototype
+
+Open [prototype/index.html](../../prototype/index.html) directly in a
+desktop browser. Use the [A2 tasks](../architecture/implementation-plan-v0.2.0.md#first-product-check)
+with synthetic data. Let the owner try both layouts before discussing
+the [revised interactions](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation).
+No server, installation or credentials are needed.
+
+The simulation bar switches between two authorized devices in one tab.
+Reopen retains each device's in-memory copy. Next day advances the shared
+calendar. A real reload clears the whole example. Initial setup syncs both
+devices at home. Later syncs involve only the selected device. Away
+simulates internet access without a route home. Offline has no network.
+
+The [ten-indicator example](../product/user-journeys.md#find-a-favorite-among-ten-indicators)
+starts with six events and four daily attributes. Each star change joins
+the selected device's pending edits. **Done** reorders the buttons.
+Sync both devices at home to share changes. The example applies each
+indicator's last choice in simulated action order, regardless of which
+device uploads first. To try paging, change Short break to a daily attribute.
+Only the overflowing group gains arrows and a second page to swipe to.
+
+By default, hold an indicator for half a second and release to record.
+Keyboard activation stays untimed. For the one-tap check, choose **Tap or
+click once** under **Personal preferences** during setup or in **Settings**.
+The simulation shares this preference when both devices sync at home.
+
+Run the [model tests](../../tests/prototype/daily.test.mjs) in the fast
+suite. The workflow then runs the [browser check](../../tests/prototype/browser.mjs)
+with the runner's Google Chrome. Use Node.js 24 and the disposable profile
+created by the script. Set `CHROME_BIN` if Chrome is outside the default
+macOS location.
+
+```sh
+node --test tests/prototype/daily.test.mjs
+node tests/prototype/browser.mjs
+```
+
+Check pending and confirmed rows and the targeted correction. Verify that
+[two impressions](../product/user-journeys.md#compare-two-impressions-after-sync)
+appear one below the other in reverse capture order on both layouts.
+The example's shared clock assigns a sequence number to each action,
+including two recorded in the same minute. Answer before recording a
+break. “Result at check-in” stays unknown when the live result turns green.
+
+Check the names and contents of live regions in the accessibility tree
+for premature results, including labels that differ from the visible text.
+Verify that [today's answer or deliberate skip](../product/product-decisions.md#when-to-show-the-daily-signal)
+is required even on the other device or with prompts off. Sync today's
+decision at home and try again with a manual check in progress.
+For the [device switch](../product/user-journeys.md#switch-while-the-phone-is-offline),
+check the question and notice immediately after saving. Sync the desktop,
+phone and desktop in that order. The last sync confirms receipt and clears
+the notice on the desktop.
+
+The automated check covers announcement text for A2. The pilot plan
+assigns manual screen reader checks to the [integrated interface](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
+The example cannot establish real device access, storage durability, encryption, delivery,
+recovery or capture speed. Track the owner's feedback in
+[A2 #69](https://github.com/happticde/mood-observer/issues/69).
+
 ### End-to-end examples
 
 - **Recovery.** Record two breaks, lose device state and restore. Reopen

@@ -31,3 +31,7 @@ jobs:
           echo "$RUNNER_TEMP/node-v24.24.0-linux-x64/bin" >> "$GITHUB_PATH"
       - name: Check documentation and run the fast suite
         run: sh tests/ci/check-fast.sh
+      - name: Try the standalone daily prototype in Chrome
+        env:
+          CHROME_BIN: google-chrome
+        run: node tests/prototype/browser.mjs

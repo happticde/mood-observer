@@ -4,8 +4,9 @@ Use these synthetic scenarios to review the [feature catalog](feature-catalog.md
 The first two journeys represent independent ways to benefit from v0.2.0.
 For both, first save the [recovery document](../architecture/decisions/006-local-account-recovery.md#one-recovery-document)
 and enter the requested parts of both secrets. Verify them locally before
-recording the first personal observation. Routine entries keep their
-one-tap flow.
+recording the first personal observation. Try the default hold gesture first.
+For the one-tap steps below, enable single tap in personal preferences
+as described in [D-048](product-decisions.md#a2-feedback-on-ten-indicators).
 
 ## Take more breaks without waiting for a warning
 
@@ -31,12 +32,42 @@ more consistently, the evidence for behavior change remains inconclusive.
 Check F-001 and F-002 first. Repeat with the prompt visible when F-015
 is integrated. F-008 can come later.
 
+### Find a favorite among ten indicators
+
+Repeat the [A2 example](product-decisions.md#a2-feedback-on-ten-indicators)
+on both layouts for F-001 and F-002.
+
+1. With the optional check unanswered, find six events and four daily
+   attributes. Mark a less-used event as a favorite. It moves to the
+   front when editing ends. No observation appears.
+2. With the default setting, a quick touch, a swipe and an interrupted
+   hold leave the list unchanged. Hold and release the favorite twice.
+   Two separate events appear.
+3. Select two daily attributes. Deselect one and undo just the second
+   event. The other selection and first event remain. No confirmation
+   reveals the signal.
+4. Enable single tap. Reopen offline and record the favorite in one tap.
+   Changing the preference leaves all earlier observations intact.
+5. Move a different event into daily attributes. Browse the fifth attribute
+   by swipe or arrow. The event group stays in place. No entry changes.
+6. While the phone is away, star an event on it. On the desktop, star
+   a daily attribute. Each device still shows only its own changes.
+   At home, sync the phone, desktop and phone again. Both favorites now
+   appear first in their groups on both devices.
+7. Remove the event star on the desktop. Sync both devices twice and
+   reopen. The daily star remains. The observations and unanswered
+   self-check are unchanged.
+
+Ask whether holding prevented unintended entries and how easily the
+user found a favorite.
+
 ## Notice a difference before it becomes routine
 
 1. On the chosen device, the first opening of the day offers a self-check
    after unlock. The user can record a red indicator and several green ones.
    The signal stays hidden in the interface, save confirmations and screen
-   reader announcements.
+   reader announcements. Reopen offline without answering. The user can
+   still answer or explicitly skip. Neither happens automatically.
 2. They choose green as their impression. The app shows both perspectives
    and names the indicator that makes the result red. Reopening on the same
    device that day preserves the comparison without asking again.
@@ -47,28 +78,66 @@ is integrated. F-008 can come later.
    self-assessment appears in their history.
 5. Repeat with no entries yet. Answering reveals an unknown result. A later
    break changes the live signal to green. The earlier comparison still
-   shows unknown. With the prompt disabled, recording remains one tap.
+   shows unknown. On the next day, disable automatic prompts. Recording
+   remains one tap. The result still waits for an answer or explicit skip.
 
 Ask whether the difference prompted useful reflection. Never optimize for
 the number of red results or disagreements. Covers F-003 and F-015.
+
+### Compare two impressions after sync
+
+1. On the offline phone, record a green break and give a yellow impression.
+   The result at check-in is provisional green. Note the sample time.
+2. Before the phone syncs, record a red indicator on the desktop and give
+   a green impression. The result at check-in is red.
+3. Sync the desktop first and the phone last. Repeat sync on both devices.
+   The live signal is red. Both layouts show the later desktop check-in
+   above the earlier phone check-in. Each row keeps its original time,
+   device, impression, signal, explanation and provisional status.
+4. Undo the red entry and sync again. The live signal turns green.
+   Reopen either device. The two comparisons remain unchanged. Repeat
+   with the other sync order and check that a new day starts empty.
+
+Use [D-051](product-decisions.md#comparing-independent-impressions) for
+F-003 and F-015. Ask which result the user saw when they gave each impression.
 
 ## Choose where to offer the self-check
 
 1. Choose the desktop for automatic prompts. Sync both devices at home.
    Disconnect the phone before opening the desktop app the next morning.
-2. Answer the desktop prompt. Open the phone away from home. Even without
-   the answer, it shows no automatic prompt. Recording remains one tap away.
+2. Answer the desktop prompt. Open the phone away from home. It shows
+   neither an automatic prompt nor a result. The phone offers a manual
+   check or an explicit skip. Recording remains one tap away.
 3. Return home and sync twice. The desktop comparison appears once on
    the authorized phone. Reopening either device leaves the comparison intact.
-4. On another day, start the self-check manually on the offline phone before
-   viewing the signal. Skip it. No impression is invented. Repeat with an
-   answer. Sync and verify that the impression never changes the calculation.
+4. On another day, explicitly skip on the offline phone. No impression is
+   invented. The desktop can show the result once it receives today's skip.
+   Repeat with a manual check open as a decision arrives. The check stays
+   open and the result hidden until the user answers or skips. Verify that
+   the impression never changes the calculation.
 5. Choose the phone instead and sync both devices. On the next account day
    only the phone prompts. Neither device gains new access to history.
    Disabling the prompt stops automatic offers on both after sync.
 
 The choice affects only this account's prompt. It gives the selected device
 no authority over synchronization, recovery or approvals. Covers F-015.
+
+### Switch while the phone is offline
+
+1. Choose the phone for daily prompts and sync both devices. Take the phone
+   offline. On a new day, open the desktop before answering or skipping.
+2. Select the desktop and save. The question appears immediately with a
+   notice that the phone may still ask until it syncs. Record a break.
+   The question stays open and the daily signal stays hidden.
+3. Sync the desktop twice. The notice remains. Open the disconnected phone
+   for the first time that day. It can still ask under its previous setting.
+4. Sync the phone at home. It stops prompting automatically. Sync the desktop
+   again. The notice disappears. Only the desktop asks on the next day.
+5. Repeat with an answer or skip already known on the desktop. Switching
+   preserves today's decision. A manual check in progress stays available.
+
+Verify [D-050](product-decisions.md#switching-the-daily-prompt) in both
+directions, including a switch back before the previous sync is confirmed.
 
 ## Move to a new phone
 

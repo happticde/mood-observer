@@ -3,9 +3,10 @@
 **First full [AI Development Lifecycle (AIDLC) pilot](../product/product-decisions.md#first-full-aidlc-pilot).** Follow one break
 from [the owner's intent](../product/product-decisions.md#first-use-at-home-and-away)
 to a working change and back to the next product decision. The owner wants
-to record in one tap away from home, sync on return and reflect without
-pressure. Evaluate the usefulness of the app and the development process
-separately. The checks below are planned.
+to record a break away from home, sync on return and reflect without
+pressure. Test [one-tap capture](../product/product-decisions.md#a2-feedback-on-ten-indicators)
+with the preference enabled. Evaluate the usefulness of the app and the
+development process separately.
 
 We adapt the [Appsfactory whitepaper](https://www.appsfactory.de/en/our-cases/aidlc-whitepaper)
 to a private project. One person makes the decisions for product,
@@ -56,19 +57,24 @@ real timing, device access or recovery.
 
 ### Decisions to test before implementation
 
-These three questions remain open for the owner to try in the prototype.
+The owner chose [when to show the daily signal](../product/product-decisions.md#when-to-show-the-daily-signal)
+in A2. Repeat that interaction on both layouts, including confirmations,
+screen reader announcements, reopening and a new account day. Never
+prefill today's impression from yesterday.
 
-- **When and how should the daily signal appear?** Try waiting for an
-  answer or skip on the chosen device and offering separate “Check in”
-  and “Show today's result” actions elsewhere. Check confirmations and
-  screen reader announcements. Reopen before answering, after skipping
-  and on the next account day. Never prefill today's impression from yesterday.
-- **How should a pending device change appear while the old device is
-  offline?** Try switching devices before both can sync. Keep manual
-  checks and recording available throughout.
-- **How should two independent impressions appear after sync?** Try a
-  manual answer on the offline phone and a separate answer on the chosen
-  desktop. Preserve both impressions and the results originally shown.
+The owner chose [immediate activation with a notice](../product/product-decisions.md#switching-the-daily-prompt)
+when the previous device is offline. Repeat the [switch](../product/user-journeys.md#switch-while-the-phone-is-offline)
+before and after both devices sync. Keep manual checks and recording
+available throughout.
+
+The owner chose [one list, newest first](../product/product-decisions.md#comparing-independent-impressions)
+for [two independent impressions](../product/user-journeys.md#compare-two-impressions-after-sync).
+Check the time, device and original result of each check-in after sync.
+
+The owner [accepted both prototype journeys in A2](https://github.com/happticde/mood-observer/issues/69#issuecomment-8143047702).
+Use the [offline break and correction](../product/user-journeys.md#take-more-breaks-without-waiting-for-a-warning)
+as the first example for the [pilot review](#development-process).
+Repeat both journeys for [integrated validation](#owner-validation-on-the-integrated-app).
 
 ## Work packages
 
@@ -93,7 +99,7 @@ the interactions affected by an open decision need to wait for it.
 | [C3 #77](https://github.com/happticde/mood-observer/issues/77) Day correction (F-002) | C2 | Keep the day assigned offline. Only a device with access to both days can [move the record](../product/user-journeys.md#record-offline-during-a-time-zone-change). |
 | [C4 #78](https://github.com/happticde/mood-observer/issues/78) Daily signal (F-003) | C3 | Explain [all four results](../product/domain-model.md#daily-signal) offline with text and symbols. Recompute both corrected days. A late red entry can replace provisional green. |
 | [C5 #79](https://github.com/happticde/mood-observer/issues/79) Manual self-check (F-015) | C4 | Answer, skip or record while undecided. Scoring stays unchanged. After a late red entry the [saved comparison](../product/user-journeys.md#request-access-to-earlier-observations) still shows provisional green. |
-| [C6 #80](https://github.com/happticde/mood-observer/issues/80) Independent impressions (F-015) | C5 | Sync two offline answers twice. Preserve both impressions and the results originally shown. Check their presentation against the owner's decision in A2. |
+| [C6 #80](https://github.com/happticde/mood-observer/issues/80) Independent impressions (F-015) | C5 | Sync two offline answers twice. Verify the [newest-first list](../product/product-decisions.md#comparing-independent-impressions) and both original results after a correction. |
 | [C7 #81](https://github.com/happticde/mood-observer/issues/81) Daily prompt (F-015) | C6 | Verify [first opening and manual access elsewhere](../product/user-journeys.md#choose-where-to-offer-the-self-check), skipping, disabling and capture time with the prompt visible. |
 | [C8 #82](https://github.com/happticde/mood-observer/issues/82) Device change (F-015) | C7 | Switch while the old device is offline. Check the agreed handover before and after sync. Repeat C6 with one automatic and one manual answer. Preserve access rights and the other account's settings. |
 | [D1 #83](https://github.com/happticde/mood-observer/issues/83) Home rehearsal | C8 | On disposable copies, verify an update, interrupted update, rollback and restore. Check readable records, pending edits and account isolation afterwards. |
