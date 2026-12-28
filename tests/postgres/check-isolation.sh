@@ -3,7 +3,7 @@
 set -eu
 case "${1:-18}" in
     17|18) major=${1:-18} ;;
-    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--registration|--sessions|--enrollment DIR|--enrollment-group DIR GROUP]" >&2; exit 2 ;;
+    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--home [--manual]|--registration|--sessions|--enrollment DIR|--enrollment-group DIR GROUP]" >&2; exit 2 ;;
 esac
 
 sdk=mcr.microsoft.com/dotnet/sdk:10.0-noble
@@ -21,6 +21,14 @@ if [ "${2:-}" = --enrollment-group ]; then
 fi
 case "${2:-}" in
     "") host=tests/postgres/isolation; set -- --network=none ;;
+    --home)
+        case "${3:-}" in
+            "") group=desktop ;;
+            --manual) group=manual ;;
+            *) echo "Expected --home [--manual]" >&2; exit 2 ;;
+        esac
+        host=tests/home/service
+        set -- -p 127.0.0.1::8080 ;;
     --registration) host=tests/postgres/registration; set -- -p 127.0.0.1::8080 ;;
     --sessions|--enrollment|--enrollment-group) host=tests/postgres/sessions; set -- -p 127.0.0.1::8080 -p 127.0.0.1::8081 ;;
     *) echo "Unknown check" >&2; exit 2 ;;
@@ -74,6 +82,10 @@ if [ "$host" = tests/postgres/isolation ]; then
 else
     create_instance first
     create_instance second
+    if [ "$host" = tests/home/service ]; then
+        node tests/home/run.mjs "$database" "$builder" "$sdk" "$group"
+        exit
+    fi
     if [ "$host" = tests/postgres/sessions ]; then
         node tests/postgres/sessions/check.mjs "$database" "$builder" "$sdk" "$bundle" "$group"
         exit

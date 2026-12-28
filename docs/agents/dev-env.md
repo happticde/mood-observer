@@ -54,7 +54,46 @@ release decisions with simulated services and publication.
 GitHub tests the proposed merge on pull requests to `main` and the actual
 commit on pushes to `main`. Record the pull request head, the checked-out
 commit printed in the log and the [separate runs](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
-Track database, browser and physical Android evidence separately.
+The workflow also runs the [prototype](#daily-prototype), PostgreSQL 18
+isolation and [home test instance](#home-test-instance) in Chrome. Track
+physical Android evidence separately.
+
+### Home test instance
+
+Use the [fast suite tools](#fast-checks-for-continuous-integration),
+[PostgreSQL 18 and .NET 10 images](#pooled-account-isolation), the local
+`node:24-alpine` image, OpenSSL and Chrome. Set `CHROME_BIN` for another
+Chromium browser. From the repository root run the same checks as GitHub Actions.
+
+```sh
+sh tests/postgres/check-isolation.sh 18
+sh tests/postgres/check-isolation.sh 18 --home
+```
+
+The [home runner](../../tests/home/run.mjs) builds the
+[test service](../../tests/home/service/Home.csproj) in Release mode and
+uses two disposable databases with all migrations. The [client build](../../tests/home/build.sh)
+uses the [lockfile](../../client/home/package-lock.json) and needs access
+to the npm registry for installation and advisory checks. It runs
+`svelte-check` and creates a [static SvelteKit page](https://svelte.dev/docs/kit/adapter-static)
+in a temporary container. To check the client alone, run
+`sh tests/home/build.sh > /dev/null`. The [publisher](../../tests/home/publisher.mjs)
+adds the expected instance and address before calculating the integrity
+hash for the [offline worker](../../client/shell.js).
+
+The [browser test](../../tests/home/browser.mjs) uses a temporary profile
+and two HTTPS origins with a short-lived test certificate. A local proxy
+forwards only the instance check to the service. Expect a cold browser
+restart with both the publisher and service stopped, rejection of the
+second database's identity and two successful retries after restoring the
+original service. No account or enrollment routes run. The separate
+isolation check covers the shared database fixture.
+
+For the [two-device rehearsal](home-runbook.md#check-both-devices-together),
+use the [draft runbook](home-runbook.md) and Android Debug Bridge
+(`adb`) with [USB debugging](https://developer.android.com/tools/adb)
+on one authorized physical device with a dedicated test profile.
+Record desktop and Android results separately in [A3 #70](https://github.com/happticde/mood-observer/issues/70).
 
 ### Daily prototype
 

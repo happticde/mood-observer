@@ -1,0 +1,60 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { probe, type Instance } from "../../probe";
+  import "../../home.css";
+
+  let setup = $state<Instance>();
+  let status = $state("Checking…");
+  let ready = $state(false);
+  let preparation = $state("Preparing for offline use…");
+
+  async function check() {
+    if (!setup) return;
+    status = "Checking…";
+    status = await probe(setup);
+  }
+
+  async function prepare() {
+    const worker = navigator.serviceWorker;
+    if (!worker.controller) {
+      await worker.register("/shell.js");
+      if (!worker.controller)
+        await new Promise(resolve => worker.addEventListener("controllerchange", resolve, { once: true }));
+    }
+    if (!await caches.match("/")) throw Error("Missing offline page");
+    ready = true;
+    preparation = "Ready to reopen offline";
+  }
+
+  onMount(() => {
+    const { instance, service } = document.documentElement.dataset;
+    if (!instance || !service) return;
+    setup = { instance, origin: service };
+    void check();
+    const incomplete = () => { preparation = "Offline setup incomplete. Reopen with the publisher running."; };
+    const timer = setTimeout(incomplete, 15000);
+    prepare().catch(incomplete).finally(() => clearTimeout(timer));
+    return () => clearTimeout(timer);
+  });
+</script>
+
+<svelte:head>
+  <title>Home connection · Mood Observer</title>
+</svelte:head>
+
+<main>
+  <header>Mood Observer <span>Test instance</span></header>
+  <h1>Home connection</h1>
+  <section aria-label="Connection check">
+    <p role="status" id="status">{status}</p>
+    <button id="retry" disabled={status === "Checking…"} onclick={check}>Retry</button>
+  </section>
+  <dl>
+    <dt>Expected instance</dt>
+    <dd id="instance">{setup?.instance}</dd>
+    <dt>Service address</dt>
+    <dd id="service">{setup?.origin}</dd>
+  </dl>
+  <p role="status" id="preparation" data-ready={ready || undefined}>{preparation}</p>
+  <noscript>Enable JavaScript to check the connection.</noscript>
+</main>
