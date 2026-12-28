@@ -179,6 +179,92 @@ test("comparison survives correction, reopening, skip and a blank new day", () =
   assert.equal(app.result.color, "yellow");
 });
 
+for (const target of ["desktop", "phone"]) {
+  const previous = target === "desktop" ? "phone" : "desktop";
+  test(`switching back to ${target} warns even before learning the other device received the last choice`, () => {
+    const app = new DailyExample({ color: "green", mode: "repeat", prompt: "off" });
+    app.open(target);
+    app.configure({ ...app.settings, prompt: previous });
+    app.sync();
+    app.open(previous);
+    app.sync();
+    assert.ok(app.asking);
+    app.connect("offline");
+    app.open(target);
+    app.configure({ ...app.settings, prompt: target });
+    assert.ok(app.asking);
+    assert.match(app.handover, previous === "phone" ? /Phone may still ask/ : /Desktop may still ask/);
+    app.sync();
+    assert.match(app.handover, /may still ask/);
+    app.open(previous);
+    app.connect("home");
+    app.sync();
+    app.open(target);
+    app.sync();
+    assert.equal(app.handover, "");
+  });
+
+  test(`switching to ${target} asks now and warns until the old device acknowledges the choice`, () => {
+    const app = new DailyExample({ color: "green", mode: "repeat", prompt: previous });
+    app.open(previous);
+    app.connect("offline");
+    app.nextDay();
+    app.open(target);
+    assert.equal(app.asking, false);
+    app.configure({ ...app.settings, prompt: target });
+    assert.ok(app.asking);
+    const warning = previous === "phone" ? /Phone may still ask.*sync/i : /Desktop may still ask.*sync/i;
+    assert.match(app.handover, warning);
+    const entry = app.record("break");
+    assert.equal(app.result, null);
+    app.sync();
+    app.sync();
+    assert.ok(app.asking);
+    assert.match(app.handover, warning);
+    app.open(previous);
+    assert.ok(app.asking);
+    assert.equal(app.settings.prompt, previous);
+    assert.equal(app.sync(), false);
+    app.connect("home");
+    app.sync();
+    assert.equal(app.asking, false);
+    assert.equal(app.settings.prompt, target);
+    assert.deepEqual(app.entries, [entry]);
+    app.open(target);
+    assert.match(app.handover, warning);
+    app.sync();
+    assert.equal(app.handover, "");
+    assert.equal(app.asking, false);
+    assert.equal(app.result, null);
+    app.nextDay();
+    app.open(previous);
+    assert.equal(app.asking, false);
+    app.open(target);
+    assert.ok(app.asking);
+  });
+}
+
+test("switching devices respects today's known answer or skip", () => {
+  for (const choice of ["answer", "skip"]) {
+    const app = morning();
+    if (choice === "answer") app.answer("green");
+    else app.skip();
+    app.connect("home");
+    app.sync();
+    app.open("desktop");
+    app.sync();
+    const result = app.result;
+    app.configure({ ...app.settings, prompt: "desktop" });
+    assert.equal(app.asking, false);
+    assert.deepEqual(app.result, result);
+    assert.match(app.handover, /Phone may still ask/);
+    app.sync();
+    assert.equal(app.asking, false);
+    assert.deepEqual(app.result, result);
+    assert.equal(app.comparisons.length, choice === "answer" ? 1 : 0);
+  }
+});
+
 test("disabled prompts, new selection and stale offline choice affect neither recording nor sync", () => {
   const app = morning();
   app.configure({ ...app.settings, prompt: "off" });

@@ -90,7 +90,6 @@
         <div><strong id="route"></strong><small id="queue"></small></div>
         <button id="sync"></button>
       </div>
-      <p id="handover"></p>
       <p id="status" role="status" aria-atomic="true"></p>
       <div class="journal">
         <section class="capture panel">
@@ -123,7 +122,10 @@
             </section>
           </div>
         </section>
-        <section id="reflection" class="panel" aria-label="Daily check-in"></section>
+        <section id="reflection" class="panel" aria-label="Daily check-in">
+          <p id="handover" role="status" aria-atomic="true" tabindex="-1"></p>
+          <div id="check-content"></div>
+        </section>
         <section class="log">
           <h2 id="log-title" tabindex="-1">Today’s entries</h2>
           <p id="empty">No entries here yet.</p>

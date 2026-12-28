@@ -120,14 +120,14 @@ form button { width: 100%; }
 #lock .scene { padding-bottom: 12rem; }
 .delivery { padding: .9rem .25rem 0; border-top: 1px solid var(--line); }
 #sync { flex-shrink: 0; }
-#handover:not(:empty) { margin-top: .8rem; background: var(--wash); padding: .75rem; border-radius: .7rem; }
+#handover:not(:empty) { margin-bottom: 1rem; background: var(--wash); padding: .75rem; border-radius: .7rem; }
 #status { min-height: 2.75rem; padding: .7rem .25rem; color: var(--blue); font-size: .88rem; font-weight: 600; }
 .journal { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1.5rem; align-items: start; }
 .capture .scene { background-size: cover; background-position: center 30%; padding: 1.15rem; }
 .capture h1 { font-size: 2rem; }
 #unlock { margin-top: 2rem; box-shadow: 0 3px 14px #112c5033; }
 #reflection { grid-area: 1 / 2 / span 2; padding: 1.65rem; }
-#reflection p:not(.eyebrow) { margin-top: .7rem; }
+#check-content p:not(.eyebrow) { margin-top: .7rem; }
 .answers { grid-template-columns: repeat(3, 1fr); margin: 1.35rem 0 .5rem; }
 .answers button { padding: .75rem .3rem; }
 .answers span span { display: block; font-size: 1.3rem; }

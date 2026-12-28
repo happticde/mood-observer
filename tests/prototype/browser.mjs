@@ -75,9 +75,9 @@ try {
       const confirmation = await text("#status");
       assert.match(confirmation, /saved|pending/i);
       assert.doesNotMatch(confirmation, /\b(green|yellow|red|unknown)\b/i);
-      const status = nodes.find(node => node.role.value === "status" && !node.ignored);
-      assert.ok(status && nodes.some(node => status.childIds.includes(node.nodeId)
-        && node.role.value === "StaticText" && node.name.value === confirmation));
+      const statuses = nodes.filter(node => node.role.value === "status" && !node.ignored);
+      assert.ok(nodes.some(node => node.role.value === "StaticText" && node.name.value === confirmation
+        && statuses.some(status => status.childIds?.includes(node.nodeId))));
     }
 
     const shortBreak = ".indicator[data-key=break]";
@@ -142,27 +142,61 @@ try {
 
     await click("#next", "#unlock");
     await beforeDecision();
+    await choose("#connection", "offline");
     await click("#skip", "#reopen", "#unlock");
     assert.ok(!await visible("#answer-green"));
     assert.deepEqual(await rows("#comparisons"), []);
     assert.match(await text("#signal"), /Unknown/);
 
-    await choose("#connection", "offline");
-    await click("#desktop", "#unlock", "#settings");
-    await choose("#prompt", "desktop");
-    await click("#setup", "#sync");
-    assert.match(await text("#handover"), /Phone may still ask/);
-    await click("#phone", "#unlock", "#settings");
+    // The phone's local skip is still unknown to the newly chosen desktop.
+    async function pendingHandover() {
+      const nodes = await beforeDecision();
+      assert.ok(await visible("#answer-green"));
+      assert.ok(await visible("#handover"));
+      const warning = await text("#handover");
+      assert.match(warning, /Phone may still ask/);
+      assert.match(warning, /sync/i);
+      assert.doesNotMatch(warning + " " + await text("#status"), /\b(green|yellow|red|unknown)\b/i);
+      assert.ok(nodes.some(node => !node.ignored && node.role.value === "StaticText"
+        && node.name?.value.includes("Phone may still ask")));
+    }
+    async function switchToDesktop() {
+      await click("#desktop", "#unlock");
+      assert.ok(!await visible("#answer-green"));
+      await click("#settings");
+      await choose("#prompt", "desktop");
+      await click("#setup");
+      await pendingHandover();
+      assert.ok(await evaluate('document.activeElement.id === "question"'));
+      for (const selector of ["#handover", "#question", "#answer-green", "#answer-yellow", "#answer-red"]) {
+        assert.ok(await evaluate(`(() => {
+          const box = ${element(selector)}.getBoundingClientRect();
+          return box.top >= 0 && box.bottom <= innerHeight;
+        })()`), `Expected ${selector} on screen immediately after the switch`);
+      }
+    }
+    await switchToDesktop();
+    await click("#sync");
+    await pendingHandover();
+    await click("#phone", "#unlock");
+    assert.ok(await evaluate('document.querySelector("#sync").disabled'));
+    assert.match(await text("#signal"), /Unknown/);
+    await click("#settings");
     assert.equal(await evaluate('document.querySelector("#prompt").value'), "phone");
     await click("#cancel");
     await choose("#connection", "home");
-    await click("#sync", "#next", "#unlock");
+    await click("#sync", "#settings");
+    assert.equal(await evaluate('document.querySelector("#prompt").value'), "desktop");
+    await click("#cancel", "#next", "#unlock");
     assert.ok(!await visible("#answer-green"));
     await choose("#connection", "offline");
     await click("#check", shortBreak);
     assert.ok(await visible("#answer-green"));
     assert.ok(!await visible("#signal"));
-    await click("#desktop", "#unlock", "#sync");
+    await click("#desktop", "#unlock");
+    await pendingHandover();
+    await click("#sync");
+    await beforeDecision();
     assert.ok(await visible("#answer-green"));
     assert.equal(await text("#handover"), "");
     await click("#settings");
@@ -416,6 +450,11 @@ try {
     assert.deepEqual(await indicators("#daily", 1, "2 / 2"), ["sun"]);
     assert.deepEqual(await indicators("#repeat", 1, "2 / 2"), ["tea"]);
     assert.deepEqual(await rows("#entries"), before);
+
+    await click("#phone", "#unlock");
+    await choose("#connection", "offline");
+    await switchToDesktop();
+    await checkWidth(1280);
   }, { requireWorker: false });
 } finally {
   rmSync(profile, { recursive: true, force: true });

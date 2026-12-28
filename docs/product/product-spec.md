@@ -45,8 +45,12 @@ if the desktop is closed. The desktop receives changes when it next connects.
 
 Choose [one device](product-decisions.md#first-use-at-home-and-away) to
 offer a voluntary self-check after unlock on the first opening of the day.
-On other devices the user can start it manually. Let them disable automatic
-prompts. On every device, [keep the daily signal hidden](product-decisions.md#when-to-show-the-daily-signal)
+When users [switch to the current device](product-decisions.md#switching-the-daily-prompt),
+apply the choice immediately and warn that the previous device may still
+ask until it syncs. Keep manual access on other devices and let users
+disable automatic prompts.
+
+On every device, [keep the daily signal hidden](product-decisions.md#when-to-show-the-daily-signal)
 until the user answers or explicitly skips for that day. This includes
 provisional results, save confirmations and screen reader announcements.
 A repeatable green break remains available while the prompt is visible.

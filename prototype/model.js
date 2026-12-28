@@ -58,14 +58,25 @@ class DailyExample {
 
   get handover() {
     const peer = this.other === "phone" ? "Phone" : "Desktop";
-    const choice = { phone: "Phone", desktop: "Desktop", off: "Off" }[this.settings.prompt];
-    if (this.pending.some(edit => edit.settings?.prompt))
-      return `Daily prompt · ${choice}. Change pending. Sync both devices at home.`;
-    if (this.local.peerPrompt !== this.settings.prompt) {
-      const stale = this.local.peerPrompt === this.other ? "may still ask" : "may not ask yet";
-      return `Daily prompt · ${choice}. ${peer} ${stale}. Sync ${peer}, then sync here again.`;
+    const here = this.device === "phone" ? "Phone" : "Desktop";
+    const { prompt } = this.settings;
+    const pending = this.pending.some(edit => edit.settings?.prompt);
+    // The peer may have received our last synced choice since we last checked.
+    const peerMayAsk = this.local.peerPrompt === this.other || this.local.acknowledged === this.other;
+    if (peerMayAsk && prompt !== this.other) {
+      const state = prompt === "off" ? "Automatic check-ins are off here." : `Daily check-in is active on ${here}.`;
+      const first = pending ? ` Sync ${here} first.` : "";
+      return `${state} ${peer} may still ask until it syncs at home.${first}`;
     }
-    return "";
+    if (prompt === this.other && this.local.peerPrompt !== prompt)
+      return `${peer} may not ask yet. Sync both devices at home.`;
+    return pending ? "Daily check-in change pending. Sync at home." : "";
+  }
+
+  #updatePrompt(previous) {
+    if (this.manual) return;
+    if (this.settings.prompt !== this.device || this.decidedToday) this.asking = false;
+    else if (previous !== this.device) this.asking = true;
   }
 
   open(device) {
@@ -88,13 +99,14 @@ class DailyExample {
 
   sync() {
     if (this.local.connection !== "home") return false;
+    const previous = this.settings.prompt;
     this.local.signedIn = true;
     for (const edit of this.pending) this.home.set(edit.id, edit);
     this.local.log = new Map(this.home);
     // Learn the other device's last acknowledged choice only through a home sync.
     this.local.peerPrompt = this.devices[this.other].acknowledged;
     this.local.acknowledged = this.settings.prompt;
-    if (!this.manual && (this.settings.prompt !== this.device || this.decidedToday)) this.asking = false;
+    this.#updatePrompt(previous);
     return true;
   }
 
@@ -114,7 +126,7 @@ class DailyExample {
     const changes = Object.entries(settings).filter(([key, value]) => before[key] !== value);
     if (!changes.length) return false;
     this.add("settings", { settings: Object.fromEntries(changes) });
-    if (!this.manual && this.settings.prompt !== this.device) this.asking = false;
+    this.#updatePrompt(before.prompt);
     return true;
   }
 

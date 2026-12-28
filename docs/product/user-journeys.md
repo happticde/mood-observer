@@ -105,6 +105,23 @@ the number of red results or disagreements. Covers F-003 and F-015.
 The choice affects only this account's prompt. It gives the selected device
 no authority over synchronization, recovery or approvals. Covers F-015.
 
+### Switch while the phone is offline
+
+1. Choose the phone for daily prompts and sync both devices. Take the phone
+   offline. On a new day, open the desktop before answering or skipping.
+2. Select the desktop and save. The question appears immediately with a
+   notice that the phone may still ask until it syncs. Record a break.
+   The question stays open and the daily signal stays hidden.
+3. Sync the desktop twice. The notice remains. Open the disconnected phone
+   for the first time that day. It can still ask under its previous setting.
+4. Sync the phone at home. It stops prompting automatically. Sync the desktop
+   again. The notice disappears. Only the desktop asks on the next day.
+5. Repeat with an answer or skip already known on the desktop. Switching
+   preserves today's decision. A manual check in progress stays available.
+
+Verify [D-050](product-decisions.md#switching-the-daily-prompt) in both
+directions, including a switch back before the previous sync is confirmed.
+
 ## Move to a new phone
 
 An existing authorized device approves the new phone. If it is unavailable,

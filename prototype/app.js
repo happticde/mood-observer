@@ -34,7 +34,8 @@ function view(id) {
 function lock(device) {
   app.device = device;
   view("lock");
-  byId("reflection").replaceChildren();
+  byId("handover").textContent = "";
+  byId("check-content").replaceChildren();
   byId("status").textContent = "";
   byId("locked-day").textContent = date();
   byId("locked-title").textContent = title(device) + " locked";
@@ -44,6 +45,7 @@ function lock(device) {
 form.onsubmit = event => {
   event.preventDefault();
   const settings = Object.fromEntries(settingKeys.map(key => [key, byId(key).value]));
+  const promptChanged = app && app.settings.prompt !== settings.prompt;
   let message;
   if (!app) {
     app = new DailyExample(settings);
@@ -52,7 +54,10 @@ form.onsubmit = event => {
     message = app.configure(settings) ? "Settings saved here. Pending sync." : "Settings unchanged.";
   }
   view("today");
-  render(message, "picker");
+  let focus = "picker";
+  if (promptChanged && app.asking) focus = "question";
+  else if (promptChanged && app.handover) focus = "handover";
+  render(message, focus);
 };
 
 byId("settings").onclick = () => {
@@ -138,7 +143,9 @@ function render(message = "", focus) {
   byId("queue").textContent = count ? `${count} pending · All days` : "Nothing pending here";
   byId("sync").disabled = connection !== "home";
   byId("sync").textContent = connection !== "home" ? "Sync at home" : signedIn ? "Sync" : "Sign in & sync";
-  byId("handover").textContent = app.handover;
+  const handover = byId("handover");
+  const notice = app.handover;
+  if (handover.textContent !== notice) handover.textContent = notice;
   byId("date").textContent = date();
   picker.update({
     indicators: app.indicators, entries: app.entries,
@@ -146,7 +153,7 @@ function render(message = "", focus) {
   }, focus === "picker");
 
   // All markup uses only fixed sample labels, simulated times and predefined choices.
-  byId("reflection").innerHTML = checkIn();
+  byId("check-content").innerHTML = checkIn();
   byId("empty").hidden = app.entries.length > 0;
   byId("entries").innerHTML = app.entries.map(e => `<li>
     <time>${e.time}</time>

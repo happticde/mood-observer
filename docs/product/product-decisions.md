@@ -103,3 +103,14 @@ with single tap enabled. The integrated check remains open.
 This clarifies D-024, D-044 and D-046. In the [A2 example](user-journeys.md#choose-where-to-offer-the-self-check),
 a device can use the same day's decision once it receives it at home.
 An open manual check still waits for the user's own action.
+
+### Switching the daily prompt
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-050 | When the user selects the current device for daily check-ins, activate it immediately. Offer today's question on save unless an answer or skip is already known. Warn that the previous device may still ask until it syncs. | The user can switch while the previous device is offline and understand why both devices might ask. |
+
+This clarifies D-044 and D-046. Keep [D-049](#when-to-show-the-daily-signal)
+in effect throughout the switch. In the [A2 example](user-journeys.md#switch-while-the-phone-is-offline)
+the new device clears its notice when it learns that the previous device
+has received the change.

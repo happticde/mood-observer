@@ -61,7 +61,7 @@ Track database, browser and physical Android evidence separately.
 Open [prototype/index.html](../../prototype/index.html) directly in a
 desktop browser. Use the [A2 tasks](../architecture/implementation-plan-v0.2.0.md#first-product-check)
 with synthetic data. Let the owner try both layouts before discussing
-the [remaining choices](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation).
+the [remaining choice](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation).
 No server, installation or credentials are needed.
 
 The simulation bar switches between two authorized devices in one tab.
@@ -99,6 +99,11 @@ as-seen comparisons. Inspect the live region before revealing the signal.
 Verify that [today's answer or deliberate skip](../product/product-decisions.md#when-to-show-the-daily-signal)
 is required even on the other device or with prompts off. Sync today's
 decision at home and try again with a manual check in progress.
+For the [device switch](../product/user-journeys.md#switch-while-the-phone-is-offline),
+check the question and notice immediately after saving. Sync the desktop,
+phone and desktop in that order. The last sync confirms receipt and clears
+the notice on the desktop.
+
 Verify actual speech separately with a screen reader. The example cannot
 establish real device access, storage durability, encryption, delivery,
 recovery or capture speed. Track the owner's feedback in

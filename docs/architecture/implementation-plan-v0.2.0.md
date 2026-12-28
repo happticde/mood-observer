@@ -61,14 +61,15 @@ in A2. Repeat that interaction on both layouts, including confirmations,
 screen reader announcements, reopening and a new account day. Never
 prefill today's impression from yesterday.
 
-Two questions remain open for the owner to try in the prototype.
+The owner chose [immediate activation with a notice](../product/product-decisions.md#switching-the-daily-prompt)
+when the previous device is offline. Repeat the [switch](../product/user-journeys.md#switch-while-the-phone-is-offline)
+before and after both devices sync. Keep manual checks and recording
+available throughout.
 
-- **How should a pending device change appear while the old device is
-  offline?** Try switching devices before both can sync. Keep manual
-  checks and recording available throughout.
-- **How should two independent impressions appear after sync?** Try a
-  manual answer on the offline phone and a separate answer on the chosen
-  desktop. Preserve both impressions and the results originally shown.
+One question remains open for the owner to try in the prototype.
+**How should two independent impressions appear after sync?** Try a
+manual answer on the offline phone and a separate answer on the chosen
+desktop. Preserve both impressions and the results originally shown.
 
 ## Work packages
 
