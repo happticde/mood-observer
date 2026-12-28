@@ -121,6 +121,7 @@ has received the change.
 | --- | --- | --- |
 | D-051 | List today's impressions vertically, newest first by capture time. Show the time, device, personal impression and daily signal as seen at that moment together for each check-in. Keep the current signal separate. | Both impressions remain understandable when devices sync in a different order or later observations change the current signal. |
 
-Keep the [original explanation and provisional status](domain-model.md#daily-signal)
+Label the saved result “Result at check-in” and keep its
+[original explanation and provisional status](domain-model.md#daily-signal)
 with each comparison. Apply [D-049](#when-to-show-the-daily-signal) before
 showing the list.

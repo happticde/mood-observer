@@ -98,8 +98,11 @@ Check pending and confirmed rows and the targeted correction. Verify that
 [two impressions](../product/user-journeys.md#compare-two-impressions-after-sync)
 appear one below the other in reverse capture order on both layouts.
 The example's shared clock assigns a sequence number to each action,
-including two recorded in the same minute. Inspect the live region before
-revealing the signal.
+including two recorded in the same minute. Answer before recording a
+break. “Result at check-in” stays unknown when the live result turns green.
+
+Check the names and contents of live regions in the accessibility tree
+for premature results, including labels that differ from the visible text.
 Verify that [today's answer or deliberate skip](../product/product-decisions.md#when-to-show-the-daily-signal)
 is required even on the other device or with prompts off. Sync today's
 decision at home and try again with a manual check in progress.

@@ -14,12 +14,12 @@ the [fast checks](dev-env.md#fast-checks-for-continuous-integration) in
 [PR #88](https://github.com/happticde/mood-observer/pull/88).
 
 **Product validation · [A2 #69](https://github.com/happticde/mood-observer/issues/69).**
-The owner has chosen the [three interactions](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation).
-Check the issue for the separate verdict on the [standalone example](dev-env.md#daily-prototype).
-Before integration, let the owner try [both journeys](../architecture/implementation-plan-v0.2.0.md#first-product-check)
-without coaching. Record where they hesitated and what to keep or revise.
-Repeat revised interactions. Carry only accepted examples into the product
-sources and [integrated validation](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
+The owner [accepted both journeys](https://github.com/happticde/mood-observer/issues/69#issuecomment-8143047702)
+in the [standalone example](dev-env.md#daily-prototype). Use the
+[accepted interactions](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation)
+for regression checks. Verify [PR #89](https://github.com/happticde/mood-observer/pull/89)
+against the merged tree and its push run before closing A2.
+Repeat both journeys for a separate [owner verdict on the integrated app](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)

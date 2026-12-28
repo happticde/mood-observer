@@ -3,9 +3,10 @@
 **First full [AI Development Lifecycle (AIDLC) pilot](../product/product-decisions.md#first-full-aidlc-pilot).** Follow one break
 from [the owner's intent](../product/product-decisions.md#first-use-at-home-and-away)
 to a working change and back to the next product decision. The owner wants
-to record in one tap away from home, sync on return and reflect without
-pressure. Evaluate the usefulness of the app and the development process
-separately. The checks below are planned.
+to record a break away from home, sync on return and reflect without
+pressure. Test [one-tap capture](../product/product-decisions.md#a2-feedback-on-ten-indicators)
+with the preference enabled. Evaluate the usefulness of the app and the
+development process separately.
 
 We adapt the [Appsfactory whitepaper](https://www.appsfactory.de/en/our-cases/aidlc-whitepaper)
 to a private project. One person makes the decisions for product,
@@ -69,7 +70,11 @@ available throughout.
 The owner chose [one list, newest first](../product/product-decisions.md#comparing-independent-impressions)
 for [two independent impressions](../product/user-journeys.md#compare-two-impressions-after-sync).
 Check the time, device and original result of each check-in after sync.
-Repeat both journeys with the owner before treating the prototype as accepted.
+
+The owner [accepted both prototype journeys in A2](https://github.com/happticde/mood-observer/issues/69#issuecomment-8143047702).
+Use the [offline break and correction](../product/user-journeys.md#take-more-breaks-without-waiting-for-a-warning)
+as the first example for the [pilot review](#development-process).
+Repeat both journeys for [integrated validation](#owner-validation-on-the-integrated-app).
 
 ## Work packages
 

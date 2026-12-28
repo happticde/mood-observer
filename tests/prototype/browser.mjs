@@ -68,6 +68,16 @@ try {
       const buttons = nodes.filter(node => !node.ignored && node.role.value === "button");
       assert.ok(buttons.some(node => /\bskip\b/i.test(node.name.value)));
       assert.ok(!buttons.some(node => /^show .*\b(result|signal)\b/i.test(node.name.value)));
+      // A live region's accessible name can differ from its visible text.
+      const byId = new Map(nodes.map(node => [node.nodeId, node]));
+      function checkAnnouncement(node) {
+        if (!node.ignored) assert.doesNotMatch(node.name?.value ?? "", /\b(green|yellow|red|unknown)\b/i);
+        for (const id of node.childIds ?? []) checkAnnouncement(byId.get(id));
+      }
+      for (const node of nodes) {
+        if (node.properties?.some(p => p.name === "live" && p.value.value !== "off"))
+          checkAnnouncement(node);
+      }
       return nodes;
     }
     async function checkSaveConfirmation() {
@@ -271,6 +281,9 @@ try {
     await viewport(320);
     await checkWidth(320);
     assert.match(await text("#comparisons"), /My impression\W*Yellow/i);
+    assert.match(await text("#comparisons"), /Result at check-in\W*Unknown/i);
+    await click(shortBreak);
+    assert.match(await text("#signal"), /Green/);
     assert.match(await text("#comparisons"), /Result at check-in\W*Unknown/i);
     await viewport(360);
 
