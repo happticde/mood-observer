@@ -144,11 +144,11 @@ try {
       const [phone, desktop] = list;
       assert.match(phone, /\bPhone\b/i);
       assert.match(phone, /My impression\W*Yellow/i);
-      assert.match(phone, /Signal then\W*Green/i);
+      assert.match(phone, /Result at check-in\W*Green/i);
       assert.match(phone, /Provisional/i);
       assert.match(desktop, /\bDesktop\b/i);
       assert.match(desktop, /My impression\W*Green/i);
-      assert.match(desktop, /Signal then\W*Red/i);
+      assert.match(desktop, /Result at check-in\W*Red/i);
       assert.doesNotMatch(desktop, /Provisional/i);
       const times = await evaluate(`Array.from(document.querySelectorAll("#comparisons li"), item => {
         const time = item.querySelector("time");
@@ -268,7 +268,11 @@ try {
     await beforeDecision();
     await click("#sync");
     assert.match(await text("#signal"), /Unknown/);
-    assert.match(await text("#comparisons"), /Yellow/);
+    await viewport(320);
+    await checkWidth(320);
+    assert.match(await text("#comparisons"), /My impression\W*Yellow/i);
+    assert.match(await text("#comparisons"), /Result at check-in\W*Unknown/i);
+    await viewport(360);
 
     // Both groups fit on their first page without paging controls.
     await click("#settings");

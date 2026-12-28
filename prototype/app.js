@@ -115,7 +115,7 @@ function comparisonList() {
         <small>${delivery(c)}</small>
       </div>
       <div class="comparison-row">My impression ${badge(c.impression)}</div>
-      <div class="comparison-row">Signal then ${badge(c.result.color)}</div>
+      <div class="comparison-row">Result at check-in ${badge(c.result.color)}</div>
       <small>${c.result.provisional ? "Provisional · " : ""}${c.result.reason}</small>
     </li>`).join("")}</ol>`;
 }

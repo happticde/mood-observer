@@ -87,9 +87,9 @@ the number of red results or disagreements. Covers F-003 and F-015.
 ### Compare two impressions after sync
 
 1. On the offline phone, record a green break and give a yellow impression.
-   The signal then is provisional green. Note the sample time.
+   The result at check-in is provisional green. Note the sample time.
 2. Before the phone syncs, record a red indicator on the desktop and give
-   a green impression. The signal then is red.
+   a green impression. The result at check-in is red.
 3. Sync the desktop first and the phone last. Repeat sync on both devices.
    The live signal is red. Both layouts show the later desktop check-in
    above the earlier phone check-in. Each row keeps its original time,
