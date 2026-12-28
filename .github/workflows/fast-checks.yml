@@ -35,3 +35,12 @@ jobs:
         env:
           CHROME_BIN: google-chrome
         run: node tests/prototype/browser.mjs
+      - name: Build the home fixture and check isolation and cold restart
+        env:
+          CHROME_BIN: google-chrome
+        run: |
+          docker pull node:24-alpine
+          docker pull postgres:18-alpine
+          docker pull mcr.microsoft.com/dotnet/sdk:10.0-noble
+          sh tests/postgres/check-isolation.sh 18
+          sh tests/postgres/check-isolation.sh 18 --home

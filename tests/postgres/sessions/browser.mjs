@@ -17,7 +17,9 @@ export function certificate() {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const key = privateKey.export({ type: "pkcs8", format: "pem" });
   const pin = createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("base64");
-  const cert = execFileSync("openssl", ["req", "-new", "-x509", "-key", "/dev/stdin", "-days", "1",
+  // On Linux, /dev/stdin cannot reopen Node's socket. Supply a pipe without writing the key to disk.
+  const cert = execFileSync("sh", ["-c", 'cat | openssl "$@"', "sh",
+    "req", "-new", "-x509", "-key", "/dev/stdin", "-days", "1",
     "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"], { input: key });
   return { key, cert, pin };
 }

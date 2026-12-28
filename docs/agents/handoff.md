@@ -17,9 +17,15 @@ the [fast checks](dev-env.md#fast-checks-for-continuous-integration) in
 The owner [accepted both journeys](https://github.com/happticde/mood-observer/issues/69#issuecomment-8143047702)
 in the [standalone example](dev-env.md#daily-prototype). Use the
 [accepted interactions](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation)
-for regression checks. Verify [PR #89](https://github.com/happticde/mood-observer/pull/89)
-against the merged tree and its push run before closing A2.
+for regression checks. [PR #89](https://github.com/happticde/mood-observer/pull/89)
+merged and passed its [push run](https://github.com/happticde/mood-observer/actions/runs/52312818851).
 Repeat both journeys for a separate [owner verdict on the integrated app](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
+
+**Home test instance · [A3 #70](https://github.com/happticde/mood-observer/issues/70).**
+Run the [automated checks](dev-env.md#home-test-instance) and follow the
+[draft runbook](home-runbook.md) on desktop and authorized physical Android.
+Verify both cold starts, rejection of a different instance and return to
+the original. Check the issue for missing evidence before starting B1.
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)
