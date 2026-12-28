@@ -1,0 +1,33 @@
+name: Fast checks
+
+"on":
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  fast-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact event commit
+        run: |
+          git init --quiet
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD
+      - name: Use Node.js 24.24.0
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=node-v24.24.0-linux-x64.tar.xz
+          curl --fail --silent --show-error --retry 3 -O "https://nodejs.org/dist/v24.24.0/$archive"
+          echo "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17  $archive" | sha256sum --check
+          tar -xf "$archive"
+          echo "$RUNNER_TEMP/node-v24.24.0-linux-x64/bin" >> "$GITHUB_PATH"
+      - name: Check documentation and run the fast suite
+        run: sh tests/ci/check-fast.sh

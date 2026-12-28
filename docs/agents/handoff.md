@@ -7,17 +7,17 @@ tracks the [16 work packages](../architecture/implementation-plan-v0.2.0.md#work
 [R1 acceptance](https://github.com/happticde/mood-observer/issues/67) and
 [R2 manual release preparation](https://github.com/happticde/mood-observer/issues/84).
 
-**On resumption.** The planning branch `codex/v020-private-use-plan` covers
-documentation only. Check the working tree, its pull request and the actual
-`main` revision. Before selecting work, verify the [live project](https://github.com/orgs/happticde/projects/3),
+**On resumption.** [PR #87](https://github.com/happticde/mood-observer/pull/87)
+merged the pilot plan. Check the working tree and the actual `main`
+revision. Before selecting work, verify the [live project](https://github.com/orgs/happticde/projects/3),
 linked pull requests and [GitHub Actions](https://github.com/happticde/mood-observer/actions).
 Keep one implementation issue active.
 
 - **First engineering task · [A1 #68](https://github.com/happticde/mood-observer/issues/68).**
-  [PR #66](https://github.com/happticde/mood-observer/pull/66) had no automatic
-  checks. Run the [fast checks](dev-env.md#fast-checks-for-continuous-integration)
-  on pull requests and pushes to `main`. Demonstrate a controlled failure
-  and correction, then verify the actual merge run separately.
+  Check the [fast checks](dev-env.md#fast-checks-for-continuous-integration)
+  against the failed and corrected pull request revisions in #68. After
+  the owner merges, compare the trees and verify a successful push run on
+  that exact `main` commit before marking A1 Done.
 - **First product task · [A2 #69](https://github.com/happticde/mood-observer/issues/69).**
   A2 is independent of A1. Before integrating the interface, let the owner
   [try the synthetic prototype](../architecture/implementation-plan-v0.2.0.md#first-product-check).
