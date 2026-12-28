@@ -11,32 +11,64 @@ one-tap flow.
 
 1. A user opens a desktop browser and configures “Short break” as a repeatable
    green indicator without installing software.
-2. They sync the indicator to their authorized phone before going offline.
-   During a break between tasks they record it with one tap on the phone.
-   No check-in or written explanation is required.
-3. They take two further breaks on their own initiative. With the desktop
-   browser closed, they sync the phone and close the app. Later the desktop
-   browser receives all three events. A correction made and synced there
-   reaches the phone when it next connects, even with the desktop offline.
-4. At review, the user recalls usually taking only one break on comparable
+2. They choose the authorized phone for the daily prompt and sync the
+   indicator at home. The next morning, away from home, the phone has
+   internet but cannot reach the home server. They open the app, unlock
+   locally and see the self-check.
+   One tap records the break without answering, skipping or seeing a signal.
+3. They close and reopen offline. The break is visible as pending. They take
+   and record two further breaks. Back at home, they reopen the app while
+   the desktop is closed. They sign in again to sync. Until then all three
+   breaks stay pending. Sync twice, then close the phone app.
+4. The desktop later shows exactly three breaks. Undo the middle break and
+   sync with the phone offline. Next time the phone connects it shows only
+   the first and third breaks. Another account's pending edit stays intact.
+5. At review, the user recalls usually taking only one break on comparable
    days. The extra breaks were real, even though no color surprised them.
 
 Ask what made it easier to act. If the person simply recorded existing breaks
 more consistently, the evidence for behavior change remains inconclusive.
-This journey requires F-001 and F-002. F-008 can come later.
+Check F-001 and F-002 first. Repeat with the prompt visible when F-015
+is integrated. F-008 can come later.
 
 ## Notice a difference before it becomes routine
 
-1. A user has recorded a red indicator and several green ones.
-2. Before revealing the result, they optionally select green as their current
-   impression. The app shows both perspectives and explains the red result.
+1. On the chosen device, the first opening of the day offers a self-check
+   after unlock. The user can record a red indicator and several green ones.
+   The signal stays hidden in the interface, save confirmations and screen
+   reader announcements.
+2. They choose green as their impression. The app shows both perspectives
+   and names the indicator that makes the result red. Reopening on the same
+   device that day preserves the comparison without asking again.
 3. The user considers the difference. They can correct an entry or leave
    both perspectives intact. No response or action is required.
 4. On another day they skip the check. The same observations produce the
-   same result. No guessed self-assessment appears in their history.
+   same result. Reopening offline that day does not ask again. No guessed
+   self-assessment appears in their history.
+5. Repeat with no entries yet. Answering reveals an unknown result. A later
+   break changes the live signal to green. The earlier comparison still
+   shows unknown. With the prompt disabled, recording remains one tap.
 
 Ask whether the difference prompted useful reflection. Never optimize for
 the number of red results or disagreements. Covers F-003 and F-015.
+
+## Choose where to offer the self-check
+
+1. Choose the desktop for automatic prompts. Sync both devices at home.
+   Disconnect the phone before opening the desktop app the next morning.
+2. Answer the desktop prompt. Open the phone away from home. Even without
+   the answer, it shows no automatic prompt. Recording remains one tap away.
+3. Return home and sync twice. The desktop comparison appears once on
+   the authorized phone. Reopening either device leaves the comparison intact.
+4. On another day, start the self-check manually on the offline phone before
+   viewing the signal. Skip it. No impression is invented. Repeat with an
+   answer. Sync and verify that the impression never changes the calculation.
+5. Choose the phone instead and sync both devices. On the next account day
+   only the phone prompts. Neither device gains new access to history.
+   Disabling the prompt stops automatic offers on both after sync.
+
+The choice affects only this account's prompt. It gives the selected device
+no authority over synchronization, recovery or approvals. Covers F-015.
 
 ## Move to a new phone
 

@@ -38,12 +38,17 @@ issues and tests. Evaluate the development process separately from user outcomes
 
 ## First daily use
 
-On a phone or in a desktop browser, users can set up personal indicators, log
-and correct events offline, then synchronize across devices. Desktop use
-requires no installation. A break can be a repeatable green indicator.
-Users can take action without waiting for a recommendation. An optional
-self-check captures a first impression before the daily result appears.
-Skipping it must never delay recording.
+Set up personal indicators on the phone or in a desktop browser without
+installation. Authorize the phone at home. Away from home, record and
+correct events offline. When the home server is reachable again, sync even
+if the desktop is closed. The desktop receives changes when it next connects.
+
+Choose [one device](product-decisions.md#first-use-at-home-and-away) to
+offer a voluntary self-check after unlock on the first opening of the day.
+On other devices the user can start it manually. Let them skip or disable
+the prompt. Give them the opportunity to answer before revealing the signal.
+A repeatable green break remains one tap away while the prompt is visible.
+Recording a break leaves the self-check unanswered.
 
 The initial usability target is one tap or click in under five seconds for
 a configured action on the open app screen. Test this on both device types,
