@@ -13,7 +13,8 @@ ruby -ryaml -e 'YAML.safe_load(File.read(ARGV.fetch(0)))' .github/ISSUE_TEMPLATE
 empty_tree=$(git hash-object -t tree /dev/null)
 git diff --check "$empty_tree" -- '*.md' .github/ISSUE_TEMPLATE/task.yml
 
-node --test tests/postgres/parallel-enrollment.test.mjs tests/postgres/sessions/*.test.mjs tests/release/*.test.mjs
+node --test tests/postgres/parallel-enrollment.test.mjs tests/postgres/sessions/*.test.mjs tests/release/*.test.mjs \
+  tests/prototype/daily.test.mjs
 for check in tests/devices/check_*.mjs; do
   echo "$check"
   node "$check"

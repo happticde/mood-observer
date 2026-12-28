@@ -1,0 +1,160 @@
+// One synthetic account. All devices and the home service live only in this tab.
+class DailyExample {
+  day = 0;
+  minutes = 480;
+  sequence = 0;
+  home = new Map();
+  devices = {};
+
+  constructor(settings) {
+    // Setup represents a successful first sync with both devices at home.
+    const id = ++this.sequence;
+    this.home.set(id, { id, day: 0, device: "desktop", kind: "settings", settings });
+    for (const name of ["desktop", "phone"]) {
+      this.devices[name] = {
+        connection: "home", signedIn: true, log: new Map(this.home), revealed: new Set(),
+        opened: null, acknowledged: settings.prompt, peerPrompt: settings.prompt,
+      };
+    }
+    this.open("desktop");
+  }
+
+  get local() { return this.devices[this.device]; }
+  get other() { return this.device === "phone" ? "desktop" : "phone"; }
+  get edits() { return [...this.local.log.values()].sort((a, b) => a.id - b.id); }
+  get settings() {
+    const settings = {};
+    for (const edit of this.edits) {
+      if (edit.kind === "settings") Object.assign(settings, edit.settings);
+    }
+    return settings;
+  }
+  get pending() { return this.edits.filter(edit => !this.home.has(edit.id)); }
+  get today() { return this.edits.filter(edit => edit.day === this.day); }
+  get active() {
+    const removed = new Set(this.today.filter(e => e.kind === "undo").flatMap(e => e.targets));
+    return this.today.filter(e => e.kind === "entry" && !removed.has(e.id));
+  }
+  get entries() {
+    // Short break is the only configurable daily selection in this example.
+    const active = this.active;
+    const selection = active.findLast(e => e.mode === "daily");
+    return active.filter(e => e.mode !== "daily" || e === selection);
+  }
+  get comparisons() { return this.today.filter(e => e.kind === "answer"); }
+  get answeredHere() { return this.comparisons.some(c => c.device === this.device); }
+
+  get handover() {
+    const peer = this.other === "phone" ? "Phone" : "Desktop";
+    const choice = { phone: "Phone", desktop: "Desktop", off: "Off" }[this.settings.prompt];
+    if (this.pending.some(edit => edit.settings?.prompt))
+      return `Daily prompt · ${choice}. Change pending. Sync both devices at home.`;
+    if (this.local.peerPrompt !== this.settings.prompt) {
+      const stale = this.local.peerPrompt === this.other ? "may still ask" : "may not ask yet";
+      return `Daily prompt · ${choice}. ${peer} ${stale}. Sync ${peer}, then sync here again.`;
+    }
+    return "";
+  }
+
+  open(device) {
+    this.device = device;
+    this.manual = false;
+    this.asking = this.local.opened !== this.day && this.settings.prompt === device
+      && !this.local.revealed.has(this.day) && !this.comparisons.length;
+    this.local.opened = this.day;
+  }
+
+  nextDay() {
+    this.day++;
+    this.minutes = 480;
+    this.asking = false;
+  }
+
+  connect(connection) {
+    this.local.connection = connection;
+    if (connection !== "home") this.local.signedIn = false;
+  }
+
+  sync() {
+    if (this.local.connection !== "home") return false;
+    this.local.signedIn = true;
+    for (const edit of this.pending) this.home.set(edit.id, edit);
+    this.local.log = new Map(this.home);
+    // Learn the other device's last acknowledged choice only through a home sync.
+    this.local.peerPrompt = this.devices[this.other].acknowledged;
+    this.local.acknowledged = this.settings.prompt;
+    if (!this.manual && (this.settings.prompt !== this.device || this.comparisons.length)) this.asking = false;
+    return true;
+  }
+
+  add(kind, fields) {
+    const id = ++this.sequence;
+    const minutes = this.minutes;
+    this.minutes = Math.min(minutes + 15, 1439);
+    const time = String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
+    const edit = { id, day: this.day, time, device: this.device, kind, ...fields };
+    this.local.log.set(id, edit);
+    return edit;
+  }
+
+  configure(settings) {
+    // An offline color change says nothing about the choice of prompt device.
+    const before = this.settings;
+    const changes = Object.entries(settings).filter(([key, value]) => before[key] !== value);
+    if (!changes.length) return false;
+    this.add("settings", { settings: Object.fromEntries(changes) });
+    if (!this.manual && this.settings.prompt !== this.device) this.asking = false;
+    return true;
+  }
+
+  get dailyBreak() {
+    return this.entries.find(e => e.mode === "daily");
+  }
+
+  record(key) {
+    const { color, mode } = this.settings;
+    if (key === "break" && mode === "daily" && this.dailyBreak) return this.undo(this.dailyBreak.id);
+    const label = { break: "Short break", yellow: "Restlessness", red: "Overload" }[key];
+    return this.add("entry", { label, color: key === "break" ? color : key, mode: key === "break" ? mode : "repeat" });
+  }
+
+  undo(target) {
+    const targets = this.dailyBreak?.id === target
+      ? this.active.filter(e => e.mode === "daily").map(e => e.id) : [target];
+    return this.add("undo", { targets });
+  }
+
+  startCheck() {
+    if (this.answeredHere) return;
+    this.manual = true;
+    this.asking = true;
+  }
+
+  reveal() {
+    this.asking = false;
+    this.local.revealed.add(this.day);
+  }
+
+  answer(impression) {
+    if (!this.asking || this.answeredHere) return;
+    this.reveal();
+    this.add("answer", { impression, result: this.result });
+  }
+
+  get result() {
+    if (this.asking || !this.local.revealed.has(this.day)) return null;
+    const entries = this.entries;
+    const color = ["red", "yellow", "green"].find(c => entries.some(e => e.color === c)) ?? "unknown";
+    const names = [...new Set(entries.filter(e => e.color === color).map(e => e.label))].join(" and ");
+    const reason = {
+      red: `Red from ${names}. A single red entry outweighs all other entries.`,
+      yellow: `Yellow from ${names}. There are no red entries.`,
+      green: `Only green entries so far (${names}).`,
+      unknown: "No entries here for today.",
+    }[color];
+    return { color, reason, provisional: !this.local.signedIn };
+  }
+}
+
+// Also run the same example under Node without a build or a web server.
+if (typeof module !== "undefined") module.exports = DailyExample;

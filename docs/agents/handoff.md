@@ -7,23 +7,19 @@ tracks the [16 work packages](../architecture/implementation-plan-v0.2.0.md#work
 [R1 acceptance](https://github.com/happticde/mood-observer/issues/67) and
 [R2 manual release preparation](https://github.com/happticde/mood-observer/issues/84).
 
-**On resumption.** [PR #87](https://github.com/happticde/mood-observer/pull/87)
-merged the pilot plan. Check the working tree and the actual `main`
-revision. Before selecting work, verify the [live project](https://github.com/orgs/happticde/projects/3),
+**On resumption.** Check the working tree, [live project](https://github.com/orgs/happticde/projects/3),
 linked pull requests and [GitHub Actions](https://github.com/happticde/mood-observer/actions).
-Keep one implementation issue active.
+[A1 #68](https://github.com/happticde/mood-observer/issues/68) introduced
+the [fast checks](dev-env.md#fast-checks-for-continuous-integration) in
+[PR #88](https://github.com/happticde/mood-observer/pull/88).
 
-- **First engineering task · [A1 #68](https://github.com/happticde/mood-observer/issues/68).**
-  Check the [fast checks](dev-env.md#fast-checks-for-continuous-integration)
-  against the failed and corrected pull request revisions in #68. After
-  the owner merges, compare the trees and verify a successful push run on
-  that exact `main` commit before marking A1 Done.
-- **First product task · [A2 #69](https://github.com/happticde/mood-observer/issues/69).**
-  A2 is independent of A1. Before integrating the interface, let the owner
-  [try the synthetic prototype](../architecture/implementation-plan-v0.2.0.md#first-product-check).
-  Preserve [D-044 through D-046](../product/product-decisions.md#first-use-at-home-and-away).
-  Leave [result visibility, switching devices offline and overlapping impressions](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation)
-  open for that walkthrough.
+**Product validation · [A2 #69](https://github.com/happticde/mood-observer/issues/69).**
+Check the issue for the owner's verdict on the [standalone example](dev-env.md#daily-prototype).
+Before integration, let the owner try [both journeys](../architecture/implementation-plan-v0.2.0.md#first-product-check)
+without coaching. Record where they hesitated and what to keep, revise
+or leave open for [each interaction](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation).
+Repeat revised interactions. Carry only accepted examples into the product
+sources and [integrated validation](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)

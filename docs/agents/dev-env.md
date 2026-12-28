@@ -56,6 +56,37 @@ commit on pushes to `main`. Record the pull request head, the checked-out
 commit printed in the log and the [separate runs](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
 Track database, browser and physical Android evidence separately.
 
+### Daily prototype
+
+Open [prototype/index.html](../../prototype/index.html) directly in a
+desktop browser. Use the [A2 tasks](../architecture/implementation-plan-v0.2.0.md#first-product-check)
+with synthetic data. Let the owner try both layouts before discussing
+the three open choices. No server, installation or credentials are needed.
+
+The simulation bar switches between two authorized devices in one tab.
+Reopen retains each device's in-memory copy. Next day advances the shared
+calendar. A real reload clears the whole example. Initial setup syncs both
+devices at home. Later syncs involve only the selected device. Away
+simulates internet access without a route home. Offline has no network.
+
+Run the [model tests](../../tests/prototype/daily.test.mjs) in the fast
+suite. The workflow then runs the [browser check](../../tests/prototype/browser.mjs)
+with the runner's Google Chrome. Use Node.js 24 and the disposable profile
+created by the script. Set `CHROME_BIN` if Chrome is outside the default
+macOS location.
+
+```sh
+node --test tests/prototype/daily.test.mjs
+node tests/prototype/browser.mjs
+```
+
+Check pending and confirmed rows, the targeted correction and both
+as-seen comparisons. Inspect the live region before revealing the signal.
+Verify actual speech separately with a screen reader. The example cannot
+establish real device access, storage durability, encryption, delivery,
+recovery or capture speed. Track the owner's feedback in
+[A2 #69](https://github.com/happticde/mood-observer/issues/69).
+
 ### End-to-end examples
 
 - **Recovery.** Record two breaks, lose device state and restore. Reopen
