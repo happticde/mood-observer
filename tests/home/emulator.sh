@@ -56,9 +56,17 @@ device input keyevent 82 >/dev/null
 device 'echo "_ --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'
 echo "Android 36 emulator ready. Checking Chrome in both browsers."
 
+# Even if the runner has Node installed, the paired check must use Docker.
+mkdir "$ANDROID_USER_HOME/bin"
+for tool in node npm npx; do
+    printf '%s\n' '#!/bin/sh' 'touch "$ANDROID_USER_HOME/host-node"' 'exit 43' > "$ANDROID_USER_HOME/bin/$tool"
+    chmod +x "$ANDROID_USER_HOME/bin/$tool"
+done
+export PATH="$ANDROID_USER_HOME/bin:$PATH"
 sh tests/postgres/check-isolation.sh 18 --home --emulator &
 check=$!
 result=0
 wait "$check" || result=$?
 check=
+[ ! -e "$ANDROID_USER_HOME/host-node" ] || fail "The paired check attempted to run Node on the host."
 exit "$result"

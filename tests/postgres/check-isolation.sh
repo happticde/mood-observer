@@ -28,11 +28,12 @@ case "${2:-}" in
             --manual) group=manual ;;
             --android|--emulator)
                 group=${3#--}
-                transport=$(node tests/home/android.mjs "$group") ;;
+                transport=$(python3 -B tests/home/phone.py "$group") ;;
             *) echo "Expected --home [--manual|--android|--emulator]" >&2; exit 2 ;;
         esac
         host=tests/home/service
-        set -- -p 127.0.0.1::8080 ;;
+        set -- -p 127.0.0.1::8080
+        if [ -n "$transport" ]; then set -- "$@" -p 127.0.0.1::8081; fi ;;
     --registration) host=tests/postgres/registration; set -- -p 127.0.0.1::8080 ;;
     --sessions|--enrollment|--enrollment-group) host=tests/postgres/sessions; set -- -p 127.0.0.1::8080 -p 127.0.0.1::8081 ;;
     *) echo "Unknown check" >&2; exit 2 ;;
@@ -96,7 +97,7 @@ else
     create_instance second
     if [ "$host" = tests/home/service ]; then
         if [ -n "$transport" ]; then
-            node tests/home/run.mjs "$database" "$builder" "$sdk" "$group" "$transport" &
+            python3 -B tests/home/host.py "$database" "$builder" "$sdk" "$group" "$transport" &
             runner=$!
             result=0
             wait "$runner" || result=$?

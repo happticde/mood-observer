@@ -92,8 +92,15 @@ isolation check covers the shared database fixture.
 
 ### Desktop and Android together
 
-Use the [home test prerequisites](#home-test-instance) and Android Debug
-Bridge (`adb`). Connect one authorized physical test phone by USB. Enable
+Run from the repository root with Docker running, Python 3.9 or later
+(standard library only), desktop Chrome and Android Debug Bridge (`adb`).
+Have `node:24-alpine`, `postgres:18-alpine` and
+`mcr.microsoft.com/dotnet/sdk:10.0-noble` available locally. The [build](../../tests/home/build.sh)
+needs access to the npm registry. Both the build and the two-device
+driver run Node.js inside Docker. This command needs no host Node.js,
+npm, ChatGPT installation or Docker host networking.
+
+Connect one authorized physical test phone by USB. Enable
 [USB debugging](https://developer.android.com/tools/adb) and authorize
 this computer. Finish Chrome setup in a dedicated test profile and close
 other tabs. The test stops Chrome completely. Keep the phone unlocked
@@ -104,6 +111,7 @@ ADB="$HOME/Downloads/platform-tools/adb" sh tests/postgres/check-isolation.sh 18
 ```
 
 Set `ADB` to the executable or omit the assignment if `adb` is on `PATH`.
+Set `CHROME_BIN` if Chrome is outside the standard macOS location.
 The runner performs the [two-device rehearsal](home-runbook.md#check-both-devices-together)
 without prompts. GitHub Actions uses `--emulator` in place of `--android`
 for the same steps on a GitHub-hosted Linux runner. The [emulator script](../../tests/home/emulator.sh)
@@ -111,6 +119,14 @@ uses the Android 36 Google APIs x86_64 image. It checks the Chrome
 package before the [driver](../../tests/home/android.mjs) verifies the
 running browser. Only the disposable emulator skips Chrome's first-run
 screens automatically.
+
+The [host adapter](../../tests/home/host.py) starts desktop Chrome, runs
+the [USB commands](../../tests/home/phone.py) and owns the test containers.
+The [driver](../../tests/home/paired.mjs) uses the container's standard
+input and output to reach the two browser debugging ports. Only the
+client and test service get Docker port mappings on `127.0.0.1`.
+The driver receives read-only test files. The Docker socket and the
+browser profiles stay on the host.
 
 The runner creates two reverse port mappings for the client and service
 and one forward for Chrome debugging. On success, failure or interruption,

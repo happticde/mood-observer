@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { inBrowser } from "../interop/chrome.mjs";
-import { withPhone } from "./android.mjs";
+import { pageClient, withPageSocket } from "../postgres/sessions/android.mjs";
+import { waitForPage, withPhone } from "./android.mjs";
 
 // Each visit owns its tab until both browsers finish. Leaving the first
 // desktop visit waits for Chrome's actual exit before either can reopen.
@@ -86,18 +83,33 @@ export function observer({ origin, api, instance, signal }, name, evaluate) {
   };
 }
 
-export async function together(fixture, mode, transport) {
-  const profile = mkdtempSync(join(tmpdir(), "mood-home-"));
-  const desktop = (_, run) => inBrowser(profile, fixture.origin, false,
-    evaluate => run(observer(fixture, "Desktop", evaluate)),
-    { readySelector: "#preparation[data-ready]", observe: () => {} });
-  try {
-    await withPhone(fixture, mode, transport, (visit, quit) => {
-      const label = mode === "emulator" ? "Android emulator" : "Physical Android";
-      const phone = (cold, run) => visit(cold, evaluate => run(observer(fixture, label, evaluate)));
-      return rehearse(fixture, desktop, phone, quit);
+export async function together(fixture, mode, host) {
+  async function desktop(_, run) {
+    await host.call("desktop-launch");
+    await host.tunnel("desktop", async debug => {
+      const response = await fetch(debug + "/json/new?about:blank", {
+        method: "PUT", signal: AbortSignal.timeout(15000),
+      });
+      assert.ok(response.ok, "Cannot open the desktop test tab");
+      const { id } = await response.json();
+      await withPageSocket(debug, id, async socket => {
+        const { evaluate, page } = pageClient(socket);
+        try {
+          const url = fixture.origin + "/";
+          const navigation = await page("Page.navigate", { url });
+          assert.ok(!navigation.errorText, "Desktop navigation failed");
+          await waitForPage(evaluate, url);
+          await run(observer(fixture, "Desktop", evaluate));
+        } finally {
+          await page("Browser.close");
+        }
+      });
     });
-  } finally {
-    rmSync(profile, { recursive: true, force: true });
+    await host.call("desktop-exit");
   }
+  await withPhone(fixture, host, (visit, quit) => {
+    const label = mode === "emulator" ? "Android emulator" : "Physical Android";
+    const phone = (cold, run) => visit(cold, evaluate => run(observer(fixture, label, evaluate)));
+    return rehearse(fixture, desktop, phone, quit);
+  });
 }

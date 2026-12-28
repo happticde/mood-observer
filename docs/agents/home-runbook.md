@@ -12,8 +12,9 @@ Keep both listeners on `127.0.0.1`. Do not expose the home network.
 ## Set up and start
 
 Run the [automated check](dev-env.md#desktop-and-android-together) with
-an authorized physical phone. It handles setup, the [shared steps](#check-both-devices-together)
-and cleanup without operator input.
+an authorized physical phone. Docker runs Node.js for the build and the
+test driver. Python controls the local browsers. The command handles
+setup, the [shared steps](#check-both-devices-together) and cleanup.
 
 Each run creates fresh PostgreSQL databases. Setup reads the
 public identifier from `mood.registration_policy.instance_id`
@@ -24,9 +25,10 @@ service response against that expectation.
 
 ### Manual rehearsal
 
-For a guided check, use the [same prerequisites](dev-env.md#desktop-and-android-together)
-and a disposable desktop profile. Start the runner from the repository
-root and keep it open.
+For a guided check, use the [desktop prerequisites](dev-env.md#home-test-instance)
+including host Node.js, a disposable desktop profile and the
+[same phone setup](dev-env.md#desktop-and-android-together). Start the
+runner from the repository root and keep it open.
 
 ```sh
 sh tests/postgres/check-isolation.sh 18 --home --manual

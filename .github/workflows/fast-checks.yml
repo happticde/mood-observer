@@ -22,8 +22,7 @@ jobs:
           git checkout --quiet --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git rev-parse HEAD
-      - &node
-        name: Use Node.js 24.24.0
+      - name: Use Node.js 24.24.0
         working-directory: ${{ runner.temp }}
         run: |
           archive=node-v24.24.0-linux-x64.tar.xz
@@ -55,7 +54,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - *checkout
-      - *node
       - *images
       - name: Check the home fixture together in desktop Chrome and Android Chrome
         env:
