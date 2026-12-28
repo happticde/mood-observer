@@ -81,3 +81,14 @@ These v0.2.0 choices clarify D-017, D-024, D-030, D-037 and D-042.
 
 Review these decisions against the [success questions](product-spec.md).
 Record later changes with their evidence and identify which decisions they replace.
+
+### A2 feedback on ten indicators
+
+The owner found ten simultaneous buttons too busy. Keep separate groups
+for events and daily selections. Let the owner choose favorites and try
+swiping each group independently. The [next example](user-journeys.md#find-a-favorite-among-ten-indicators)
+also tests holding a button to prevent accidental entries.
+
+The labels, gesture and activation time are open for review. The
+[one-tap acceptance criterion](https://github.com/happticde/mood-observer/issues/67)
+still applies. A prototype comparison cannot change that release decision.

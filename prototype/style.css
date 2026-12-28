@@ -180,3 +180,55 @@ footer { margin: 2rem auto; font-size: .8rem; text-align: center; }
   aside button, aside select { font-size: .82rem; padding-inline: .55rem; }
   #simulator { max-width: 21rem; margin: auto; }
 }
+
+/* The ten-indicator comparison keeps the two groups independently reachable. */
+.capture:has(.picker:not([hidden])) .scene { padding: 1.15rem; background-position: center 42%; }
+.capture:has(.picker:not([hidden])) h1 { font-size: 2rem; }
+.picker { padding: 0 1rem 1rem; }
+.picker-tools, .pager { display: flex; align-items: center; gap: .45rem; }
+.picker-tools { justify-content: space-between; border-bottom: 1px solid var(--line); font-size: .85rem; }
+.hint { color: var(--muted); }
+#edit-favorites { flex-shrink: 0; }
+.pager { padding-block: .4rem; }
+.pager h2 { margin-right: auto; font-size: 1.05rem; }
+.pager button { min-width: 2.8rem; font-size: 1.5rem; padding: 0; line-height: 1; }
+.pager button:disabled { opacity: .55; }
+.position { font-size: .85rem; font-variant-numeric: tabular-nums; color: var(--muted); }
+.strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .6rem;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.indicator {
+  position: relative;
+  min-height: 3.8rem;
+  padding: .8rem 1rem .8rem .35rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.indicator span { color: var(--blue); margin-right: .25rem; }
+.indicator .star { position: absolute; top: .12rem; right: .15rem; font-size: .78rem; }
+.indicator[aria-pressed=true], .indicator.ready { background: var(--wash); border-color: var(--blue); }
+.indicator.holding::after {
+  content: "";
+  position: absolute;
+  bottom: .28rem;
+  left: 7%;
+  width: 86%;
+  height: 3px;
+  background: var(--blue);
+  transform-origin: left;
+  animation: hold .5s linear;
+}
+@keyframes hold { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .indicator.holding::after { animation: none; }
+}
+@container (max-width: 25rem) {
+  .indicator { font-size: .89rem; }
+  .picker { padding-inline: .75rem; }
+}

@@ -7,6 +7,7 @@
   <title>Mood Observer · Daily prototype</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="model.js"></script>
+  <script defer src="picker.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -22,6 +23,11 @@
           <option value="home">At home</option>
           <option value="away">Away · Internet</option>
           <option value="offline">Offline</option>
+        </select>
+        <select id="collection" aria-label="Compare capture options" autocomplete="off">
+          <option value="basic">3 indicators · Tap</option>
+          <option value="hold">10 indicators · Hold</option>
+          <option value="tap">10 indicators · Tap</option>
         </select>
         <button id="reopen">Reopen</button>
         <button id="next">Next day →</button>
@@ -52,8 +58,8 @@
           </label>
           <label>Recording
             <select id="mode">
-              <option value="repeat">Repeatable</option>
-              <option value="daily">Daily selection</option>
+              <option value="repeat">Each time</option>
+              <option value="daily">For today</option>
             </select>
           </label>
         </div>
@@ -95,6 +101,30 @@
           <div class="others">
             <button id="yellow">+ Restlessness</button>
             <button id="red">+ Overload</button>
+          </div>
+          <div class="picker" hidden>
+            <div class="picker-tools">
+              <span class="hint" role="status"></span>
+              <button id="edit-favorites" class="plain" aria-pressed="false">Edit favorites</button>
+            </div>
+            <section id="repeat" aria-label="Each time">
+              <div class="pager">
+                <h2>Each time</h2>
+                <button class="prev" aria-label="Previous events">‹</button>
+                <span class="position" aria-live="polite"></span>
+                <button class="next" aria-label="Next events">›</button>
+              </div>
+              <div class="strip"></div>
+            </section>
+            <section id="daily" aria-label="For today">
+              <div class="pager">
+                <h2>For today</h2>
+                <button class="prev" aria-label="Previous daily choices">‹</button>
+                <span class="position" aria-live="polite"></span>
+                <button class="next" aria-label="Next daily choices">›</button>
+              </div>
+              <div class="strip"></div>
+            </section>
           </div>
         </section>
         <section id="reflection" class="panel" aria-label="Daily check-in"></section>

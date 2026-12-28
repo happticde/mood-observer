@@ -31,6 +31,24 @@ more consistently, the evidence for behavior change remains inconclusive.
 Check F-001 and F-002 first. Repeat with the prompt visible when F-015
 is integrated. F-008 can come later.
 
+### Find a favorite among ten indicators
+
+Repeat the [A2 example](product-decisions.md#a2-feedback-on-ten-indicators)
+on both layouts before choosing an interaction for F-001 and F-002.
+
+1. With the optional check still unanswered, bring a less-used event
+   to the front. Browse the daily choices without losing the event's
+   position. Neither action records an observation.
+2. Try recording the favorite twice. Compare a tap with a short hold
+   followed by release. In the hold variant, a quick touch, a swipe
+   and an interrupted hold each leave the list unchanged.
+3. Select two different daily indicators. Deselect one and undo just
+   the second event. The other selection and first event remain.
+   No confirmation reveals the signal.
+
+Ask which headings made the difference clear and whether the extra
+effort of holding helped avoid unintended entries.
+
 ## Notice a difference before it becomes routine
 
 1. On the chosen device, the first opening of the day offers a self-check

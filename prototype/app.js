@@ -6,6 +6,27 @@ const colors = { green: "●", yellow: "▲", red: "◆", unknown: "?" };
 const routes = { home: "At home", away: "Home server out of reach", offline: "Offline" };
 const form = document.querySelector("form");
 let app;
+const collection = byId("collection");
+const advanced = document.querySelector(".picker");
+const picker = makePicker(advanced, capture);
+const favorites = { phone: ["break", "lunch"], desktop: ["break", "lunch"] };
+advanced.addEventListener("pointerdown", () => { byId("status").textContent = ""; });
+
+function showPicker(reset = false) {
+  const basic = collection.value === "basic";
+  advanced.hidden = basic;
+  byId("break").hidden = !basic;
+  document.querySelector(".others").hidden = !basic;
+  picker.cancel();
+  if (!basic) picker.update({
+    indicators: app.indicators, entries: app.entries,
+    favorites: favorites[app.device], hold: collection.value === "hold",
+  }, reset);
+}
+
+collection.onchange = () => {
+  if (!byId("today").hidden) showPicker(true);
+};
 
 function date() {
   // Synthetic calendar days shared by both devices, independent of the host clock.
@@ -14,6 +35,7 @@ function date() {
 }
 
 function view(id) {
+  picker.cancel();
   for (const screen of ["today", "lock", "setup-view"]) byId(screen).hidden = screen !== id;
   byId("settings").hidden = id !== "today";
   byId("simulator").hidden = id === "setup-view";
@@ -136,6 +158,7 @@ function render(message = "", focus) {
     ? "✓ Short break" : "+ Short break";
   if (app.settings.mode === "daily") byId("break").setAttribute("aria-pressed", String(!!app.dailyBreak));
   else byId("break").removeAttribute("aria-pressed");
+  showPicker(focus === "break");
 
   // All markup uses only fixed sample labels, simulated times and predefined choices.
   byId("reflection").innerHTML = checkIn();
@@ -146,16 +169,16 @@ function render(message = "", focus) {
     <button class="plain" data-undo="${e.id}" aria-label="Undo ${e.label} at ${e.time} on ${title(e.device)}">Undo</button>
     </li>`).join("");
   byId("status").textContent = message;
-  if (focus) byId(focus).focus();
+  if (focus === "break" && !advanced.hidden) advanced.querySelector(".indicator").focus();
+  else if (focus) byId(focus).focus();
 }
 
-for (const key of ["break", "yellow", "red"]) {
-  byId(key).onclick = () => {
-    const edit = app.record(key);
-    const action = edit.kind === "undo" ? "Selection removed" : "Saved here";
-    render(`${action} at ${edit.time} · Pending sync`);
-  };
+function capture(key) {
+  const edit = app.record(key);
+  const action = edit.kind === "undo" ? "Selection removed" : "Saved here";
+  render(`${action} at ${edit.time} · Pending sync`);
 }
+for (const key of ["break", "yellow", "red"]) byId(key).onclick = () => capture(key);
 byId("entries").onclick = event => {
   const button = event.target.closest("button");
   if (!button) return;

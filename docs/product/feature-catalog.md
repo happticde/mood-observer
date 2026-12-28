@@ -17,6 +17,10 @@ Dates and delivery commitments remain open. See the [roadmap](roadmap.md).
 | F-003 | Explainable daily signal | v0.2.0 | Match every row of the [daily rules](domain-model.md#daily-signal) and name the determining indicators. Recompute a [provisional result](user-journeys.md#request-access-to-earlier-observations) when the missing entry arrives. | F-002 |
 | F-015 | Optional self-check | v0.2.0 | On [first opening each day](user-journeys.md#notice-a-difference-before-it-becomes-routine), offer a skippable prompt only on the chosen device. Allow [manual access elsewhere](user-journeys.md#choose-where-to-offer-the-self-check), even offline. Answering, skipping or disabling the prompt leaves scoring and quick capture intact. | F-003 |
 
+For F-001 and F-002, [compare capture with ten indicators](user-journeys.md#find-a-favorite-among-ten-indicators)
+in A2. Keep the existing acceptance examples while the owner evaluates
+the revised interaction.
+
 ## Later increments
 
 | ID | Capability | Proposed target | Acceptance example | Depends on |

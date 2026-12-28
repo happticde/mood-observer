@@ -36,10 +36,10 @@ class DailyExample {
     return this.today.filter(e => e.kind === "entry" && !removed.has(e.id));
   }
   get entries() {
-    // Short break is the only configurable daily selection in this example.
+    // Merge concurrent daily selections only for the same indicator.
     const active = this.active;
-    const selection = active.findLast(e => e.mode === "daily");
-    return active.filter(e => e.mode !== "daily" || e === selection);
+    const daily = new Map(active.filter(e => e.mode === "daily").map(e => [e.key, e]));
+    return active.filter(e => e.mode !== "daily" || e === daily.get(e.key));
   }
   get comparisons() { return this.today.filter(e => e.kind === "answer"); }
   get answeredHere() { return this.comparisons.some(c => c.device === this.device); }
@@ -108,19 +108,37 @@ class DailyExample {
   }
 
   get dailyBreak() {
-    return this.entries.find(e => e.mode === "daily");
+    return this.entries.find(e => e.mode === "daily" && e.key === "break");
+  }
+
+  get indicators() {
+    const { color, mode } = this.settings;
+    return [
+      { key: "break", label: "Short break", color, mode },
+      { key: "walk", label: "Walk", color: "green", mode: "repeat" },
+      { key: "stretch", label: "Stretch", color: "green", mode: "repeat" },
+      { key: "yellow", label: "Restlessness", color: "yellow", mode: "repeat" },
+      { key: "rush", label: "Time pressure", color: "yellow", mode: "repeat" },
+      { key: "red", label: "Overload", color: "red", mode: "repeat" },
+      { key: "sleep", label: "Slept well", color: "green", mode: "daily" },
+      { key: "lunch", label: "Lunch break", color: "green", mode: "daily" },
+      { key: "extra", label: "Overtime", color: "yellow", mode: "daily" },
+      { key: "head", label: "Headache", color: "red", mode: "daily" },
+    ];
   }
 
   record(key) {
-    const { color, mode } = this.settings;
-    if (key === "break" && mode === "daily" && this.dailyBreak) return this.undo(this.dailyBreak.id);
-    const label = { break: "Short break", yellow: "Restlessness", red: "Overload" }[key];
-    return this.add("entry", { label, color: key === "break" ? color : key, mode: key === "break" ? mode : "repeat" });
+    const indicator = this.indicators.find(item => item.key === key);
+    const selected = this.entries.find(e => e.key === key && e.mode === "daily");
+    if (indicator.mode === "daily" && selected) return this.undo(selected.id);
+    return this.add("entry", indicator);
   }
 
   undo(target) {
-    const targets = this.dailyBreak?.id === target
-      ? this.active.filter(e => e.mode === "daily").map(e => e.id) : [target];
+    const selection = this.entries.find(e => e.id === target && e.mode === "daily");
+    const targets = selection
+      ? this.active.filter(e => e.mode === "daily" && e.key === selection.key).map(e => e.id)
+      : [target];
     return this.add("undo", { targets });
   }
 

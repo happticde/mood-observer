@@ -223,3 +223,32 @@ test("concurrent daily selections represent one toggle, separate from a repeat",
   app.sync();
   assert.deepEqual(app.entries, [original]);
 });
+
+test("ten choices preserve independent daily selections through offline retry and correction", () => {
+  const app = morning();
+  assert.equal(app.indicators.length, 10);
+  const a = app.record("break");
+  app.record("lunch");
+  const sleep = app.record("sleep");
+  app.record("lunch");
+  assert.deepEqual(app.entries, [a, sleep]);
+  assert.ok(app.asking);
+  assert.equal(app.result, null);
+  app.connect("home");
+  app.sync();
+  app.open("desktop");
+  app.sync();
+  app.record("lunch");
+  app.undo(sleep.id);
+  app.sync();
+  app.open("phone");
+  app.sync();
+  app.sync();
+  assert.deepEqual(app.entries.map(e => e.key), ["break", "lunch"]);
+  app.configure({ ...app.settings, mode: "daily" });
+  app.record("break");
+  app.record("break");
+  assert.deepEqual(app.entries.map(e => e.key), ["break", "lunch"]);
+  app.reveal();
+  assert.equal(app.result.color, "green");
+});
