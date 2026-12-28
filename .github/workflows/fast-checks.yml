@@ -22,7 +22,8 @@ jobs:
           git checkout --quiet --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git rev-parse HEAD
-      - name: Use Node.js 24.24.0
+      - &node
+        name: Use Node.js 24.24.0
         working-directory: ${{ runner.temp }}
         run: |
           archive=node-v24.24.0-linux-x64.tar.xz
@@ -37,7 +38,7 @@ jobs:
           CHROME_BIN: google-chrome
         run: node tests/prototype/browser.mjs
       - &images
-        name: Pull home test images
+        name: Pull test images
         run: |
           docker pull node:24-alpine
           docker pull postgres:18-alpine
@@ -48,6 +49,26 @@ jobs:
         run: |
           sh tests/postgres/check-isolation.sh 18
           sh tests/postgres/check-isolation.sh 18 --home
+
+  registration-and-enrollment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CHROME_BIN: google-chrome
+    steps:
+      - *checkout
+      - *node
+      - *images
+      - name: Check invitation registration on PostgreSQL 18
+        run: sh tests/postgres/check-isolation.sh 18 --registration
+      - name: Check core enrollment in Chrome on PostgreSQL 18
+        run: |
+          bundle=$(mktemp -d)
+          trap 'rm -rf "$bundle"' EXIT
+          curl --fail --silent --show-error --retry 3 -o "$bundle/bundle.tgz" \
+            https://registry.npmjs.org/hash-wasm/-/hash-wasm-4.13.0.tgz
+          tar -xzf "$bundle/bundle.tgz" -C "$bundle" package/LICENSE package/dist/argon2.umd.min.js
+          node tests/postgres/parallel-enrollment.mjs --focused "$bundle/package" core
 
   desktop-and-android:
     runs-on: ubuntu-24.04

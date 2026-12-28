@@ -55,9 +55,30 @@ GitHub tests the proposed merge on pull requests to `main` and the actual
 commit on pushes to `main`. Record the pull request head, the checked-out
 commit printed in the log and the [separate runs](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
 The workflow also runs the [prototype](#daily-prototype), PostgreSQL 18
-isolation and [home test instance](#home-test-instance) in Chrome. A
-separate job runs the [two-device check](#desktop-and-android-together)
-on desktop Chrome and an Android emulator.
+isolation and [home test instance](#home-test-instance) in Chrome.
+Two jobs run alongside these checks. One covers [registration and core
+enrollment](#registration-and-core-enrollment). The other runs the
+[two-device check](#desktop-and-android-together) on desktop Chrome
+and an Android emulator.
+
+### Registration and core enrollment
+
+The `registration-and-enrollment` job uses Chrome and PostgreSQL 18.
+To repeat both steps, use the [session prerequisites](#browser-sessions)
+and set `package` to the [unpacked hash-wasm directory](#local-unlock)
+outside the checkout. The workflow downloads only the pinned version.
+The runner checks the license and bundle digests before starting enrollment.
+
+```sh
+sh tests/postgres/check-isolation.sh 18 --registration
+node tests/postgres/parallel-enrollment.mjs --focused "$package" core
+```
+
+The first step checks [invitation registration](#invitation-registration).
+The second runs `check-isolation.sh 18 --enrollment-group "$package" core`
+and requires all 27 [scenario results](../../tests/postgres/enrollment-results.mjs)
+in order and a clean exit. Keep the [full matrix](#parallel-enrollment)
+for final acceptance.
 
 ### Home test instance
 
