@@ -122,16 +122,24 @@ Keyboard activation stays untimed. For the one-tap check, choose **Tap or
 click once** under **Personal preferences** during setup or in **Settings**.
 The simulation shares this preference when both devices sync at home.
 
-Run the [model tests](../../tests/prototype/daily.test.mjs) in the fast
-suite. The workflow then runs the [browser check](../../tests/prototype/browser.mjs)
+Run the [model tests](../../tests/prototype/daily.test.mjs) and
+[startup tests](../../tests/prototype/startup.test.mjs) in the fast suite.
+The workflow then runs the [browser check](../../tests/prototype/browser.mjs)
 with the runner's Google Chrome. Use Node.js 24 and the disposable profile
 created by the script. Set `CHROME_BIN` if Chrome is outside the default
 macOS location.
 
 ```sh
-node --test tests/prototype/daily.test.mjs
+node --test tests/prototype/*.test.mjs
 node tests/prototype/browser.mjs
 ```
+
+If the driver times out creating or attaching to the blank tab before
+navigation, the [prototype runner](../../tests/prototype/startup.mjs)
+logs the method and starts Chrome once more with a fresh profile after
+clean shutdown and profile removal. The full journey must pass. A second
+timeout, a browser-reported error, a failed check or failed cleanup stops
+the run. Report any retry alongside the result.
 
 Check pending and confirmed rows and the targeted correction. Verify that
 [two impressions](../product/user-journeys.md#compare-two-impressions-after-sync)
