@@ -21,12 +21,14 @@ try {
     }
     async function viewport(width) {
       await page("Emulation.setDeviceMetricsOverride", {
-        width, height: 800, deviceScaleFactor: 1, mobile: width === 360,
+        width, height: 800, deviceScaleFactor: 1, mobile: width <= 360,
       });
     }
     async function checkWidth(width) {
       assert.equal(await evaluate("innerWidth"), width);
       assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "Horizontal overflow");
+      assert.ok(await evaluate(`[...document.querySelectorAll(".panel")]
+        .every(panel => !panel.checkVisibility() || panel.scrollWidth <= panel.clientWidth)`), "Clipped panel");
     }
     async function choose(selector, value) {
       assert.ok(await visible(selector), selector);
@@ -58,8 +60,13 @@ try {
       return list.map(row => row.match(/\d{1,2}:\d{2}/)[0]);
     }
 
+    const shortBreak = ".indicator[data-key=break]";
+    const activation = () => evaluate(`${element("#activation")}.value`);
+    await viewport(320);
+    await checkWidth(320);
     await viewport(1280);
     await checkWidth(1280);
+    assert.equal(await activation(), "hold");
     await choose("#prompt", "phone");
     await click("#setup", "#next", "#phone");
     await viewport(360);
@@ -67,7 +74,7 @@ try {
     await click("#unlock");
     await checkWidth(360);
     assert.ok(await visible("#answer-green"));
-    await pressEnter("#break");
+    await pressEnter(shortBreak);
     await entries(1, /Pending/);
     assert.ok(await visible("#answer-green"));
     assert.ok(!await visible("#signal"));
@@ -85,7 +92,7 @@ try {
     assert.ok(await visible("#check"));
     assert.ok(!await visible("#signal"));
     await entries(1, /Pending/);
-    await click("#break", "#break");
+    await click(shortBreak, shortBreak);
     await choose("#connection", "home");
     const original = await entries(3, /Pending/);
     await click("#sync", "#sync");
@@ -97,7 +104,7 @@ try {
     assert.deepEqual(await entries(3, /Confirmed/), original);
     await click("#entries li:nth-child(2) button", "#sync");
     assert.deepEqual(await entries(2, /Confirmed/), [original[0], original[2]]);
-    await click("#red");
+    await click(".indicator[data-key=red]");
     assert.ok(!await visible("#signal"));
     assert.doesNotMatch(await text("#status"), /\bred\b/i);
     await click("#check", "#answer-green", "#sync");
@@ -139,7 +146,7 @@ try {
     await click("#sync", "#next", "#unlock");
     assert.ok(!await visible("#answer-green"));
     await choose("#connection", "offline");
-    await click("#check", "#break");
+    await click("#check", shortBreak);
     assert.ok(await visible("#answer-green"));
     assert.ok(!await visible("#signal"));
     await click("#desktop", "#unlock", "#sync");
@@ -147,12 +154,12 @@ try {
     assert.equal(await text("#handover"), "");
     await click("#settings");
     await choose("#prompt", "off");
-    await click("#setup", "#sync", "#next", "#unlock", "#break");
+    await click("#setup", "#sync", "#next", "#unlock", shortBreak);
     assert.ok(!await visible("#answer-green"));
     await click("#show");
     assert.match(await text("#signal"), /Green/);
 
-    // Compare ten indicators while the phone's automatic check is still unanswered.
+    // Both groups fit on their first page without paging controls.
     await click("#phone", "#unlock");
     await choose("#connection", "home");
     await click("#sync", "#settings");
@@ -160,13 +167,16 @@ try {
     await click("#setup", "#sync", "#next");
     await choose("#connection", "away");
     await click("#unlock");
-    await choose("#collection", "hold");
     await checkWidth(360);
-    async function indicators(group, position) {
-      assert.equal(await text(group + " .position"), position);
+    assert.equal(await text("#repeat h2"), "Events");
+    assert.equal(await text("#daily h2"), "Daily attributes");
+    async function indicators(group, count, position) {
+      for (const control of [".prev", ".position", ".next"])
+        assert.equal(await visible(group + " " + control), !!position, group + " " + control);
+      if (position) assert.equal(await text(group + " .position"), position);
       const keys = await evaluate(`[...document.querySelectorAll("${group} .indicator")]
         .filter(button => button.checkVisibility()).map(button => button.dataset.key)`);
-      assert.equal(keys.length, 2);
+      assert.equal(keys.length, count);
       return keys;
     }
     async function center(key) {
@@ -191,8 +201,12 @@ try {
       if (action === "swipe") await pointer("mouseMoved", -100);
       await pointer("mouseReleased", action === "swipe" ? -100 : 0);
     }
-    const first = await indicators("#repeat", "1 / 3");
-    const daily = await indicators("#daily", "1 / 2");
+    const first = await indicators("#repeat", 6);
+    const daily = await indicators("#daily", 4);
+    await viewport(320);
+    await checkWidth(320);
+    await viewport(360);
+    assert.equal(new Set([...first, ...daily]).size, 10);
     assert.ok(first.includes("break"));
     await gesture("break", "short");
     assert.deepEqual(await rows("#entries"), []);
@@ -203,48 +217,67 @@ try {
     const saved = await rows("#entries");
 
     await gesture(first[1], "swipe");
-    const second = await indicators("#repeat", "2 / 3");
-    assert.deepEqual(await indicators("#daily", "1 / 2"), daily);
+    assert.deepEqual(await indicators("#repeat", 6), first);
+    assert.deepEqual(await indicators("#daily", 4), daily);
     assert.deepEqual(await rows("#entries"), saved);
-    await click("#repeat .next", "#daily .next");
-    const third = await indicators("#repeat", "3 / 3");
-    const rest = await indicators("#daily", "2 / 2");
-    assert.equal(new Set([...first, ...second, ...third, ...daily, ...rest]).size, 10);
-    await click("#repeat .prev", "#daily .prev");
-    assert.deepEqual(await indicators("#repeat", "2 / 3"), second);
     await click("#edit-favorites");
     const favorite = "#repeat .indicator[aria-pressed=false]";
     const key = await evaluate(`${element(favorite)}.dataset.key`);
     await click(favorite);
     assert.ok(await visible(`#repeat [data-key="${key}"][aria-pressed=true]`));
     await click("#edit-favorites");
-    assert.equal((await indicators("#repeat", "1 / 3"))[0], key);
+    assert.equal((await indicators("#repeat", 6))[0], key);
     assert.deepEqual(await rows("#entries"), saved);
 
-    await choose("#collection", "tap");
-    const selection = `#daily [data-key="${daily[0]}"]`;
-    await click(selection);
+    await click("#settings");
+    assert.equal(await activation(), "hold");
+    await choose("#activation", "tap");
+    await click("#setup");
+    assert.ok(await visible("#answer-green"));
+    await gesture("break", "short");
+    await entries(2, /Pending/);
+    assert.ok(await visible("#answer-green"));
+    assert.ok(!await visible("#signal"));
+    await click("#entries li:last-child button");
+    await click("#reopen", "#unlock");
+    await gesture(daily[0], "short");
     assert.equal((await rows("#entries")).length, 2);
-    await click(selection);
+    await gesture(daily[0], "short");
     assert.deepEqual(await rows("#entries"), saved);
     assert.ok(!await visible("#signal"));
 
-    // Exercise native touch cancellation separately from the mouse driver.
+    // Moving Short break into daily attributes overflows only that group.
+    await click("#settings");
+    assert.equal(await activation(), "tap");
+    await choose("#activation", "hold");
+    await choose("#mode", "daily");
+    await click("#setup");
+    const events = await indicators("#repeat", 5);
+    assert.deepEqual(new Set(events), new Set(first.filter(item => item !== "break")));
+    const pageOne = await indicators("#daily", 4, "1 / 2");
     await page("Emulation.setTouchEmulationEnabled", { enabled: true });
-    await choose("#collection", "hold");
-    await click("#reopen", "#unlock");
-    assert.equal((await indicators("#repeat", "1 / 3"))[0], key);
     const touch = (type, ...touchPoints) => page("Input.dispatchTouchEvent", { type, touchPoints });
+    const right = await center(pageOne[1]);
+    await touch("touchStart", right);
+    await touch("touchMove", { x: right.x - 100, y: right.y });
+    await touch("touchEnd");
+    const pageTwo = await indicators("#daily", 1, "2 / 2");
+    assert.deepEqual(new Set([...pageOne, ...pageTwo]), new Set([...daily, "break"]));
+    assert.deepEqual(await indicators("#repeat", 5), events);
+    await click("#daily .prev");
+    assert.deepEqual(await indicators("#daily", 4, "1 / 2"), pageOne);
+    assert.deepEqual(await rows("#entries"), saved);
+
+    // Exercise native touch cancellation separately from the mouse driver.
+    await click("#settings");
+    await choose("#mode", "repeat");
+    await click("#setup", "#reopen", "#unlock");
+    assert.equal((await indicators("#repeat", 6))[0], key);
+    assert.deepEqual(await indicators("#daily", 4), daily);
     await touch("touchStart", await center(key));
     await delay(650);
     await touch("touchCancel");
     assert.deepEqual(await rows("#entries"), saved);
-    const right = await center(daily[1]);
-    await touch("touchStart", right);
-    await touch("touchMove", { x: right.x - 100, y: right.y });
-    await touch("touchEnd");
-    await indicators("#daily", "2 / 2");
-    await indicators("#repeat", "1 / 3");
     await touch("touchStart", await center("break"));
     await delay(650);
     await touch("touchEnd");
@@ -258,18 +291,50 @@ try {
     await touch("touchMove", { x: start.x, y: start.y - 80 });
     await touch("touchEnd");
     assert.deepEqual(await rows("#entries"), saved);
-    await indicators("#repeat", "1 / 3");
+    await indicators("#repeat", 6);
     await viewport(1280);
     await click("#desktop", "#unlock");
     await checkWidth(1280);
-    assert.deepEqual(await indicators("#repeat", "1 / 3"), first);
-    await pressEnter("#repeat [data-key=break]", true);
+    assert.deepEqual(await indicators("#repeat", 6), first);
+    await pressEnter(shortBreak, true);
     await entries(1, /Pending/);
     await gesture("break", "short");
     assert.doesNotMatch(await text("#status"), /saved/i);
     await entries(1, /Pending/);
+
+    // The activation setting reaches the other device only through home sync.
+    await click("#phone", "#unlock", "#settings");
+    await choose("#activation", "tap");
+    await click("#setup");
+    await choose("#connection", "home");
+    await click("#sync", "#desktop", "#unlock", "#settings");
+    assert.equal(await activation(), "hold");
+    await click("#cancel", "#sync", "#settings");
+    assert.equal(await activation(), "tap");
+    await click("#cancel");
+    const synced = await rows("#entries");
+    await gesture("break", "short");
+    assert.equal((await rows("#entries")).length, synced.length + 1);
+
+    // Test both overflowing groups without adding more choices to the owner example.
+    await evaluate(`picker.update({
+      indicators: [...app.indicators,
+        { key: "tea", label: "Tea", mode: "repeat" },
+        { key: "sun", label: "Sunshine", mode: "daily" }],
+      favorites: [], entries: [], hold: false
+    }, true)`);
+    const before = await rows("#entries");
+    const eventsPage = await indicators("#repeat", 6, "1 / 2");
+    const attributesPage = await indicators("#daily", 4, "1 / 2");
+    await gesture(eventsPage[1], "swipe");
+    assert.deepEqual(await indicators("#repeat", 1, "2 / 2"), ["tea"]);
+    assert.deepEqual(await indicators("#daily", 4, "1 / 2"), attributesPage);
+    await click("#daily .next");
+    assert.deepEqual(await indicators("#daily", 1, "2 / 2"), ["sun"]);
+    assert.deepEqual(await indicators("#repeat", 1, "2 / 2"), ["tea"]);
+    assert.deepEqual(await rows("#entries"), before);
   }, { requireWorker: false });
 } finally {
   rmSync(profile, { recursive: true, force: true });
 }
-console.log("Prototype browser checks passed at 1280 and 360 CSS pixels.");
+console.log("Prototype browser checks passed at 1280, 360 and 320 CSS pixels.");

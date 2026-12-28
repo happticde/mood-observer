@@ -84,11 +84,12 @@ Record later changes with their evidence and identify which decisions they repla
 
 ### A2 feedback on ten indicators
 
-The owner found ten simultaneous buttons too busy. Keep separate groups
-for events and daily selections. Let the owner choose favorites and try
-swiping each group independently. The [next example](user-journeys.md#find-a-favorite-among-ten-indicators)
-also tests holding a button to prevent accidental entries.
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-048 | Group indicators under “Events” (“Ereignisse”) and “Daily attributes” (“Tagesmerkmale”). Start with six event slots and four daily slots. Put favorites first and let each group page independently by swipe or button when it overflows. Default to holding an indicator to record it. Offer a personal setting for a single tap or click. | Keep familiar choices close, distinguish repeated events from daily toggles and prevent accidental entries while browsing. |
 
-The labels, gesture and activation time are open for review. The
+The [A2 example](user-journeys.md#find-a-favorite-among-ten-indicators)
+uses half a second followed by release, a shared recording preference and
+device-specific favorites. These details still need a trial. Check the
 [one-tap acceptance criterion](https://github.com/happticde/mood-observer/issues/67)
-still applies. A prototype comparison cannot change that release decision.
+with single tap enabled. The integrated check remains open.

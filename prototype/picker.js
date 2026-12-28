@@ -5,6 +5,7 @@ function makePicker(root, record) {
   const edit = root.querySelector("#edit-favorites");
   const hint = root.querySelector(".hint");
   const pages = { repeat: 0, daily: 0 };
+  const capacity = { repeat: 6, daily: 4 };
   let editing = false, press, state, order;
 
   function instructions() {
@@ -30,8 +31,10 @@ function makePicker(root, record) {
     for (const mode of Object.keys(pages)) {
       const group = root.querySelector("#" + mode);
       const keys = order.filter(key => indicators.find(item => item.key === key).mode === mode);
-      const last = Math.ceil(keys.length / 2) - 1;
+      const size = capacity[mode];
+      const last = Math.ceil(keys.length / size) - 1;
       const page = pages[mode] = Math.max(0, Math.min(last, pages[mode]));
+      for (const control of group.querySelectorAll(".prev, .next, .position")) control.hidden = last === 0;
       group.querySelector(".prev").disabled = page === 0;
       group.querySelector(".next").disabled = page === last;
       const position = group.querySelector(".position");
@@ -39,7 +42,7 @@ function makePicker(root, record) {
       if (position.textContent !== number) position.textContent = number;
       const strip = group.querySelector(".strip");
       strip.replaceChildren();
-      for (const key of keys.slice(page * 2, page * 2 + 2)) {
+      for (const key of keys.slice(page * size, (page + 1) * size)) {
         const { label } = indicators.find(item => item.key === key);
         const count = entries.filter(e => e.key === key && e.mode === mode).length;
         const star = favorites.includes(key);

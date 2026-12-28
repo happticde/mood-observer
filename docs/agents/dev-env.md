@@ -69,13 +69,15 @@ calendar. A real reload clears the whole example. Initial setup syncs both
 devices at home. Later syncs involve only the selected device. Away
 simulates internet access without a route home. Offline has no network.
 
-For the [ten-indicator comparison](../product/user-journeys.md#find-a-favorite-among-ten-indicators),
-the simulation bar offers **10 indicators · Hold** and **10 indicators · Tap**.
-Both use the same sample records. Favorites belong to the selected device
-in this example. Each group has separate pages and arrow buttons.
-In Hold, a pointer must stay on the button for half a second before
-release. Keyboard activation stays untimed. The original three-indicator
-example remains available for the one-tap check.
+The [ten-indicator example](../product/user-journeys.md#find-a-favorite-among-ten-indicators)
+starts with six events and four daily attributes. Mark favorites separately
+on each device. To try paging, change Short break to a daily attribute.
+Only the overflowing group gains arrows and a second page to swipe to.
+
+By default, hold an indicator for half a second and release to record.
+Keyboard activation stays untimed. For the one-tap check, choose **Tap or
+click once** under **Personal preferences** during setup or in **Settings**.
+The simulation shares this preference when both devices sync at home.
 
 Run the [model tests](../../tests/prototype/daily.test.mjs) in the fast
 suite. The workflow then runs the [browser check](../../tests/prototype/browser.mjs)

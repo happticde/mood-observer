@@ -179,7 +179,7 @@ test("changing only the offline color cannot override a pending device switch", 
   app.sync();
   app.open("desktop");
   app.sync();
-  assert.deepEqual(app.settings, { color: "yellow", mode: "repeat", prompt: "desktop" });
+  assert.deepEqual(app.settings, { color: "yellow", mode: "repeat", prompt: "desktop", activation: "hold" });
   app.configure(app.settings);
   assert.deepEqual(app.pending, []);
 });
@@ -251,4 +251,34 @@ test("ten choices preserve independent daily selections through offline retry an
   assert.deepEqual(app.entries.map(e => e.key), ["break", "lunch"]);
   app.reveal();
   assert.equal(app.result.color, "green");
+});
+
+test("hold is the default and tap follows the simulated account only after sync", () => {
+  const app = morning();
+  assert.equal(app.settings.activation, "hold");
+  assert.deepEqual(app.indicators.map(i => i.mode), [...Array(6).fill("repeat"), ...Array(4).fill("daily")]);
+  const pending = app.record("break");
+  app.open("desktop");
+  app.configure({ ...app.settings, activation: "tap" });
+  app.sync();
+  app.open("phone");
+  assert.equal(app.settings.activation, "hold");
+  assert.deepEqual(app.pending, [pending]);
+  app.configure({ ...app.settings, color: "yellow" });
+  app.connect("home");
+  app.sync();
+  app.sync();
+  assert.equal(app.settings.activation, "tap");
+  assert.equal(app.settings.color, "yellow");
+  assert.equal(app.result, null);
+  assert.deepEqual(app.entries, [pending]);
+  app.open("desktop");
+  app.sync();
+  assert.equal(app.settings.activation, "tap");
+  app.configure({ ...app.settings, activation: "hold" });
+  app.sync();
+  app.open("phone");
+  app.sync();
+  assert.equal(app.settings.activation, "hold");
+  assert.deepEqual(app.entries, [pending]);
 });

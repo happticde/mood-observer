@@ -4,8 +4,9 @@ Use these synthetic scenarios to review the [feature catalog](feature-catalog.md
 The first two journeys represent independent ways to benefit from v0.2.0.
 For both, first save the [recovery document](../architecture/decisions/006-local-account-recovery.md#one-recovery-document)
 and enter the requested parts of both secrets. Verify them locally before
-recording the first personal observation. Routine entries keep their
-one-tap flow.
+recording the first personal observation. Try the default hold gesture first.
+For the one-tap steps below, enable single tap in personal preferences
+as described in [D-048](product-decisions.md#a2-feedback-on-ten-indicators).
 
 ## Take more breaks without waiting for a warning
 
@@ -34,20 +35,24 @@ is integrated. F-008 can come later.
 ### Find a favorite among ten indicators
 
 Repeat the [A2 example](product-decisions.md#a2-feedback-on-ten-indicators)
-on both layouts before choosing an interaction for F-001 and F-002.
+on both layouts for F-001 and F-002.
 
-1. With the optional check still unanswered, bring a less-used event
-   to the front. Browse the daily choices without losing the event's
-   position. Neither action records an observation.
-2. Try recording the favorite twice. Compare a tap with a short hold
-   followed by release. In the hold variant, a quick touch, a swipe
-   and an interrupted hold each leave the list unchanged.
-3. Select two different daily indicators. Deselect one and undo just
-   the second event. The other selection and first event remain.
-   No confirmation reveals the signal.
+1. With the optional check unanswered, find six events and four daily
+   attributes. Mark a less-used event as a favorite. It moves to the
+   front when editing ends. No observation appears.
+2. With the default setting, a quick touch, a swipe and an interrupted
+   hold leave the list unchanged. Hold and release the favorite twice.
+   Two separate events appear.
+3. Select two daily attributes. Deselect one and undo just the second
+   event. The other selection and first event remain. No confirmation
+   reveals the signal.
+4. Enable single tap. Reopen offline and record the favorite in one tap.
+   Changing the preference leaves all earlier observations intact.
+5. Move a different event into daily attributes. Browse the fifth attribute
+   by swipe or arrow. The event group stays in place. No entry changes.
 
-Ask which headings made the difference clear and whether the extra
-effort of holding helped avoid unintended entries.
+Ask whether holding prevented unintended entries and how easily the
+user found a favorite.
 
 ## Notice a difference before it becomes routine
 

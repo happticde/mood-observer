@@ -6,27 +6,11 @@ const colors = { green: "●", yellow: "▲", red: "◆", unknown: "?" };
 const routes = { home: "At home", away: "Home server out of reach", offline: "Offline" };
 const form = document.querySelector("form");
 let app;
-const collection = byId("collection");
-const advanced = document.querySelector(".picker");
-const picker = makePicker(advanced, capture);
+const settingKeys = ["color", "mode", "prompt", "activation"];
+const panel = document.querySelector(".picker");
+const picker = makePicker(panel, capture);
 const favorites = { phone: ["break", "lunch"], desktop: ["break", "lunch"] };
-advanced.addEventListener("pointerdown", () => { byId("status").textContent = ""; });
-
-function showPicker(reset = false) {
-  const basic = collection.value === "basic";
-  advanced.hidden = basic;
-  byId("break").hidden = !basic;
-  document.querySelector(".others").hidden = !basic;
-  picker.cancel();
-  if (!basic) picker.update({
-    indicators: app.indicators, entries: app.entries,
-    favorites: favorites[app.device], hold: collection.value === "hold",
-  }, reset);
-}
-
-collection.onchange = () => {
-  if (!byId("today").hidden) showPicker(true);
-};
+panel.addEventListener("pointerdown", () => { byId("status").textContent = ""; });
 
 function date() {
   // Synthetic calendar days shared by both devices, independent of the host clock.
@@ -56,7 +40,7 @@ function lock(device) {
 
 form.onsubmit = event => {
   event.preventDefault();
-  const settings = { color: byId("color").value, mode: byId("mode").value, prompt: byId("prompt").value };
+  const settings = Object.fromEntries(settingKeys.map(key => [key, byId(key).value]));
   let message;
   if (!app) {
     app = new DailyExample(settings);
@@ -65,7 +49,7 @@ form.onsubmit = event => {
     message = app.configure(settings) ? "Settings saved here. Pending sync." : "Settings unchanged.";
   }
   view("today");
-  render(message, "break");
+  render(message, "picker");
 };
 
 byId("settings").onclick = () => {
@@ -73,7 +57,7 @@ byId("settings").onclick = () => {
   byId("location").textContent = title(app.device) + " · " + routes[app.local.connection];
   byId("heading").textContent = "Settings";
   byId("intro").textContent = "Changes apply to new entries. Sync each device at home to update it.";
-  for (const key of ["color", "mode", "prompt"]) byId(key).value = app.settings[key];
+  for (const key of settingKeys) byId(key).value = app.settings[key];
   byId("setup").textContent = "Save settings";
   byId("cancel").hidden = false;
   byId("color").focus();
@@ -95,7 +79,7 @@ byId("reset").onclick = () => {
 byId("unlock").onclick = () => {
   app.open(app.device);
   view("today");
-  render("", "break");
+  render("", "picker");
 };
 byId("connection").onchange = event => {
   app.connect(event.target.value);
@@ -154,11 +138,10 @@ function render(message = "", focus) {
   byId("sync").textContent = connection !== "home" ? "Sync at home" : signedIn ? "Sync" : "Sign in & sync";
   byId("handover").textContent = app.handover;
   byId("date").textContent = date();
-  byId("break").textContent = app.settings.mode === "daily" && app.dailyBreak
-    ? "✓ Short break" : "+ Short break";
-  if (app.settings.mode === "daily") byId("break").setAttribute("aria-pressed", String(!!app.dailyBreak));
-  else byId("break").removeAttribute("aria-pressed");
-  showPicker(focus === "break");
+  picker.update({
+    indicators: app.indicators, entries: app.entries,
+    favorites: favorites[app.device], hold: app.settings.activation === "hold",
+  }, focus === "picker");
 
   // All markup uses only fixed sample labels, simulated times and predefined choices.
   byId("reflection").innerHTML = checkIn();
@@ -169,7 +152,7 @@ function render(message = "", focus) {
     <button class="plain" data-undo="${e.id}" aria-label="Undo ${e.label} at ${e.time} on ${title(e.device)}">Undo</button>
     </li>`).join("");
   byId("status").textContent = message;
-  if (focus === "break" && !advanced.hidden) advanced.querySelector(".indicator").focus();
+  if (focus === "picker") panel.querySelector(".indicator").focus();
   else if (focus) byId(focus).focus();
 }
 
@@ -178,7 +161,6 @@ function capture(key) {
   const action = edit.kind === "undo" ? "Selection removed" : "Saved here";
   render(`${action} at ${edit.time} · Pending sync`);
 }
-for (const key of ["break", "yellow", "red"]) byId(key).onclick = () => capture(key);
 byId("entries").onclick = event => {
   const button = event.target.closest("button");
   if (!button) return;

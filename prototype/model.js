@@ -23,7 +23,7 @@ class DailyExample {
   get other() { return this.device === "phone" ? "desktop" : "phone"; }
   get edits() { return [...this.local.log.values()].sort((a, b) => a.id - b.id); }
   get settings() {
-    const settings = {};
+    const settings = { activation: "hold" };
     for (const edit of this.edits) {
       if (edit.kind === "settings") Object.assign(settings, edit.settings);
     }
@@ -105,10 +105,6 @@ class DailyExample {
     this.add("settings", { settings: Object.fromEntries(changes) });
     if (!this.manual && this.settings.prompt !== this.device) this.asking = false;
     return true;
-  }
-
-  get dailyBreak() {
-    return this.entries.find(e => e.mode === "daily" && e.key === "break");
   }
 
   get indicators() {

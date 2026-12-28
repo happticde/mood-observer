@@ -12,7 +12,7 @@ take one on a busy day. Mood Observer helps people notice those patterns
 and act on their own terms.
 
 Users define their own signs of balance, strain and overload. They can record
-an observation in one tap, see why the day has a particular color and choose
+an observation, see why the day has a particular color and choose
 what to do next. The colors describe personal rules. They carry no clinical
 interpretation.
 
@@ -47,12 +47,15 @@ Choose [one device](product-decisions.md#first-use-at-home-and-away) to
 offer a voluntary self-check after unlock on the first opening of the day.
 On other devices the user can start it manually. Let them skip or disable
 the prompt. Give them the opportunity to answer before revealing the signal.
-A repeatable green break remains one tap away while the prompt is visible.
-Recording a break leaves the self-check unanswered.
+A repeatable green break remains available while the prompt is visible.
+Recording a break leaves the self-check unanswered. By default, hold an
+indicator to record it. Users can [enable single tap](product-decisions.md#a2-feedback-on-ten-indicators)
+in personal preferences.
 
 The initial usability target is one tap or click in under five seconds for
-a configured action on the open app screen. Test this on both device types,
-including offline. Require no typing or confirmation for routine entries.
+a configured action on the open app screen with single tap enabled. Test
+this on both device types, including offline. Also try the default gesture
+and check for accidental entries. Require no typing or confirmation for routine entries.
 Separately, measure the effort to record a break starting on the phone's
 home screen with the app closed. Use this baseline to evaluate mobile shortcuts.
 

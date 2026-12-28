@@ -53,7 +53,7 @@ button.plain:hover { text-decoration: underline; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 aside { background: #172f49; color: white; font-size: .875rem; }
 aside :focus-visible { outline-color: #ffdc9b; }
-.bar, #simulator, header, .delivery, .actions, .others, .answers, #entries li {
+.bar, #simulator, header, .delivery, .actions, .answers, #entries li {
   display: flex;
   align-items: center;
   gap: .65rem;
@@ -108,10 +108,11 @@ small { display: block; font-size: .83rem; }
 #setup-view .scene { padding: 3rem 2.25rem 12rem; }
 #intro { font-size: 1.04rem; max-width: 19rem; margin-top: 1rem; }
 form { padding: 2.5rem; }
-.fields, .answers, .others { display: grid; gap: .7rem; grid-template-columns: 1fr 1fr; }
+.fields, .answers { display: grid; gap: .7rem; grid-template-columns: 1fr 1fr; }
 form h2 { margin-bottom: 1rem; }
 form h2:last-of-type { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1.65rem; }
 label { font-size: .9rem; font-weight: 600; }
+form > label { display: block; margin-top: 1rem; }
 form select { display: block; margin-top: .35rem; width: 100%; color: var(--ink); font-size: 1rem; font-weight: 500; }
 form p { margin: .75rem 0 1.75rem; }
 form button { width: 100%; }
@@ -122,11 +123,9 @@ form button { width: 100%; }
 #handover:not(:empty) { margin-top: .8rem; background: var(--wash); padding: .75rem; border-radius: .7rem; }
 #status { min-height: 2.75rem; padding: .7rem .25rem; color: var(--blue); font-size: .88rem; font-weight: 600; }
 .journal { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1.5rem; align-items: start; }
-.capture .scene { background-size: cover; background-position: center; padding-bottom: 1.6rem; }
-#break, #unlock { margin-top: 2rem; box-shadow: 0 3px 14px #112c5033; }
-#break { font-size: 1.18rem; background: #173d6a; border-color: #ffffff66; }
-#break:hover { background: #0c2b50; }
-.others { padding: 1rem; }
+.capture .scene { background-size: cover; background-position: center 30%; padding: 1.15rem; }
+.capture h1 { font-size: 2rem; }
+#unlock { margin-top: 2rem; box-shadow: 0 3px 14px #112c5033; }
 #reflection { grid-area: 1 / 2 / span 2; padding: 1.65rem; }
 #reflection p:not(.eyebrow) { margin-top: .7rem; }
 .answers { grid-template-columns: repeat(3, 1fr); margin: 1.35rem 0 .5rem; }
@@ -158,10 +157,7 @@ footer { margin: 2rem auto; font-size: .8rem; text-align: center; }
   form, #reflection { padding: 1.25rem; }
   form h2:last-of-type { margin-top: 1.25rem; padding-top: 1.25rem; }
   #reflection { grid-area: auto; }
-  .capture .scene { padding: 1.25rem; }
-  #break { margin-top: 1.4rem; }
-  .others { padding: .75rem; }
-  .others button, .answers button, form select { padding-inline: .25rem; font-size: .94rem; }
+  .answers button, form select { padding-inline: .25rem; font-size: .94rem; }
   .delivery { font-size: .9rem; }
   #sync { padding-inline: .6rem; }
 }
@@ -173,7 +169,6 @@ footer { margin: 2rem auto; font-size: .8rem; text-align: center; }
   .fields { grid-template-columns: 1fr; }
   .brand { font-size: 1rem; gap: .5rem; }
   .answers { gap: .3rem; }
-  .others { font-size: .9rem; gap: .3rem; }
 }
 @media (max-width: 56rem) {
   .bar, #simulator { justify-content: center; gap: .45rem; }
@@ -181,15 +176,13 @@ footer { margin: 2rem auto; font-size: .8rem; text-align: center; }
   #simulator { max-width: 21rem; margin: auto; }
 }
 
-/* The ten-indicator comparison keeps the two groups independently reachable. */
-.capture:has(.picker:not([hidden])) .scene { padding: 1.15rem; background-position: center 42%; }
-.capture:has(.picker:not([hidden])) h1 { font-size: 2rem; }
+/* Each indicator group has its own pages when it outgrows the first view. */
 .picker { padding: 0 1rem 1rem; }
 .picker-tools, .pager { display: flex; align-items: center; gap: .45rem; }
 .picker-tools { justify-content: space-between; border-bottom: 1px solid var(--line); font-size: .85rem; }
 .hint { color: var(--muted); }
 #edit-favorites { flex-shrink: 0; }
-.pager { padding-block: .4rem; }
+.pager { padding-block: .85rem .55rem; }
 .pager h2 { margin-right: auto; font-size: 1.05rem; }
 .pager button { min-width: 2.8rem; font-size: 1.5rem; padding: 0; line-height: 1; }
 .pager button:disabled { opacity: .55; }
@@ -205,8 +198,9 @@ footer { margin: 2rem auto; font-size: .8rem; text-align: center; }
 }
 .indicator {
   position: relative;
-  min-height: 3.8rem;
-  padding: .8rem 1rem .8rem .35rem;
+  min-height: 3.2rem;
+  padding: .7rem .75rem .7rem .35rem;
+  font-size: .93rem;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -227,6 +221,9 @@ footer { margin: 2rem auto; font-size: .8rem; text-align: center; }
 @keyframes hold { from { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) {
   .indicator.holding::after { animation: none; }
+}
+@container (min-width: 32rem) {
+  #repeat .strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container (max-width: 25rem) {
   .indicator { font-size: .89rem; }
