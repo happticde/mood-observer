@@ -79,7 +79,7 @@ Repeat both journeys for [integrated validation](#owner-validation-on-the-integr
 ## Work packages
 
 The [v0.2.0 milestone](https://github.com/happticde/mood-observer/milestone/2)
-covers 16 delivery issues, final acceptance and preparation for manual
+covers 17 delivery issues, final acceptance and preparation for manual
 publication. Use the [project](https://github.com/orgs/happticde/projects/3)
 for live status and order. Keep [one implementation issue active](../../AGENTS.md#standard-aidlc-workflow).
 A1 starts engineering. A2 starts product validation independently. Only
@@ -90,7 +90,8 @@ the interactions affected by an open decision need to wait for it.
 | [A1 #68](https://github.com/happticde/mood-observer/issues/68) Fast checks | None | Run the [same commands](../agents/dev-env.md#fast-checks-for-continuous-integration) locally and on GitHub (D-043). Show a controlled failure and its correction on a pull request. Verify the merge run separately. |
 | [A2 #69](https://github.com/happticde/mood-observer/issues/69) Prototype | None | Try the [two journeys](#first-product-check) with the owner under D-044 through D-047. Record accepted behavior, changes and open questions. |
 | [A3 #70](https://github.com/happticde/mood-observer/issues/70) Home test instance | A1 | Both devices reach the isolated test instance. The prepared client reopens when the service stops. Draft the [home runbook](#home-operation-and-personal-use). |
-| [B1 #71](https://github.com/happticde/mood-observer/issues/71) First enrollment | A2, A3 | Review setup separately with the owner. Use a synthetic invitation and recovery document. Verify parts of both secrets locally. Incomplete verification blocks the first save, even offline. |
+| [A4 #91](https://github.com/happticde/mood-observer/issues/91) Two-device regression | A3 | Run the [same check](../agents/dev-env.md#desktop-and-android-together) with desktop Chrome and an Android emulator in CI and with a physical test phone locally. After a cold restart, both browsers reject a different instance and reach the original twice. |
+| [B1 #71](https://github.com/happticde/mood-observer/issues/71) First enrollment | A2, A3, A4 | Review setup separately with the owner. Use a synthetic invitation and recovery document. Verify parts of both secrets locally. Incomplete verification blocks the first save, even offline. |
 | [B2 #72](https://github.com/happticde/mood-observer/issues/72) Offline unlock | B1 | Restart locked without the service. Only a successful local unlock reveals the encrypted records. Failed unlocks preserve both accounts' queues. |
 | [B3 #73](https://github.com/happticde/mood-observer/issues/73) Phone pairing | B2 | Pair the authorized phone. Check the configuration and history boundary. An unapproved device sees no records. |
 | [B4 #74](https://github.com/happticde/mood-observer/issues/74) Home sync | B3 | Record a preconfigured break offline. Restart, sign in at home and retry after a lost reply with the desktop closed. Its ordinary list later shows the break once. |
@@ -115,7 +116,7 @@ fixture runs cannot establish this journey.
 
 | Issue | Requires | Outcome |
 | --- | --- | --- |
-| [R1 #67](https://github.com/happticde/mood-observer/issues/67) Final acceptance | A1–D1 | Verify all 16 sub-issues together on [one candidate](#candidate-and-customer-validation). Record technical results and the owner's usability verdict separately. |
+| [R1 #67](https://github.com/happticde/mood-observer/issues/67) Final acceptance | A1–D1 | Verify all 17 sub-issues together on [one candidate](#candidate-and-customer-validation). Record technical results and the owner's usability verdict separately. |
 | [R2 #84](https://github.com/happticde/mood-observer/issues/84) Manual release | R1 | Prepare the workflow for the accepted source and report. The owner decides whether to publish. |
 | [P1 #85](https://github.com/happticde/mood-observer/issues/85) Personal use | D1 | Review the [independent security assessment and operating evidence](#home-operation-and-personal-use). Obtain separate owner decisions for home operation and personal data. |
 | [P2 #86](https://github.com/happticde/mood-observer/issues/86) Pilot review | P1 | After roughly two weeks of private use, [review product and process separately](#learning-from-the-pilot). Choose a concrete check for the next iteration. |
@@ -135,7 +136,7 @@ pull requests to `main` and pushes to `main`. Keep personal systems outside CI.
 | When | Evidence to require |
 | --- | --- |
 | First workflow | Use [two distinct taps with one timestamp](../../tests/devices/check_offline.mjs). Both count. Undo the first and replay both. Only the second survives. In a disposable copy, make the two taps collapse into one. Show the failed check and the corrected green run. Keep the fault out of the merge. |
-| Every change once CI exists | Run the fast suite. For documentation, check links, anchors, identifiers, dependencies, task form and whitespace. Record the revision and links to the runs. |
+| Every change once CI exists | Keep the fast suite and desktop checks. Run the [two-device check](../agents/dev-env.md#desktop-and-android-together) in a separate job. For documentation, check links, anchors, identifiers, dependencies, task form and whitespace. Record the revision and links to the runs. |
 | Client or service changes | Add builds and affected regression tests with the component. Report test coverage and untested behavior for changed paths. Check dependency changes for known advisories. Run [database isolation](../agents/dev-env.md#pooled-account-isolation) on disposable services for affected data paths. |
 | Integrated interface | Automate a browser journey through restart and delivery. Assert the reader's visible list. An empty queue missed [a delivery defect](https://github.com/happticde/mood-observer/issues/45). Check accessibility automatically and verify keyboard, screen reader and color-independent use manually. |
 
@@ -157,7 +158,8 @@ since the [v0.1.0 tag](https://github.com/happticde/mood-observer/releases/tag/v
 Run the full agreed checks and both [first-use journeys](../product/user-journeys.md)
 on one reviewed commit on `main`. Use synthetic data and isolated services.
 Report results separately for a desktop browser (disposable profile, no
-installation) and an authorized physical Android device.
+installation) and an authorized physical Android device. Record emulator
+results separately. The physical phone check remains required.
 
 | Criterion | Passing result |
 | --- | --- |

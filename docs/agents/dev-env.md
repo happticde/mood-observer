@@ -55,8 +55,9 @@ GitHub tests the proposed merge on pull requests to `main` and the actual
 commit on pushes to `main`. Record the pull request head, the checked-out
 commit printed in the log and the [separate runs](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
 The workflow also runs the [prototype](#daily-prototype), PostgreSQL 18
-isolation and [home test instance](#home-test-instance) in Chrome. Track
-physical Android evidence separately.
+isolation and [home test instance](#home-test-instance) in Chrome. A
+separate job runs the [two-device check](#desktop-and-android-together)
+on desktop Chrome and an Android emulator.
 
 ### Home test instance
 
@@ -89,11 +90,31 @@ second database's identity and two successful retries after restoring the
 original service. No account or enrollment routes run. The separate
 isolation check covers the shared database fixture.
 
-For the [two-device rehearsal](home-runbook.md#check-both-devices-together),
-use the [draft runbook](home-runbook.md) and Android Debug Bridge
-(`adb`) with [USB debugging](https://developer.android.com/tools/adb)
-on one authorized physical device with a dedicated test profile.
-Record desktop and Android results separately in [A3 #70](https://github.com/happticde/mood-observer/issues/70).
+### Desktop and Android together
+
+Use the [home test prerequisites](#home-test-instance) and Android Debug
+Bridge (`adb`). Connect one authorized physical test phone by USB. Enable
+[USB debugging](https://developer.android.com/tools/adb) and authorize
+this computer. Finish Chrome setup in a dedicated test profile and close
+other tabs. The test stops Chrome completely. Keep the phone unlocked
+and connected through cleanup. Disconnect other devices and stop emulators.
+
+```sh
+ADB="$HOME/Downloads/platform-tools/adb" sh tests/postgres/check-isolation.sh 18 --home --android
+```
+
+Set `ADB` to the executable or omit the assignment if `adb` is on `PATH`.
+The runner performs the [two-device rehearsal](home-runbook.md#check-both-devices-together)
+without prompts. GitHub Actions uses `--emulator` in place of `--android`
+for the same steps on a GitHub-hosted Linux runner.
+
+The runner creates two reverse port mappings for the client and service
+and one forward for Chrome debugging. On success, failure or interruption,
+check that it removes its own rules, test tabs, site data, temporary
+desktop profile and services. A missing or ambiguous target, denied
+authorization, skipped step, timeout, failed assertion or incomplete
+cleanup fails the check. Follow the [runbook](home-runbook.md#check-both-devices-together)
+to record separate results for desktop, emulator and physical Android.
 
 ### Daily prototype
 

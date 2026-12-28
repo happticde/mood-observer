@@ -8,10 +8,20 @@ import { certificate } from "../postgres/sessions/browser.mjs";
 import { desktop } from "./browser.mjs";
 import { operate } from "./manual.mjs";
 import { publisher } from "./publisher.mjs";
+import { together } from "./together.mjs";
 
-const [database, builder, sdk, mode] = process.argv.slice(2);
+const [database, builder, sdk, mode, transport] = process.argv.slice(2);
 const manual = mode === "manual";
-const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", timeout: 30000 }).trim();
+const paired = mode === "android" || mode === "emulator";
+const usb = manual || paired;
+function docker(...args) {
+  try {
+    return execFileSync("docker", args, { encoding: "utf8", timeout: 30000, stdio: "pipe" }).trim();
+  } catch {
+    // Docker arguments can include the instance identifier.
+    throw Error("Home fixture Docker command failed: " + args[0]);
+  }
+}
 const service = "http://" + docker("port", database, "8080/tcp");
 assert.match(service, /^http:\/\/127\.0\.0\.1:\d+$/);
 function identity(name) {
@@ -19,11 +29,11 @@ function identity(name) {
     "-c", "SELECT instance_id FROM mood.registration_policy");
 }
 const instance = identity("first");
-assert.notEqual(instance, identity("second"));
+assert.ok(instance !== identity("second"), "Expected distinct test instances");
 
 async function listen(server) {
   await once(server.listen(0, "127.0.0.1"), "listening");
-  return (manual ? "http" : "https") + "://127.0.0.1:" + server.address().port;
+  return (usb ? "http" : "https") + "://127.0.0.1:" + server.address().port;
 }
 function close(server) {
   server.close();
@@ -35,8 +45,13 @@ function shutdown() {
   if (container) docker("stop", "-t", "2", container);
   container = undefined;
 }
+const controller = new AbortController();
 process.on("exit", shutdown);
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(1));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
+  if (!paired) process.exit(1);
+  process.exitCode = 1;
+  controller.abort(Error("Two-device check interrupted"));
+});
 
 async function start(name, origin) {
   const id = identity(name);
@@ -47,7 +62,7 @@ async function start(name, origin) {
       headers: { Origin: origin }, redirect: "error", signal: AbortSignal.timeout(1000),
     }).catch(() => null);
     if (response?.ok) {
-      assert.equal(await response.text(), id);
+      assert.ok(await response.text() === id, "Service started with a different identity");
       assert.equal(response.headers.get("cache-control"), "no-store");
       assert.equal(response.headers.get("access-control-allow-origin"), origin);
       assert.ok(!response.headers.has("set-cookie") && !response.headers.has("access-control-allow-credentials"));
@@ -73,10 +88,10 @@ async function boundaries(origin) {
 }
 
 // Desktop automation pins this run's test certificate. USB uses two direct loopback ports.
-const tls = manual ? null : certificate();
-const site = manual ? createServer() : secureServer(tls);
+const tls = usb ? null : certificate();
+const site = usb ? createServer() : secureServer(tls);
 let probes = 0;
-const gateway = manual ? null : secureServer(tls, (req, res) => {
+const gateway = usb ? null : secureServer(tls, (req, res) => {
   if (req.method !== "GET" || req.url !== "/instance") return res.writeHead(404).end();
   ++probes;
   const upstream = request(service + "/instance", { headers: req.headers }, response => {
@@ -85,14 +100,19 @@ const gateway = manual ? null : secureServer(tls, (req, res) => {
   upstream.on("error", () => res.destroy()).end();
 });
 try {
-  const api = manual ? service : await listen(gateway);
-  site.on("request", publisher(api, instance));
+  const api = usb ? service : await listen(gateway);
+  const publish = publisher(api, instance);
+  site.on("request", (req, res) => {
+    if (paired && /^\/[a-f0-9-]{36}$/.test(req.url))
+      return res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" }).end("<title>Fixture</title>");
+    publish(req, res);
+  });
   const origin = await listen(site);
   await start("first", origin);
   await boundaries(origin);
-  const check = manual ? operate : desktop;
-  await check({
+  const fixture = {
     origin, api, instance, pin: tls?.pin, requests: () => probes,
+    signal: controller.signal,
     stop() {
       close(site);
       shutdown();
@@ -102,8 +122,10 @@ try {
       shutdown();
       return start("first", origin);
     },
-  });
-  assert.equal(identity("first"), instance);
+  };
+  if (paired) await together(fixture, mode, transport);
+  else await (manual ? operate : desktop)(fixture);
+  assert.ok(identity("first") === instance, "Original instance changed");
 } finally {
   if (site.listening) close(site);
   if (gateway) close(gateway);

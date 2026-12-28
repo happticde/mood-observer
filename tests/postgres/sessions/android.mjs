@@ -41,8 +41,10 @@ export async function withTab(debug, url, run, command = adb) {
     return response;
   };
   const targets = async () => (await request("list")).json();
-  const find = async () => (await targets()).find(item => item.type === "page" && item.url === url);
   await request("version");
+  const original = new Set((await targets()).map(item => item.id));
+  const find = async () => (await targets()).find(item =>
+    item.type === "page" && item.url === url && !original.has(item.id));
   await using cleanup = new AsyncDisposableStack();
   let tab;
   cleanup.defer(async () => {
@@ -67,8 +69,8 @@ export async function withTab(debug, url, run, command = adb) {
   return await run(socket);
 }
 
-async function visits(socket, origin, blank, observe, expected, run) {
-  let sequence = 0, count = 0;
+export function androidPage(socket, observe = () => {}) {
+  let sequence = 0;
   const pending = new Map();
   socket.addEventListener("message", ({ data }) => {
     const { id, result, error, method } = JSON.parse(data);
@@ -91,9 +93,6 @@ async function visits(socket, origin, blank, observe, expected, run) {
       socket.send(JSON.stringify({ id, method, params }));
     });
   }
-  const offline = value => page("Network.emulateNetworkConditions", {
-    offline: value, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
-  });
   async function evaluate(expression) {
     const { result, exceptionDetails } = await page("Runtime.evaluate", {
       expression, returnByValue: true, awaitPromise: true,
@@ -101,6 +100,15 @@ async function visits(socket, origin, blank, observe, expected, run) {
     if (exceptionDetails) throw Error("Android evaluation failed");
     return result.value;
   }
+  return { page, evaluate };
+}
+
+async function visits(socket, origin, blank, observe, expected, run) {
+  let count = 0;
+  const { page, evaluate } = androidPage(socket, observe);
+  const offline = value => page("Network.emulateNetworkConditions", {
+    offline: value, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+  });
   // A page-scoped wake lock expires on every navigation. Never change device settings.
   const awake = () => evaluate('navigator.wakeLock.request("screen").then(lock => { window.awake = lock; })');
   async function navigate(url, ready) {

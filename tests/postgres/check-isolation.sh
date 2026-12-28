@@ -3,12 +3,13 @@
 set -eu
 case "${1:-18}" in
     17|18) major=${1:-18} ;;
-    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--home [--manual]|--registration|--sessions|--enrollment DIR|--enrollment-group DIR GROUP]" >&2; exit 2 ;;
+    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--home [--manual|--android|--emulator]|--registration|--sessions|--enrollment DIR|--enrollment-group DIR GROUP]" >&2; exit 2 ;;
 esac
 
 sdk=mcr.microsoft.com/dotnet/sdk:10.0-noble
 bundle=
 group=all
+transport=
 case "${2:-}" in
     --enrollment|--enrollment-group) bundle=${3:?Expected the unpacked hash-wasm directory} ;;
 esac
@@ -25,7 +26,10 @@ case "${2:-}" in
         case "${3:-}" in
             "") group=desktop ;;
             --manual) group=manual ;;
-            *) echo "Expected --home [--manual]" >&2; exit 2 ;;
+            --android|--emulator)
+                group=${3#--}
+                transport=$(node tests/home/android.mjs "$group") ;;
+            *) echo "Expected --home [--manual|--android|--emulator]" >&2; exit 2 ;;
         esac
         host=tests/home/service
         set -- -p 127.0.0.1::8080 ;;
@@ -36,6 +40,23 @@ esac
 if [ -n "$bundle" ]; then set -- "$@" -p 127.0.0.1::8082 -p 127.0.0.1::8083; fi
 database=
 service=
+builder=
+runner=
+cleanup() {
+    status=$?
+    trap '' HUP INT TERM
+    if [ -n "$runner" ]; then
+        kill -TERM "$runner" 2>/dev/null || true
+        wait "$runner" || status=1
+    fi
+    if [ -n "$service" ]; then docker stop -t 2 "$service" >/dev/null || status=1; fi
+    if [ -n "$database" ]; then docker stop -t 1 "$database" >/dev/null || status=1; fi
+    if [ -n "$builder" ]; then docker stop -t 1 "$builder" >/dev/null || status=1; fi
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
 builder=$(docker run --rm -d --pull=never -v /out \
     -v "$PWD/$host:/repo/$host:ro" \
     -v "$PWD/tests/postgres/isolation/Runtime.cs:/repo/tests/postgres/isolation/Runtime.cs:ro" \
@@ -43,15 +64,6 @@ builder=$(docker run --rm -d --pull=never -v /out \
     -v "$PWD/server/registration:/repo/server/registration:ro" \
     -v "$PWD/server/sessions:/repo/server/sessions:ro" \
     -w "/repo/$host" -e DOTNET_CLI_TELEMETRY_OPTOUT=1 "$sdk" sleep infinity)
-cleanup() {
-    status=$?
-    if [ -n "$service" ]; then docker stop -t 2 "$service" >/dev/null || status=1; fi
-    if [ -n "$database" ]; then docker stop -t 1 "$database" >/dev/null || status=1; fi
-    docker stop -t 1 "$builder" >/dev/null || status=1
-    exit "$status"
-}
-trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
 
 # Only the build needs NuGet.
 docker exec "$builder" dotnet publish -c Release --artifacts-path /tmp/build -o /out
@@ -83,7 +95,16 @@ else
     create_instance first
     create_instance second
     if [ "$host" = tests/home/service ]; then
-        node tests/home/run.mjs "$database" "$builder" "$sdk" "$group"
+        if [ -n "$transport" ]; then
+            node tests/home/run.mjs "$database" "$builder" "$sdk" "$group" "$transport" &
+            runner=$!
+            result=0
+            wait "$runner" || result=$?
+            runner=
+            exit "$result"
+        else
+            node tests/home/run.mjs "$database" "$builder" "$sdk" "$group"
+        fi
         exit
     fi
     if [ "$host" = tests/postgres/sessions ]; then

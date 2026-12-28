@@ -14,14 +14,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Check out the exact event commit
+      - &checkout
+        name: Check out the exact event commit
         run: |
           git init --quiet
           git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout --quiet --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git rev-parse HEAD
-      - name: Use Node.js 24.24.0
+      - &node
+        name: Use Node.js 24.24.0
         working-directory: ${{ runner.temp }}
         run: |
           archive=node-v24.24.0-linux-x64.tar.xz
@@ -35,12 +37,30 @@ jobs:
         env:
           CHROME_BIN: google-chrome
         run: node tests/prototype/browser.mjs
-      - name: Build the home fixture and check isolation and cold restart
-        env:
-          CHROME_BIN: google-chrome
+      - &images
+        name: Pull home test images
         run: |
           docker pull node:24-alpine
           docker pull postgres:18-alpine
           docker pull mcr.microsoft.com/dotnet/sdk:10.0-noble
+      - name: Build the home fixture and check isolation and cold restart
+        env:
+          CHROME_BIN: google-chrome
+        run: |
           sh tests/postgres/check-isolation.sh 18
           sh tests/postgres/check-isolation.sh 18 --home
+
+  desktop-and-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - *images
+      - name: Check the home fixture together in desktop Chrome and Android Chrome
+        env:
+          CHROME_BIN: google-chrome
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          exec sh tests/home/emulator.sh
