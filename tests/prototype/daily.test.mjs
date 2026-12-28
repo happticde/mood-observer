@@ -309,7 +309,7 @@ test("disabled prompts, new selection and stale offline choice affect neither re
 });
 
 for (const first of ["phone", "desktop"]) {
-  test(`two answers remain distinct, ${first} syncs first`, () => {
+  test(`show the latest impression first with its original signal, ${first} syncs first`, () => {
     const app = morning("desktop");
     assert.equal(app.asking, false);
     app.startCheck();
@@ -317,7 +317,7 @@ for (const first of ["phone", "desktop"]) {
     app.answer("yellow");
     app.open("desktop");
     assert.ok(app.asking);
-    app.record("red");
+    const red = app.record("red");
     app.answer("green");
     const other = first === "phone" ? "desktop" : "phone";
     for (const name of [first, other, first, other]) {
@@ -326,15 +326,48 @@ for (const first of ["phone", "desktop"]) {
       app.sync();
       app.sync();
     }
+    const expected = [
+      ["08:45", "desktop", "green", "red", false],
+      ["08:15", "phone", "yellow", "green", true],
+    ];
+    const comparisons = () => app.comparisons.map(c =>
+      [c.time, c.device, c.impression, c.result.color, c.result.provisional]);
     for (const name of [first, other]) {
       app.open(name);
       assert.equal(app.result.color, "red");
-      assert.deepEqual(app.comparisons.map(c => [c.device, c.impression, c.result.color]),
-        [["phone", "yellow", "green"], ["desktop", "green", "red"]]);
-      assert.equal(app.comparisons[0].result.provisional, true);
+      assert.deepEqual(comparisons(), expected);
+    }
+    app.undo(red.id);
+    app.sync();
+    for (const name of [first, other]) {
+      app.open(name);
+      app.sync();
+      assert.equal(app.result.color, "green");
+      assert.deepEqual(comparisons(), expected);
+      assert.match(app.comparisons[0].result.reason, /Overload/);
+      assert.match(app.comparisons[1].result.reason, /Short break/);
     }
   });
 }
+
+test("two answers in the same simulated minute keep capture order, latest first", () => {
+  const app = morning();
+  app.minutes = 1439;
+  app.answer("yellow");
+  app.open("desktop");
+  app.startCheck();
+  app.answer("green");
+  for (const device of ["desktop", "phone", "desktop"]) {
+    app.open(device);
+    app.connect("home");
+    app.sync();
+  }
+  for (const device of ["phone", "desktop"]) {
+    app.open(device);
+    assert.deepEqual(app.comparisons.map(c => [c.time, c.device]),
+      [["23:59", "desktop"], ["23:59", "phone"]]);
+  }
+});
 
 test("a daily selection toggles without reinterpreting earlier repeats", () => {
   const app = morning();

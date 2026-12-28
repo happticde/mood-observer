@@ -32,7 +32,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body, h1, h2, p, ul { margin: 0; }
+body, h1, h2, p, ul, ol { margin: 0; }
 button, select {
   font: inherit;
   font-weight: 600;
@@ -132,17 +132,20 @@ form button { width: 100%; }
 .answers button { padding: .75rem .3rem; }
 .answers span span { display: block; font-size: 1.3rem; }
 #skip { display: block; margin: .25rem auto 0; }
-.actions, #comparisons:not(:empty), #signal + ul + button { margin-top: 1.25rem; }
+.actions, #check-content > #check { margin-top: 1.25rem; }
 .actions { flex-wrap: wrap; }
 #signal h2 { font-size: 1.65rem; }
 .green, .red, .yellow, .unknown { font-weight: 650; }
 .green { color: var(--green); }
 .yellow { color: var(--yellow); }
 .red { color: var(--red); }
-ul { padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+ul, ol { padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
 li { padding: .85rem 0; border-top: 1px solid var(--line); }
+#check-ins { margin: 1.5rem 0 .45rem; font-size: 1.05rem; letter-spacing: -.025em; }
 #comparisons li { display: grid; gap: .4rem; }
 #comparisons li:last-child { padding-bottom: 0; }
+.comparison-row { display: flex; justify-content: space-between; align-items: baseline; gap: .25rem .75rem; flex-wrap: wrap; }
+.comparison-row:first-child { margin-bottom: .3rem; font-size: .94rem; }
 .log { padding: .45rem .5rem; }
 .log h2 { margin-bottom: .85rem; }
 #entries time { color: var(--muted); font-size: .9rem; margin-right: .4rem; }

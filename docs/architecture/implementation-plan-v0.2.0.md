@@ -66,10 +66,10 @@ when the previous device is offline. Repeat the [switch](../product/user-journey
 before and after both devices sync. Keep manual checks and recording
 available throughout.
 
-One question remains open for the owner to try in the prototype.
-**How should two independent impressions appear after sync?** Try a
-manual answer on the offline phone and a separate answer on the chosen
-desktop. Preserve both impressions and the results originally shown.
+The owner chose [one list, newest first](../product/product-decisions.md#comparing-independent-impressions)
+for [two independent impressions](../product/user-journeys.md#compare-two-impressions-after-sync).
+Check the time, device and original result of each check-in after sync.
+Repeat both journeys with the owner before treating the prototype as accepted.
 
 ## Work packages
 
@@ -94,7 +94,7 @@ the interactions affected by an open decision need to wait for it.
 | [C3 #77](https://github.com/happticde/mood-observer/issues/77) Day correction (F-002) | C2 | Keep the day assigned offline. Only a device with access to both days can [move the record](../product/user-journeys.md#record-offline-during-a-time-zone-change). |
 | [C4 #78](https://github.com/happticde/mood-observer/issues/78) Daily signal (F-003) | C3 | Explain [all four results](../product/domain-model.md#daily-signal) offline with text and symbols. Recompute both corrected days. A late red entry can replace provisional green. |
 | [C5 #79](https://github.com/happticde/mood-observer/issues/79) Manual self-check (F-015) | C4 | Answer, skip or record while undecided. Scoring stays unchanged. After a late red entry the [saved comparison](../product/user-journeys.md#request-access-to-earlier-observations) still shows provisional green. |
-| [C6 #80](https://github.com/happticde/mood-observer/issues/80) Independent impressions (F-015) | C5 | Sync two offline answers twice. Preserve both impressions and the results originally shown. Check their presentation against the owner's decision in A2. |
+| [C6 #80](https://github.com/happticde/mood-observer/issues/80) Independent impressions (F-015) | C5 | Sync two offline answers twice. Verify the [newest-first list](../product/product-decisions.md#comparing-independent-impressions) and both original results after a correction. |
 | [C7 #81](https://github.com/happticde/mood-observer/issues/81) Daily prompt (F-015) | C6 | Verify [first opening and manual access elsewhere](../product/user-journeys.md#choose-where-to-offer-the-self-check), skipping, disabling and capture time with the prompt visible. |
 | [C8 #82](https://github.com/happticde/mood-observer/issues/82) Device change (F-015) | C7 | Switch while the old device is offline. Check the agreed handover before and after sync. Repeat C6 with one automatic and one manual answer. Preserve access rights and the other account's settings. |
 | [D1 #83](https://github.com/happticde/mood-observer/issues/83) Home rehearsal | C8 | On disposable copies, verify an update, interrupted update, rollback and restore. Check readable records, pending edits and account isolation afterwards. |

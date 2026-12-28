@@ -84,6 +84,23 @@ user found a favorite.
 Ask whether the difference prompted useful reflection. Never optimize for
 the number of red results or disagreements. Covers F-003 and F-015.
 
+### Compare two impressions after sync
+
+1. On the offline phone, record a green break and give a yellow impression.
+   The signal then is provisional green. Note the sample time.
+2. Before the phone syncs, record a red indicator on the desktop and give
+   a green impression. The signal then is red.
+3. Sync the desktop first and the phone last. Repeat sync on both devices.
+   The live signal is red. Both layouts show the later desktop check-in
+   above the earlier phone check-in. Each row keeps its original time,
+   device, impression, signal, explanation and provisional status.
+4. Undo the red entry and sync again. The live signal turns green.
+   Reopen either device. The two comparisons remain unchanged. Repeat
+   with the other sync order and check that a new day starts empty.
+
+Use [D-051](product-decisions.md#comparing-independent-impressions) for
+F-003 and F-015. Ask which result the user saw when they gave each impression.
+
 ## Choose where to offer the self-check
 
 1. Choose the desktop for automatic prompts. Sync both devices at home.

@@ -105,6 +105,21 @@ function badge(color) {
   return `<span class="${color}"><span aria-hidden="true">${colors[color]}</span> ${title(color)}</span>`;
 }
 
+function comparisonList() {
+  const answers = app.comparisons;
+  if (!answers.length) return "";
+  return `<h3 id="check-ins">My check-ins</h3>
+    <ol id="comparisons" aria-labelledby="check-ins">${answers.map(c => `<li>
+      <div class="comparison-row">
+        <strong><time datetime="${c.time}">${c.time}</time> · ${title(c.device)}</strong>
+        <small>${delivery(c)}</small>
+      </div>
+      <div class="comparison-row">My impression ${badge(c.impression)}</div>
+      <div class="comparison-row">Signal then ${badge(c.result.color)}</div>
+      <small>${c.result.provisional ? "Provisional · " : ""}${c.result.reason}</small>
+    </li>`).join("")}</ol>`;
+}
+
 function checkIn() {
   const skip = '<button class="plain" id="skip">Skip for today</button>';
   if (app.asking) {
@@ -127,12 +142,7 @@ function checkIn() {
     <p>${result.reason}</p>
     ${result.provisional ? "<p>Other entries may arrive when you sync at home.</p>" : ""}
     </div>
-    <ul id="comparisons">${app.comparisons.map(c => `<li>
-      <small>${title(c.device)} · ${c.time} · ${delivery(c)}</small>
-      <div>My impression ${badge(c.impression)}</div>
-      <div>Signal then ${badge(c.result.color)}${c.result.provisional ? " · Provisional" : ""}</div>
-      <small>${c.result.reason}</small>
-    </li>`).join("")}</ul>
+    ${comparisonList()}
     ${app.answeredHere ? "" : check}`;
 }
 

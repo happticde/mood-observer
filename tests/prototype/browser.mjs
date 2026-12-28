@@ -123,6 +123,7 @@ try {
     await click("#check", "#answer-green", "#sync");
     assert.match(await text("#signal"), /Red/);
     assert.match(await text("#signal"), /Overload/);
+    const desktopTime = await text("#comparisons li time");
     await checkWidth(1280);
 
     await viewport(360);
@@ -130,17 +131,50 @@ try {
     await entries(3, /Confirmed/);
     await click("#check", "#answer-yellow");
     assert.match(await text("#signal"), /Green/);
-    await choose("#connection", "home");
-    await click("#sync", "#sync");
-    assert.match(await text("#signal"), /Red/);
-    const comparisons = await rows("#comparisons");
-    assert.equal(comparisons.length, 2);
-    assert.ok(comparisons.some(row => /Phone/i.test(row) && /Yellow/.test(row)
-      && /Green/.test(row) && /Provisional/.test(row)));
-    assert.ok(comparisons.some(row => /Desktop/i.test(row) && /Green/.test(row) && /Red/.test(row)));
-    await checkWidth(360);
+    const phoneTime = await text("#comparisons li time");
+    for (const time of [phoneTime, desktopTime]) assert.match(time, /\d{1,2}:\d{2}/);
+    assert.notEqual(phoneTime, desktopTime);
 
-    await click("#next", "#unlock");
+    // The later phone answer keeps its provisional green even after the live signal turns red.
+    async function checkComparisons(width) {
+      await checkWidth(width);
+      assert.match(await text("#signal"), /Red/);
+      const list = await rows("#comparisons");
+      assert.equal(list.length, 2);
+      const [phone, desktop] = list;
+      assert.match(phone, /\bPhone\b/i);
+      assert.match(phone, /My impression\W*Yellow/i);
+      assert.match(phone, /Signal then\W*Green/i);
+      assert.match(phone, /Provisional/i);
+      assert.match(desktop, /\bDesktop\b/i);
+      assert.match(desktop, /My impression\W*Green/i);
+      assert.match(desktop, /Signal then\W*Red/i);
+      assert.doesNotMatch(desktop, /Provisional/i);
+      const times = await evaluate(`Array.from(document.querySelectorAll("#comparisons li"), item => {
+        const time = item.querySelector("time");
+        return time.checkVisibility() && time.innerText;
+      })`);
+      assert.deepEqual(times, [phoneTime, desktopTime]);
+      assert.ok(await evaluate(`(() => {
+        const [latest, earlier] = Array.from(document.querySelectorAll("#comparisons li"),
+          item => item.getBoundingClientRect());
+        return latest.height > 0 && earlier.height > 0 && latest.bottom <= earlier.top
+          && latest.left < earlier.right && earlier.left < latest.right;
+      })()`), "Expected both comparisons in a single column, newest first");
+    }
+    await choose("#connection", "home");
+    await click("#sync");
+    await checkComparisons(360);
+    await click("#sync", "#reopen", "#unlock");
+    await checkComparisons(360);
+    await viewport(1280);
+    await click("#desktop", "#unlock", "#sync");
+    await checkComparisons(1280);
+    await click("#sync", "#reopen", "#unlock");
+    await checkComparisons(1280);
+
+    await viewport(360);
+    await click("#phone", "#next", "#unlock");
     await beforeDecision();
     await choose("#connection", "offline");
     await click("#skip", "#reopen", "#unlock");

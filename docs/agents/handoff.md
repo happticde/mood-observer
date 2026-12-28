@@ -14,10 +14,10 @@ the [fast checks](dev-env.md#fast-checks-for-continuous-integration) in
 [PR #88](https://github.com/happticde/mood-observer/pull/88).
 
 **Product validation · [A2 #69](https://github.com/happticde/mood-observer/issues/69).**
-Check the issue for the owner's verdict on the [standalone example](dev-env.md#daily-prototype).
+The owner has chosen the [three interactions](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation).
+Check the issue for the separate verdict on the [standalone example](dev-env.md#daily-prototype).
 Before integration, let the owner try [both journeys](../architecture/implementation-plan-v0.2.0.md#first-product-check)
-without coaching. Record where they hesitated and what to keep, revise
-or leave open for [each interaction](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation).
+without coaching. Record where they hesitated and what to keep or revise.
 Repeat revised interactions. Carry only accepted examples into the product
 sources and [integrated validation](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
 

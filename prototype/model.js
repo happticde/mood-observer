@@ -52,7 +52,10 @@ class DailyExample {
     const daily = new Map(active.filter(e => e.mode === "daily").map(e => [e.key, e]));
     return active.filter(e => e.mode !== "daily" || e === daily.get(e.key));
   }
-  get comparisons() { return this.today.filter(e => e.kind === "answer"); }
+  get comparisons() {
+    // The shared simulation assigns IDs in capture order, even within one minute.
+    return this.today.filter(e => e.kind === "answer").reverse();
+  }
   get answeredHere() { return this.comparisons.some(c => c.device === this.device); }
   get decidedToday() { return this.today.some(e => e.kind === "answer" || e.kind === "skip"); }
 

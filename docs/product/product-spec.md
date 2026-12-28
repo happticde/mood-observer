@@ -53,6 +53,10 @@ disable automatic prompts.
 On every device, [keep the daily signal hidden](product-decisions.md#when-to-show-the-daily-signal)
 until the user answers or explicitly skips for that day. This includes
 provisional results, save confirmations and screen reader announcements.
+If the user answers independently on two devices, [list both impressions](product-decisions.md#comparing-independent-impressions)
+one below the other, newest first. Show each time, device and original
+signal separately from the current daily signal.
+
 A repeatable green break remains available while the prompt is visible.
 Recording a break leaves the self-check unanswered. By default, hold an
 indicator to record it. Users can [enable single tap](product-decisions.md#a2-feedback-on-ten-indicators)

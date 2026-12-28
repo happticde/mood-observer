@@ -61,7 +61,7 @@ Track database, browser and physical Android evidence separately.
 Open [prototype/index.html](../../prototype/index.html) directly in a
 desktop browser. Use the [A2 tasks](../architecture/implementation-plan-v0.2.0.md#first-product-check)
 with synthetic data. Let the owner try both layouts before discussing
-the [remaining choice](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation).
+the [revised interactions](../architecture/implementation-plan-v0.2.0.md#decisions-to-test-before-implementation).
 No server, installation or credentials are needed.
 
 The simulation bar switches between two authorized devices in one tab.
@@ -94,8 +94,12 @@ node --test tests/prototype/daily.test.mjs
 node tests/prototype/browser.mjs
 ```
 
-Check pending and confirmed rows, the targeted correction and both
-as-seen comparisons. Inspect the live region before revealing the signal.
+Check pending and confirmed rows and the targeted correction. Verify that
+[two impressions](../product/user-journeys.md#compare-two-impressions-after-sync)
+appear one below the other in reverse capture order on both layouts.
+The example's shared clock assigns a sequence number to each action,
+including two recorded in the same minute. Inspect the live region before
+revealing the signal.
 Verify that [today's answer or deliberate skip](../product/product-decisions.md#when-to-show-the-daily-signal)
 is required even on the other device or with prompts off. Sync today's
 decision at home and try again with a manual check in progress.
