@@ -35,24 +35,26 @@ outside the scope of this change.
 
 ### Fast checks for continuous integration
 
-These are the local commands proposed for the [first CI workflow](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
-Run from the root with Node.js 24.24.0, Python 3.9+ and the time zone data
-used by the [device models](#device-availability-experiment). Stop on the
-first failing command so a later success cannot hide the failure.
+Run the [same script](../../tests/ci/check-fast.sh) as the
+[read-only workflow](../../.github/workflows/fast-checks.yml) from the
+repository root. Use Git, Node.js 24.24.0, Ruby with YAML, Python 3.9+
+and [time zone data](#device-availability-experiment) for Berlin, Tokyo
+and New York. Stage new documentation and link targets before checking.
 
 ```sh
-(
-  set -e
-  node --test tests/postgres/parallel-enrollment.test.mjs tests/postgres/sessions/*.test.mjs tests/release/*.test.mjs
-  for check in tests/devices/check_*.mjs; do node "$check"; done
-  for check in tests/devices/check_*.py; do python3 -B "$check"; done
-)
+sh tests/ci/check-fast.sh
 ```
 
-The scripts exercise client logic, models, test tooling and release decisions.
-They simulate external services and publication. Record hosted results
-against the tested commit. Track database, browser and physical Android
-evidence separately.
+The first failed command stops the run. Every run checks local inline
+links and heading anchors in tracked Markdown, decision and feature IDs,
+feature dependencies, task form syntax and documentation whitespace.
+The remaining tests exercise client logic, models, test tooling and
+release decisions with simulated services and publication.
+
+GitHub tests the proposed merge on pull requests to `main` and the actual
+commit on pushes to `main`. Record the pull request head, the checked-out
+commit printed in the log and the [separate runs](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
+Track database, browser and physical Android evidence separately.
 
 ### End-to-end examples
 
