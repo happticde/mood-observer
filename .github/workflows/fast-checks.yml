@@ -29,9 +29,5 @@ jobs:
           echo "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17  $archive" | sha256sum --check
           tar -xf "$archive"
           echo "$RUNNER_TEMP/node-v24.24.0-linux-x64/bin" >> "$GITHUB_PATH"
-      - name: Demonstrate the two-tap regression in the disposable checkout
-        if: github.event_name == 'pull_request'
-        run: |
-          ruby -i -pe 'puts "  if (pending) records = [...new Map(records.map(edit => [readEdit(edit).at ?? edit.operation, edit])).values()];" if /const \{ active, conflicts \} = mergeEdits/' client/offline.ts
       - name: Check documentation and run the fast suite
         run: sh tests/ci/check-fast.sh
