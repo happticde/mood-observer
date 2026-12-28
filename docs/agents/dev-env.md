@@ -35,7 +35,7 @@ outside the scope of this change.
 
 ### Fast checks for continuous integration
 
-These are the local commands proposed for the [first workflow](../product/roadmap.md#proposed-v020-plan).
+These are the local commands proposed for the [first CI workflow](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
 Run from the root with Node.js 24.24.0, Python 3.9+ and the time zone data
 used by the [device models](#device-availability-experiment). Stop on the
 first failing command so a later success cannot hide the failure.

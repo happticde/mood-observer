@@ -63,5 +63,21 @@ D-001, D-009 and D-022. The existing privacy and recovery decisions still apply.
 | D-042 | Build for the owner's private daily use first. Keep self-hosting and support for separate accounts. Exclude commercial operation and hosting other people's data from the product goal. | Evaluate the product against the owner's routine and the effort of running it personally. |
 | D-043 | Learn the [Appsfactory AI Development Lifecycle](https://www.appsfactory.de/en/our-cases/aidlc-whitepaper) by applying it. Explain significant adaptations and make repeatable checks part of [continuous integration](../../AGENTS.md#continuous-integration) on GitHub. | The owner should be able to follow a decision from intent to verification and see which checks ran without having to request automation each time. |
 
+## First use at home and away
+
+These v0.2.0 choices clarify D-017, D-024, D-030, D-037 and D-042.
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-044 | On the device chosen under D-046, offer the optional self-check on the first opening of each day in the account's time zone. Allow skipping and keep quick recording available before answering. | Capture a first impression without making it a condition for recording a break. |
+| D-045 | Use the owner's home server for synchronization. Authorized devices record offline away from home and sync when the server is reachable again at home. | A break away from home should take the same effort as one at home. No remote access to the home network is required. |
+| D-046 | Offer the automatic self-check on one device chosen by the user. On all other devices the user can open it manually. Keep the option to disable the prompt. | A disconnected phone should not prompt again just because it has not received the desktop response. The choice affects prompting only. Devices keep equal sync rights under D-031. |
+
+## First full AIDLC pilot
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-047 | Use v0.2.0 for the [first full AI Development Lifecycle pilot](../architecture/implementation-plan-v0.2.0.md). Validate an interactive prototype early. Trace the same journeys through automated checks, independent review, home operation and the owner's feedback. | Apply D-001 and D-043 to an entire iteration. Learn whether the app helps in daily life and which development practices to keep or change. |
+
 Review these decisions against the [success questions](product-spec.md).
 Record later changes with their evidence and identify which decisions they replace.

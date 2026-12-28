@@ -13,9 +13,9 @@ Dates and delivery commitments remain open. See the [roadmap](roadmap.md).
 | F-018 | Offline recording and device sync | v0.1.0 | Record offline, reconnect twice and close the app. Open the other device later. It receives each uploaded event once. Repeat in reverse without overlapping sessions and [across a zone change](user-journeys.md#record-offline-during-a-time-zone-change). | F-017 |
 | F-023 | Personal security log and notices | Unscheduled | Review a [device conflict](user-journeys.md#review-a-device-conflict). Important changes appear on reachable authorized devices for the affected account. Entries and notices contain no observations or secrets. | F-016, F-017 |
 | F-001 | Personal indicators | v0.2.0 | Create and edit a color and mode. Past observations retain their original meaning. | F-017 |
-| F-002 | Quick capture and correction | v0.2.0 | Record seven breaks independently, undo one and see six. A daily selection toggles instead. Verify the [speed target](product-spec.md) on phone and desktop. | F-001, F-018 |
+| F-002 | Quick capture and correction | v0.2.0 | Record seven breaks offline away from home, undo one and see six on both devices after syncing at home. A daily selection toggles instead. Verify the [speed target](product-spec.md#first-daily-use) on phone and desktop. | F-001, F-018 |
 | F-003 | Explainable daily signal | v0.2.0 | Match every row of the [daily rules](domain-model.md#daily-signal) and name the determining indicators. Recompute a [provisional result](user-journeys.md#request-access-to-earlier-observations) when the missing entry arrives. | F-002 |
-| F-015 | Optional self-check | v0.2.0 | Before revealing the daily result, accept a first impression or skip. Compare both perspectives without changing the result. Disabling the prompt leaves quick capture intact. | F-003 |
+| F-015 | Optional self-check | v0.2.0 | On [first opening each day](user-journeys.md#notice-a-difference-before-it-becomes-routine), offer a skippable prompt only on the chosen device. Allow [manual access elsewhere](user-journeys.md#choose-where-to-offer-the-self-check), even offline. Answering, skipping or disabling the prompt leaves scoring and quick capture intact. | F-003 |
 
 ## Later increments
 

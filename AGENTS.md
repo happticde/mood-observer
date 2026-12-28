@@ -11,50 +11,93 @@ histories out of the repository, project board and automation logs.
 
 Read [the handoff](docs/agents/handoff.md) for context and
 [development checks](docs/agents/dev-env.md) before running project commands.
-Open only the sections relevant to the current decision or work item.
+When [resuming in a fresh chat](#keeping-context-small), verify the handoff
+before acting. Open only the sections relevant to the current decision or work item.
 
 | Question | Source |
 | --- | --- |
 | What outcome are we checking? | [Product specification](docs/product/product-spec.md) and [journeys](docs/product/user-journeys.md) |
 | What behavior is expected? | [Feature IDs](docs/product/feature-catalog.md), [domain rules](docs/product/domain-model.md) and [product decisions](docs/product/product-decisions.md) |
 | What has engineering accepted? | [Architecture decision index](docs/architecture/overview.md#client-strategy). Proposals remain open. |
+| What does the v0.2.0 pilot need? | [Work packages](docs/architecture/implementation-plan-v0.2.0.md#work-packages), [owner decisions](docs/architecture/implementation-plan-v0.2.0.md#owner-decisions) and [final acceptance #67](https://github.com/happticde/mood-observer/issues/67). |
 | What comes next? | [Mood Observer project](https://github.com/orgs/happticde/projects/3) and linked issues for delivery. See the [roadmap](docs/product/roadmap.md) for release goals. |
 
 ## Learning and applying the AIDLC
 
-Learning the [Appsfactory AI Development Lifecycle (AIDLC)](https://www.appsfactory.de/en/our-cases/aidlc-whitepaper)
-through this project is a [goal in its own right](docs/product/product-decisions.md#private-use-and-development-practice).
-At a significant decision, briefly explain the relevant whitepaper principle,
-how we adapt it for one owner and what evidence would change the decision.
-Use the current feature as the example. Keep routine updates short.
+Use [v0.2.0 as the first full pilot](docs/architecture/implementation-plan-v0.2.0.md)
+of the [Appsfactory AI Development Lifecycle (AIDLC)](https://www.appsfactory.de/en/our-cases/aidlc-whitepaper).
+Start each milestone with the owner's intended outcome and a concrete journey.
+Trace one real need from the owner's decision through delivery, private use
+and a change to the next iteration. At significant decisions, briefly explain
+the whitepaper principle, our adaptation and what evidence would change it.
+Keep routine updates short.
 
-- **Product.** Start each milestone with the owner's intended outcome and
-  a concrete journey. Identify what the owner needs to try or decide.
-- **Engineering.** Trace the journey from feature and acceptance example
-  through implementation, automated checks and independent review. Have
-  the reviewer check the original intent, including what must stay unchanged.
-- **Operations and feedback.** Consider what the owner must do to run,
-  update and recover the app. Separate technical verification from the
-  owner's judgment of usefulness. Feed conclusions back into the specification
-  and catalog. Review the process separately. Identify a missed defect or a
-  manual step worth automating. Keep the underlying observations private.
+The owner acts as **Product Pilot** for intent and usability, **Engineering
+Pilot** for technical trade-offs and merges, and **Operations Pilot** for
+home operation, personal use and publication. Reuse decisions already made.
+Ask about material choices at the point they matter. Never infer owner
+approval from passing tests, an agent review or a merge.
+
+### Agent responsibilities
+
+Use the roles relevant to the task. Give each agent the same feature,
+decision, journey, boundaries and expected result. Parallel work within one
+issue is useful when it preserves independent judgment.
+
+| Role | Contribution |
+| --- | --- |
+| Product | Turn the owner's need into a journey and an early interactive example. Record the owner's decision in the product sources. |
+| Architect | Check accepted decisions, affected dependencies, access boundaries and open trade-offs. |
+| Quality assurance (QA) | Derive the acceptance example and rejection cases from the journey before coding. Verify the visible result independently of the implementation. |
+| Coding | Implement the smallest reviewable change. Keep the tests and reproductions with it. |
+| Review | Compare the full diff and evidence with the original need. Look for an omitted sequence or an unchanged state the tests missed. |
+| Infrastructure | Automate repeatable checks and builds. Verify how failures reach reviewers and how the environment can be reproduced. |
+| Operations | Rehearse updates, interruptions and recovery on disposable copies. Report operating effort and outstanding risks. |
+
+For product changes, use a separate QA or review agent to challenge the
+implementer's assumptions. If independent review is unavailable, state the
+gap and what was checked locally. Never label self-review as independent.
+An agent review cannot satisfy a separate security assessment.
+
+### Decisions and evidence
+
+Use the [pilot checkpoints](docs/architecture/implementation-plan-v0.2.0.md#owner-decisions)
+and the existing [task form](.github/ISSUE_TEMPLATE/task.yml). In **Acceptance
+criteria**, connect the feature and decision to a visible outcome and what
+must stay unchanged. In **Verification**, link the revision, commands,
+results and independent findings. In **Handoff**, state the decision still
+needed, who acts next and any [pilot evidence](docs/architecture/implementation-plan-v0.2.0.md#learning-from-the-pilot).
+Keep one source for each result. A missing decision holds only dependent work.
+
+If the owner rejects the interaction, revise the journey and repeat the
+example. If the behavior fails, add a regression and repeat the affected
+checks. At release handoff, link the [pilot review](docs/architecture/implementation-plan-v0.2.0.md#learning-from-the-pilot)
+so it stays visible after publication. After use, update the specification
+and catalog from owner-approved conclusions and evaluate the development
+process separately. Keep observations private.
 
 ## Continuous integration
 
-Apply the whitepaper's *Checks by Design* and *Process-as-Code* principles.
-At milestone planning, inspect [GitHub Actions](https://github.com/happticde/mood-observer/actions)
-and the latest pull requests. Propose missing automation proactively, including
-builds, regression tests, coverage, accessibility and dependency checks.
-Prioritize gaps that could let a broken journey pass review.
+Apply *Checks by Design* and *Process-as-Code*. When planning a milestone,
+inspect [GitHub Actions](https://github.com/happticde/mood-observer/actions)
+and recent pull requests. Identify gaps in builds, regression tests, test
+coverage, accessibility and dependency checks proactively. For each change,
+select the [checks that cover the risk](docs/agents/dev-env.md#choosing-checks)
+before coding. Run the same versioned commands locally and in
+[continuous integration (CI)](https://docs.github.com/en/actions/get-started/continuous-integration).
+Plan automatic runs for pull requests to `main` and pushes to `main`.
+Add automation within scope or propose a specific follow-up.
 
-For each change, identify which [local checks](docs/agents/dev-env.md#choosing-checks)
-should run automatically on pull requests to `main` and after merge. Keep
-repeatable checks in version control and use the same commands locally and
-in [continuous integration (CI)](https://docs.github.com/en/actions/get-started/continuous-integration).
-Add or update automation within the authorized scope. Otherwise report the
-gap and propose a concrete follow-up. For new or changed checks, use an
-isolated synthetic case to show that a failure is reported and the correction
-passes. Keep publication manual and separate.
+- **Before recommending merge**, verify the current pull request revision,
+  applicable [quality checks](docs/architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge)
+  and review findings. A missing, skipped, pending or failed required check
+  holds the recommendation. Report gaps in GitHub enforcement separately.
+- **After merge**, verify the actual `main` commit and its runs. Repeat
+  uncovered integrations there. A green pull request alone cannot close
+  the issue.
+- **When checks change**, demonstrate a failure and correction with a
+  disposable synthetic example. Keep publication manual. Changing repository
+  rules or enabling a deployment needs its own authorization.
 
 ## Verification scope and evidence
 
@@ -119,7 +162,8 @@ publication to the user.
    acceptance issue and relevant decisions. Before implementation, trace the
    affected features and existing journeys. Define an end-to-end example
    with the starting state, actions, expected visible result and what must
-   stay unchanged. Compare known limitations with the parent requirements
+   stay unchanged. Check the relevant [owner decision](docs/architecture/implementation-plan-v0.2.0.md#owner-decisions)
+   before building a changed interaction. Compare limitations with parent requirements
    and accepted decisions. Resolve routine engineering choices independently.
    Involve the user only for material trade-offs, product decisions, fundamental
    architecture changes, blockers or required permissions. For final
@@ -133,8 +177,9 @@ publication to the user.
 4. **Implement and review.** Reproduce each defect with a failing test.
    Include the automated regression test with the fix and verify it passes.
    For new behavior, establish the acceptance test first. Implement the
-   scoped change and update relevant docs. Run the selected checks. Review
-   the full diff against the task and parent requirements, fix findings
+   scoped change and update relevant docs. Run the selected checks. Use
+   the [review responsibilities](#agent-responsibilities) to check the full
+   diff against the task and parent requirements. Fix findings
    and rerun affected checks. If a known limitation violates a requirement,
    keep the item open until fixed or the owner explicitly revises the scope.
 5. **Deliver for review.** Stage only intended files, check the staged
@@ -160,8 +205,27 @@ publication to the user.
 
 ## Keeping context small
 
-Use one conversation per major decision or work package. Record accepted
-changes in their source documents. Use the [task form](.github/ISSUE_TEMPLATE/task.yml)
-for delivery work. Keep live task progress in the linked issue once available.
-At a topic boundary, replace the short handoff with the next question, links
-and unresolved checks. Avoid transcripts and duplicate task lists.
+**Offer a fresh chat proactively.** Keep one major decision or work package
+per conversation. Suggest a switch after a product decision, a completed
+plan, a PR handoff or a release. If a long conversation obscures the next
+step, offer to resume the same task at a safe stopping point.
+
+**Prepare the handoff yourself.** Keep decisions in their source documents
+and delivery progress in the linked issue. Refresh the [project handoff](docs/agents/handoff.md)
+when the project focus changes. In a short opening message, include the
+current goal and scope, branch and relevant uncommitted or untracked work,
+checks and blockers, links to settled decisions, and **one next action**
+with its expected result. Omit transcripts, private data and duplicate lists.
+
+**Switch on explicit request.** “Continue in a new chat” or its equivalent
+in any language is enough. Create a fresh chat in the same project and
+local checkout with that message. Leave the old chat idle. If creation
+is unavailable, give the owner the ready-to-use message. A switch grants
+no new permissions and does not advance an issue or approve a decision.
+
+**Resume from evidence.** Check the branch, working tree including new files,
+and relevant issue or PR against the handoff. Reconcile stale details before
+acting. Reuse recorded decisions and ask only about material gaps. For the
+[pilot review](docs/architecture/implementation-plan-v0.2.0.md#learning-from-the-pilot),
+count handoffs where the owner had to repeat known context out of all
+observed handoffs. Keep only the counts and the reason for any gap.
