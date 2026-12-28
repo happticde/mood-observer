@@ -106,7 +106,11 @@ ADB="$HOME/Downloads/platform-tools/adb" sh tests/postgres/check-isolation.sh 18
 Set `ADB` to the executable or omit the assignment if `adb` is on `PATH`.
 The runner performs the [two-device rehearsal](home-runbook.md#check-both-devices-together)
 without prompts. GitHub Actions uses `--emulator` in place of `--android`
-for the same steps on a GitHub-hosted Linux runner.
+for the same steps on a GitHub-hosted Linux runner. The [emulator script](../../tests/home/emulator.sh)
+uses the Android 36 Google APIs x86_64 image. It checks the Chrome
+package before the [driver](../../tests/home/android.mjs) verifies the
+running browser. Only the disposable emulator skips Chrome's first-run
+screens automatically.
 
 The runner creates two reverse port mappings for the client and service
 and one forward for Chrome debugging. On success, failure or interruption,

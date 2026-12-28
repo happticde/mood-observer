@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { observer, rehearse } from "./together.mjs";
-import { selectTarget, withPorts } from "./android.mjs";
+import { selectTarget, waitForPage, withPorts } from "./android.mjs";
 
 function rehearsal(fault) {
   const steps = [];
@@ -54,10 +58,6 @@ test("a skipped visit, failed phase or interrupted restart never passes", async 
   }
 });
 
-const usb = "synthetic device usb:1 transport_id:5";
-const emulated = "emulator-5554 device transport_id:8";
-const devices = rows => "List of devices attached\n" + rows + "\n";
-
 test("a background request cannot stand in for the final retry", async () => {
   const fixture = { origin: "http://127.0.0.1:81", api: "http://127.0.0.1:82", instance: "test",
     signal: new AbortController().signal };
@@ -77,12 +77,42 @@ test("a background request cannot stand in for the final retry", async () => {
   await assert.rejects(check("Instance reachable", true), /before retry/);
 });
 
+const usb = "synthetic device usb:1 transport_id:5";
+const emulated = "emulator-5554 device transport_id:8";
+const devices = rows => "List of devices attached\n" + rows + "\n";
+
+test("a visible Android target can still have an earlier document", async () => {
+  const url = "http://127.0.0.1:81/fixture";
+  const pages = ["about:blank", url];
+  await waitForPage(expression => runInNewContext(expression, {
+    location: { href: pages.shift() }, document: { readyState: "complete", title: "Fixture" },
+  }), url);
+  assert.equal(pages.length, 0);
+});
+
+test("the documented command rejects missing or invalid targets before starting Docker", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mood-home-adb-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ADB = join(dir, "test adb");
+  writeFileSync(ADB, '#!/bin/sh\n[ "$*" = "devices -l" ] || exit 1\nprintf "%s" "$LIST"\n', { mode: 0o700 });
+  writeFileSync(join(dir, "docker"), "#!/bin/sh\nexit 42\n", { mode: 0o700 });
+  for (const [rows, message] of [
+    ["", /No Android/], [usb + "\n" + emulated, /Multiple/], [usb.replace("device", "unauthorized"), /unauthorized/],
+  ]) {
+    const result = spawnSync("sh", ["tests/postgres/check-isolation.sh", "18", "--home", "--android"], {
+      env: { PATH: dir + ":" + process.env.PATH, ADB, LIST: devices(rows) }, encoding: "utf8", timeout: 5000,
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+    assert.doesNotMatch(result.stderr, /synthetic|emulator-5554/);
+    assert.equal(result.stdout, "");
+  }
+});
+
 test("accept only one authorized transport of the requested kind", () => {
   assert.equal(selectTarget(devices(usb), "android"), "5");
   assert.equal(selectTarget(devices(emulated), "emulator"), "8");
   for (const [rows, pattern] of [
-    ["", /No Android/], [usb + "\n" + emulated, /Multiple/],
-    [usb.replace("device", "unauthorized"), /unauthorized/],
     [usb.replace("device", "offline"), /offline/],
     [usb.replace("usb:1", ""), /USB/], [emulated, /USB/],
   ]) assert.throws(() => selectTarget(devices(rows), "android"), pattern);

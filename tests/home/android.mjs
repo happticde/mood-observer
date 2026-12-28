@@ -94,6 +94,16 @@ async function openChrome(command, debug) {
   throw Error("Android Chrome unavailable. Unlock the test phone and complete Chrome setup");
 }
 
+// Chrome can advertise the target URL before the new document commits.
+export async function waitForPage(evaluate, url) {
+  const ready = new URL(url).pathname === "/" ? '!!document.getElementById("status")' : 'document.title === "Fixture"';
+  for (let i = 0; i < 150; ++i) {
+    if (await evaluate(`location.href === "${url}" && document.readyState === "complete" && ${ready}`)) return;
+    await delay(100);
+  }
+  throw Error("Android did not load the expected test document");
+}
+
 export async function withPhone({ origin, api, signal }, mode, transport, run) {
   const { command, user } = target(mode, transport);
   function checkUser() {
@@ -107,9 +117,12 @@ export async function withPhone({ origin, api, signal }, mode, transport, run) {
   await withPorts(command, origin, api, async debug => {
     let ownsData = false;
     async function clear({ page, evaluate }) {
-      await page("Storage.clearDataForOrigin", { origin, storageTypes: "service_workers,cache_storage" });
+      await page("Storage.clearDataForOrigin", {
+        origin, storageTypes: "service_workers,cache_storage,local_storage,indexeddb",
+      });
       assert.ok(await evaluate(empty), "Android test storage still present");
       ownsData = false;
+      console.log("Verified removal of Android test site data.");
     }
     function quit() {
       signal.throwIfAborted();
@@ -124,12 +137,14 @@ export async function withPhone({ origin, api, signal }, mode, transport, run) {
         const client = androidPage(socket);
         const { evaluate, page } = client;
         if (!cold) {
+          await waitForPage(evaluate, blank);
           assert.ok(await evaluate(empty), "Expected an unused Android test origin");
           ownsData = true;
           const result = await page("Page.navigate", { url: root });
           if (result.errorText) throw Error("Android navigation failed");
         }
         try {
+          await waitForPage(evaluate, root);
           await check(evaluate);
         } finally {
           if (cold) await clear(client);
@@ -143,7 +158,11 @@ export async function withPhone({ origin, api, signal }, mode, transport, run) {
       if (ownsData) {
         checkUser();
         await openChrome(command, debug);
-        await withTab(debug, root, socket => clear(androidPage(socket)), command);
+        await withTab(debug, root, async socket => {
+          const client = androidPage(socket);
+          await waitForPage(client.evaluate, root);
+          await clear(client);
+        }, command);
       }
     }
   });
