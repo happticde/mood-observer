@@ -11,7 +11,7 @@ export default defineConfig({
       mode: "hash",
       directives: {
         "default-src": ["none"],
-        "script-src": ["self"],
+        "script-src": ["self", "wasm-unsafe-eval"],
         "style-src": ["self"],
         "worker-src": ["self"],
         "connect-src": ["self", "https://127.0.0.1:*", "http://127.0.0.1:*"],

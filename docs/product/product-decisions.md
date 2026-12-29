@@ -53,6 +53,15 @@ independently of [feature IDs](feature-catalog.md).
 | D-040 | Let a newly authorized device record with verified current configuration while [eligible history is pending](user-journeys.md#request-access-to-earlier-observations). Mark the result as provisional until known gaps close. Allow any capable authorized device or user-controlled recovery to supply missing keys. | Recording need not wait for the original writer. A late observation may change the result. |
 | D-041 | After [loss of all trusted device state](user-journeys.md#recover-after-losing-all-trusted-device-state), recover available history with the saved content key after reauthentication. Start future writes with just one fresh enrollment. Require fresh approval for every returning device. | An authentic but outdated device list may omit a revocation. Repeating enrollment protects future observations. |
 
+### First browser setup
+
+The owner [accepted the separate B1 example](https://github.com/happticde/mood-observer/issues/71#issuecomment-8167823166)
+before integration. Apply D-029 and D-036 in four steps. Check the invitation,
+save one document, check one group from each part locally and finish at home.
+The [first browser journey](user-journeys.md#set-up-the-first-browser)
+distinguishes a checked copy from a completed activation. Refused saves
+must never appear later. Keep setup out of routine recording.
+
 ## Private use and development practice
 
 The owner clarified these priorities while planning v0.2.0. They refine

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { probe, type Instance } from "../../probe";
+  import FirstBrowser from "./FirstBrowser.svelte";
   import "../../home.css";
 
   let setup = $state<Instance>();
@@ -44,7 +45,12 @@
 
 <main>
   <header>Mood Observer <span>Test instance</span></header>
-  <h1>Home connection</h1>
+  {#if setup?.origin.startsWith("https://") && ready}
+    <FirstBrowser home={setup} />
+    <h2>Home connection</h2>
+  {:else}
+    <h1>Home connection</h1>
+  {/if}
   <section aria-label="Connection check">
     <p role="status" id="status">{status}</p>
     <button id="retry" disabled={status === "Checking…"} onclick={check}>Retry</button>

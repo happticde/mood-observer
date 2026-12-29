@@ -19,15 +19,24 @@ export async function ready(service, origin, id) {
 }
 
 export async function boundaries(service, origin) {
+  const post = { Origin: origin, "Content-Type": "application/json" };
+  const enrollment = origin.startsWith("https:");
   for (const [status, headers, path = "/instance", method = "GET"] of [
     [403, {}], [403, { Origin: "https://other.invalid" }],
     [400, { Origin: origin, "X-Account-Id": "synthetic" }], [400, { Origin: origin }, "/instance?test"],
     [404, { Origin: origin }, "/login"], [405, { Origin: origin }, "/instance", "POST"],
+    [enrollment ? 401 : 404, { Origin: origin }, "/session"],
+    [enrollment ? 400 : 404, post, "/registration-scope", "POST"],
+    [403, { ...post, Origin: "https://other.invalid" }, "/register", "POST"],
+    [400, { ...post, Cookie: "synthetic=1" }, "/enrollment", "POST"],
+    [404, post, "/logout", "POST"], [404, post, "/sync", "POST"], [404, post, "/devices", "POST"],
+    [404, post, "/reset-code", "POST"], [404, post, "/pairing", "POST"],
   ]) {
-    const reply = await fetch(service + path, { method, headers, redirect: "error" });
+    const body = method === "POST" ? "{}" : undefined;
+    const reply = await fetch(service + path, { method, headers, body, redirect: "error" });
     assert.equal(reply.status, status);
     assert.ok(await reply.text() === "", "Expected an empty rejection response");
     if (status === 403) assert.ok(!reply.headers.has("access-control-allow-origin"));
   }
-  console.log("Instance origin, read-only route and response checks passed.");
+  console.log("Instance origin, route and response checks passed.");
 }

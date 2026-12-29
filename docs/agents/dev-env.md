@@ -55,9 +55,30 @@ GitHub tests the proposed merge on pull requests to `main` and the actual
 commit on pushes to `main`. Record the pull request head, the checked-out
 commit printed in the log and the [separate runs](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
 The workflow also runs the [prototype](#daily-prototype), PostgreSQL 18
-isolation and [home test instance](#home-test-instance) in Chrome. A
-separate job runs the [two-device check](#desktop-and-android-together)
-on desktop Chrome and an Android emulator.
+isolation and [home test instance](#home-test-instance) in Chrome.
+Two jobs run alongside these checks. One covers [registration and core
+enrollment](#registration-and-core-enrollment). The other runs the
+[two-device check](#desktop-and-android-together) on desktop Chrome
+and an Android emulator.
+
+### Registration and core enrollment
+
+The `registration-and-enrollment` job uses Chrome and PostgreSQL 18.
+To repeat both steps, use the [session prerequisites](#browser-sessions)
+and set `package` to the [unpacked hash-wasm directory](#local-unlock)
+outside the checkout. The workflow downloads only the pinned version.
+The runner checks the license and bundle digests before starting enrollment.
+
+```sh
+sh tests/postgres/check-isolation.sh 18 --registration
+node tests/postgres/parallel-enrollment.mjs --focused "$package" core
+```
+
+The first step checks [invitation registration](#invitation-registration).
+The second runs `check-isolation.sh 18 --enrollment-group "$package" core`
+and requires all 27 [scenario results](../../tests/postgres/enrollment-results.mjs)
+in order and a clean exit. Keep the [full matrix](#parallel-enrollment)
+for final acceptance.
 
 ### Home test instance
 
@@ -82,18 +103,39 @@ in a temporary container. To check the client alone, run
 adds the expected instance and address before calculating the integrity
 hash for the [offline worker](../../client/shell.js).
 
-The [browser test](../../tests/home/browser.mjs) uses a temporary profile
-and two HTTPS origins with a short-lived test certificate. A local proxy
-forwards only the instance check to the service. Expect a cold browser
-restart with both the publisher and service stopped, rejection of the
-second database's identity and two successful retries after restoring the
-original service. No account or enrollment routes run. The separate
-isolation check covers the shared database fixture.
+The [desktop runner](../../tests/home/run.mjs) pins a short-lived test
+certificate on two HTTPS loopback origins. Only the probe, invitation,
+registration, sign-in, session lookup and activation routes are available.
+The test host uses the [same service sources](../../tests/postgres/SessionService.props)
+as the session fixture. The [build](../../tests/home/build.sh) checks the
+[pinned Argon2id bundle and license](../../tests/devices/argon.mjs) in
+Docker. It includes the [test encryption adapter](../../tests/interop/web/hpke.mjs)
+in the cached page. Use only disposable profiles and synthetic data.
+
+The [first browser check](../../tests/home/enrollment.mjs) follows the
+[accepted setup journey](../product/user-journeys.md#set-up-the-first-browser).
+It reads the downloaded document in a temporary directory, tests both
+groups on and offline, then reopens Chrome cold with both hosts stopped.
+An interrupted draft cannot record or register. A verified setup can
+resume after lost registration and activation replies. Check the first
+grant, an encrypted pending break under the Berlin test calendar and the
+unchanged queue of another account. Check keyboard activation, accessible
+names and alerts. Inspect answers, storage, requests and logs in memory.
+The runner removes the profiles and downloaded documents on exit.
+
+The [connection check](../../tests/home/browser.mjs) uses a separate
+profile. Expect a cold restart, rejection of the second database's
+identity and two successful retries after restoring the original service.
+The separate isolation check covers the shared database fixture.
+Offline unlock of a completed enrollment, sync and manual screen reader
+validation remain separate checks.
 
 ### Desktop and Android together
 
 Run from the repository root with Docker running, Python 3.9 or later
 (standard library only), desktop Chrome and Android Debug Bridge (`adb`).
+The HTTP rehearsal exposes the instance check only. It cannot verify
+first enrollment on Android.
 Have `node:24-alpine`, `postgres:18-alpine` and
 `mcr.microsoft.com/dotnet/sdk:10.0-noble` available locally. The [build](../../tests/home/build.sh)
 needs access to the npm registry. Both the build and the two-device

@@ -60,6 +60,7 @@ trap 'exit 1' HUP INT TERM
 
 builder=$(docker run --rm -d --pull=never -v /out \
     -v "$PWD/$host:/repo/$host:ro" \
+    -v "$PWD/tests/postgres/SessionService.props:/repo/tests/postgres/SessionService.props:ro" \
     -v "$PWD/tests/postgres/isolation/Runtime.cs:/repo/tests/postgres/isolation/Runtime.cs:ro" \
     -v "$PWD/server/AccountTransaction.cs:/repo/server/AccountTransaction.cs:ro" \
     -v "$PWD/server/registration:/repo/server/registration:ro" \

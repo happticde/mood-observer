@@ -95,11 +95,11 @@ function evidence(group, recovery) {
 export async function run([target, bundle, jobs = "4", ...extra], launch = spawn, verify = checkedArgon,
     snapshot = inputs) {
   const focused = target === "--focused";
-  const valid = focused ? ["supplemental", "android-limited", "android-full"].includes(jobs) :
+  const valid = focused ? ["core", "supplemental", "android-limited", "android-full"].includes(jobs) :
     ["17", "18", "--matrix"].includes(target) && /^[1-4]$/.test(jobs);
   if (!valid || !bundle || extra.length) {
     console.error("Usage: node tests/postgres/parallel-enrollment.mjs 17|18|--matrix DIR [1-4]");
-    console.error("   or: node tests/postgres/parallel-enrollment.mjs --focused DIR supplemental|android-limited|android-full");
+    console.error("   or: node tests/postgres/parallel-enrollment.mjs --focused DIR core|supplemental|android-limited|android-full");
     return 2;
   }
   // Reject a missing or outdated bundle before building any of the test hosts.
