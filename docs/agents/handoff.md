@@ -33,6 +33,13 @@ one-tap preference and targeted undo. Keep the desktop, emulator,
 physical Android and manual closed-app measurements separate. Repeat
 the open-app timing with the unanswered prompt in [C7 #81](https://github.com/happticde/mood-observer/issues/81).
 
+**Day correction · [C3 #77](https://github.com/happticde/mood-observer/issues/77#issuecomment-8196209095).**
+The first browser sets the account time zone. Use the
+[paired example](dev-env.md#correct-an-assigned-day) to check both
+directions across the phone's fixed first day. Only an explicit move
+changes the day. [C4 #78](https://github.com/happticde/mood-observer/issues/78)
+must recompute both days.
+
 **Home sync · [B4 owner decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
 The owner closed B4 after [PR #99](https://github.com/happticde/mood-observer/pull/99)
 and ended further B4 checks. The physical Android feedback on

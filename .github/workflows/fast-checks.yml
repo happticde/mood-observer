@@ -63,7 +63,7 @@ jobs:
       - *images
       - name: Check invitation registration on PostgreSQL 18
         run: sh tests/postgres/check-isolation.sh 18 --registration
-      - name: Check offline restarts, core enrollment and sync on PostgreSQL 18 in Chrome
+      - name: Check offline restarts, core enrollment, sync and calendar history on PostgreSQL 18 in Chrome
         run: |
           bundle=$(mktemp -d)
           trap 'rm -rf "$bundle"' EXIT
@@ -76,6 +76,8 @@ jobs:
           node tests/postgres/parallel-enrollment.mjs --focused "$bundle/package" core
           echo "Checking alternating writers and import on PostgreSQL 18"
           node tests/postgres/parallel-enrollment.mjs --focused "$bundle/package" sync
+          echo "Checking calendar corrections and delayed delivery on PostgreSQL 18"
+          node tests/postgres/parallel-enrollment.mjs --focused "$bundle/package" history
 
   desktop-and-android:
     runs-on: ubuntu-24.04

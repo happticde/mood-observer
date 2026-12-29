@@ -1,6 +1,6 @@
 import type { Coverage, Evidence } from "./conflicts.js";
 import { serialize } from "./conflicts.js";
-import { activeBreaks, captureBreak, moveBreak, undoBreak } from "./offline.js";
+import { activeBreaks, assignedDay, captureBreak, correctBreak, dayCorrection, moveBreak, undoBreak } from "./offline.js";
 import { activation, catalog, define, recordChoice, setActivation, star } from "./indicators.js";
 import type { Choice, Indicator, RecordingMode } from "./indicators.js";
 import { createIdentity } from "./identity.js";
@@ -13,12 +13,13 @@ import { hasVault, recoveryVault, rememberRecovery, storeApplicant, storePending
 import { recovery } from "./recovery.js";
 import type { Argon2id, Grant } from "./vault.js";
 import type { Enrollment } from "./exchange.js";
-import { hash } from "./exchange.js";
+import { hash, nonce } from "./exchange.js";
 import { revokeWithRecovery } from "./revocation.js";
 import type { Recovery } from "./revocation.js";
 import type { Configuration } from "./delivery.js";
 
 type Unlocked = Extract<Awaited<ReturnType<typeof unlockVault>>, { status: "active" }>;
+type LocalRecords = Parameters<typeof activeBreaks>[0];
 type IndicatorAction = { type: "define"; indicator: Indicator; versions: string[] } |
   { type: "activation"; mode: RecordingMode } |
   { type: "favorite"; key: string; favorite: boolean } | { type: "capture"; choice: Choice };
@@ -69,22 +70,25 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     return { ...active, check: () => current(start, accountId) };
   }
 
-  async function breakList({ restoredEdits, check, transfer }: ReturnType<typeof authorized>,
-      state: Parameters<typeof activeBreaks>[0]) {
+  async function breakList({ restoredEdits, check, transfer }: ReturnType<typeof authorized>, state: LocalRecords) {
     const archive = await restoredEdits();
     check();
     const view = activeBreaks(state, archive), status = transfer.status();
     return { ...view, gaps: status.gaps, provisional: view.provisional || status.provisional };
   }
 
-  function record(accountId: string, edit: ReturnType<typeof captureBreak> | { target: string; to?: string }) {
-    const { writer, check } = authorized(accountId);
+  type Revision = (state: LocalRecords, device: ReturnType<typeof authorized>) => ReturnType<typeof captureBreak>;
+
+  function record(accountId: string, edit: ReturnType<typeof captureBreak> | Revision) {
+    const device = authorized(accountId);
+    const { writer, check } = device;
     const { signal } = writes;
     return serialize(origin, accountId, async () => {
       check();
       const local = writer();
-      const action = !("target" in edit) ? edit : edit.to === undefined ?
-        undoBreak(await local.records(check), edit.target) : moveBreak(await local.records(check), edit.target, edit.to);
+      // Capture uses the calendar seen at the tap. A correction must still
+      // match the current event, calendar and grant under this write lock.
+      const action = typeof edit === "function" ? edit(await local.records(check), device) : edit;
       const operation = await local.stage(hpke, JSON.stringify(action), check, undefined, signal);
       check();
       return operation;
@@ -114,13 +118,15 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
         contentPart: document.contentKey.slice(8 * contentGroup, 8 * contentGroup + 8) };
       return { document, accountGroup, contentGroup };
     },
-    async confirm(accountPart: string, contentPart: string, passphrase: string) {
+    async confirm(accountPart: string, contentPart: string, passphrase: string, zone?: string) {
       if (!draft || accountPart !== draft.accountPart || contentPart !== draft.contentPart)
         throw Error("Check both answers in the saved document");
       const start = epoch;
       const { identity, approvalKey } = draft;
+      const calendar = zone === undefined ? undefined : { zone, version: 1, calendar: nonce(16) };
+      if (calendar) assignedDay(new Date(), calendar);
       await storePending(origin, identity, approvalKey, passphrase, argon,
-        () => current(start, identity.enrollment.root[4]));
+        () => current(start, identity.enrollment.root[4]), calendar);
       if (draft?.identity === identity) draft = undefined;
     },
     async register(username: string, password: string, code: string, passphrase: string) {
@@ -329,7 +335,11 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       return authorized(accountId).transfer.changeZone(zone, writes.signal);
     },
     moveBreak(accountId: string, target: string, to: string) {
-      return record(accountId, { target, to });
+      return record(accountId, state => moveBreak(state, target, to));
+    },
+    correctBreak(accountId: string, target: string, to: string) {
+      return record(accountId, (state, device) =>
+        correctBreak(state, target, to, device.transfer.calendar(), device.grant()));
     },
     sendHistory(accountId: string, target: string) {
       return authorized(accountId).transfer.sendHistory(target);
@@ -341,7 +351,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       return authorized(accountId).transfer.receiveHistory(writes.signal);
     },
     undoBreak(accountId: string, target: string) {
-      return record(accountId, { target });
+      return record(accountId, state => undoBreak(state, target));
     },
     async localBreaks(accountId: string) {
       const device = authorized(accountId);
@@ -349,16 +359,10 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const pending = new Set(state.pendingIds);
       const view = await breakList(device, state);
       const calendar = device.transfer.calendar(), rights = device.grant();
-      const active = view.active.map(row => {
-        const entry = { ...row, pending: !row.recovered &&
-          (row.selections ?? [row.operation]).some(operation => pending.has(operation)) };
-        if (entry.recovered || !calendar || !entry.at || entry.calendar === calendar.calendar)
-          return { ...entry, correction: undefined, restricted: false };
-        const proposed = captureBreak(new Date(entry.at), calendar).day;
-        if (proposed === entry.day) return { ...entry, correction: undefined, restricted: false };
-        const allowed = rights.access === "full" || proposed >= rights.firstDay!;
-        return { ...entry, correction: allowed ? proposed : undefined, restricted: !allowed };
-      });
+      const active = view.active.map(row => ({
+        ...row, ...dayCorrection(row, calendar, rights),
+        pending: !row.recovered && (row.selections ?? [row.operation]).some(operation => pending.has(operation)),
+      }));
       return { ...view, active, calendar };
     },
     async syncBreaks(accountId: string, distribute = true) {

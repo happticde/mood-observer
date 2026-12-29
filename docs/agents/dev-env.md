@@ -98,6 +98,7 @@ sh tests/postgres/check-isolation.sh 18 --registration
 node tests/offline/run.mjs "$package"
 node tests/postgres/parallel-enrollment.mjs --focused "$package" core
 node tests/postgres/parallel-enrollment.mjs --focused "$package" sync
+node tests/postgres/parallel-enrollment.mjs --focused "$package" history
 ```
 
 The first step checks [invitation registration](#invitation-registration).
@@ -106,7 +107,8 @@ with simulated enrollment before the real core group. The focused runner
 calls `check-isolation.sh 18 --enrollment-group "$package" core`
 and requires all 27 [scenario results](../../tests/postgres/enrollment-results.mjs)
 in order and a clean exit. The same step runs the eight
-[alternating writer and import checks](#alternating-writers-and-confirmed-import).
+[alternating writer and import checks](#alternating-writers-and-confirmed-import)
+and seven [calendar and delayed delivery checks](#calendar-and-delayed-delivery).
 Keep the [full matrix](#parallel-enrollment) for final acceptance.
 
 ### Home test instance
@@ -151,7 +153,8 @@ It reads the downloaded document in a temporary directory, tests both
 groups on and offline, then reopens Chrome cold with both hosts stopped.
 An interrupted draft cannot record or register. A verified setup can
 resume after lost registration and activation replies. Check the first
-grant, an encrypted pending break under the Berlin test calendar and the
+grant, the local time zone suggestion, the chosen Tokyo zone in both
+the pending and activated vault, an encrypted break in that zone and the
 unchanged queue of another account. Check keyboard activation, accessible
 names and alerts. Inspect answers, storage, requests and logs in memory.
 The runner removes the profiles and downloaded documents on exit.
@@ -241,8 +244,8 @@ The [temporary comparison service](../../tests/home/service/Comparison.cs)
 routes public messages by account. Entries expire after ten minutes.
 The invitation locates the exchange. Each screen calculates the comparison
 independently. The existing grant and signed configuration survive the
-loss of these messages. The test account uses the default Short break
-and Berlin calendar until the user adds a [personal indicator](#personal-indicators).
+loss of these messages. The test account chooses Berlin during setup.
+It uses the default Short break until the user adds a [personal indicator](#personal-indicators).
 
 The desktop variant also uses a different phone time zone. Reject a
 foreign sign-in, a different history for the same account, the phone's
@@ -365,6 +368,40 @@ test site, unlock locally and record once. Stop at local confirmation.
 Record elapsed time, taps and unlock prompts separately online and offline.
 Exclude this baseline from the open-app threshold. Repeat the open-app
 check with the unanswered prompt when C7 integrates it.
+
+### Correct an assigned day
+
+Run the [paired example](../../tests/home/day-correction.mjs) in
+`sh tests/postgres/check-isolation.sh 18 --home` and the
+[two-device check](#desktop-and-android-together). Keep the real approval
+day and vary only the capture instant. Use 01:00 UTC on the first permitted
+day and the following day. Berlin and New York put these instants on
+different dates in both summer and winter.
+
+1. Select Tokyo during setup. Check that the pairing notice identifies
+   the zone and first day. Switch to Berlin and sync. Disconnect the phone.
+   Change the account zone to New York on the desktop.
+2. Record three breaks on the phone, two at the same instant. Reconnect.
+   Both lists must retain the Berlin dates. A fourth break uses New York.
+   Reject a new capture before the grant and a move across its boundary.
+   Check the pending work. Abort a permitted correction and check it again.
+3. Move one of the identical taps offline. Restart offline, lose the
+   committed upload reply and retry twice. Verify the exact entries,
+   assigned days, original instants and states in both lists.
+4. On desktop move the boundary event to the prior day. Repeat the
+   interruption. The phone must lose the event without receiving the
+   hidden revision. Return to Berlin and check the original capture date
+   separately from the assigned day. Move both events back offline. Restart
+   both browsers offline and lose each upload reply in turn. The returning
+   boundary event shows the permitted day without its old timestamp. Check
+   another account's encrypted draft and server count throughout.
+
+The desktop simulation uses a 320-pixel phone in Honolulu and moves the
+second equal-time tap. Android uses its own screen and moves the first.
+
+See the [model checks](../../tests/devices/check_offline.mjs) for both
+denied directions and [calendar delivery](#calendar-and-delayed-delivery)
+for stale edits, missing copies and rotation.
 
 ### Desktop and Android together
 

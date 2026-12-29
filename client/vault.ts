@@ -292,9 +292,9 @@ export async function rememberRecovery(origin: string, root: string[], tips: str
 }
 
 export async function storePending(origin: string, identity: Identity, approvalKey: string,
-    passphrase: string, argon: Argon2id, checkCurrent: () => void) {
+    passphrase: string, argon: Argon2id, checkCurrent: () => void, calendar?: TransferState["calendar"]) {
   await verifyIdentity(identity);
-  await storeDevice(origin, { status: "pending", identity }, approvalKey, passphrase, argon, checkCurrent);
+  await storeDevice(origin, { status: "pending", identity, calendar }, approvalKey, passphrase, argon, checkCurrent);
 }
 
 export async function storeApplicant(origin: string, enrollment: Enrollment,
@@ -1023,7 +1023,7 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
     async activate(session: ReturnType<typeof createSession>) {
       if (session.origin !== origin) throw Error("Wrong service");
       await session.activate(accountId, identity.enrollment, identity.commitment);
-      const active: Snapshot = { status: "active", identity, approval: saved.approval };
+      const active: Snapshot = { status: "active", identity, approval: saved.approval, calendar: saved.calendar };
       const snapshot = await encryptSnapshot(key, scope, active);
       const updated = { ...row, snapshot };
       await transact(origin, accountId, updated, row);

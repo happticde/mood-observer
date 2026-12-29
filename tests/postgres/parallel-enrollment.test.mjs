@@ -88,7 +88,7 @@ function fixture(faults = {}) {
 }
 
 test("focused adapters run just the requested group on 18 and require every result and a clean exit", async () => {
-  for (const [group, count] of [["core", 27], ["sync", 8], ["supplemental", 2],
+  for (const [group, count] of [["core", 27], ["sync", 8], ["history", 7], ["supplemental", 2],
     ["android-limited", 17], ["android-full", 12]]) {
     const attempt = fixture();
     assert.equal(await run(focus(group), attempt.launch), 0, group);

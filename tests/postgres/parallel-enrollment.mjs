@@ -9,7 +9,7 @@ import { checkedArgon } from "../devices/argon.mjs";
 import { expectedResults, matchesResult } from "./enrollment-results.mjs";
 
 const groups = ["core", "sync", "history", "peers"];
-const focusedGroups = ["core", "sync", "supplemental", "android-limited", "android-full"];
+const focusedGroups = ["core", "sync", "history", "supplemental", "android-limited", "android-full"];
 const root = resolve(import.meta.dirname, "../..");
 const elapsed = start => ((performance.now() - start) / 1000).toFixed(1) + "s";
 

@@ -954,8 +954,10 @@ before showing the protected list. Pending setup cannot unlock history.
 Read each pending status from the same local transaction as the records.
 This first-browser check uses the [test encryption adapter](../../tests/interop/web/hpke.mjs)
 for Hybrid Public Key Encryption (HPKE), base mode with sequence zero
-only, and a fixed Berlin calendar. It does not establish production
-readiness, phone pairing or delivery.
+only. First setup suggests the browser zone. The encrypted pending setup
+retains the chosen account zone through activation retries. Existing
+accounts without a saved calendar keep the previous Berlin default.
+This check does not establish production readiness, phone pairing or delivery.
 
 The browser can decline persistence while still accepting writes.
 Eviction or clearing site data can remove the shell, keys and unsynced
@@ -1052,7 +1054,14 @@ signed, encrypted summary. Other devices apply a later verified version
 to future captures. They retain the original approval day. Capture takes
 the displayed calendar before entering the local write queue. A concurrent
 update cannot silently change the day. The [recording page](../../client/capture.ts)
-offers an explicit move when permitted.
+offers an explicit move when permitted. The
+[home history](../../client/home/src/routes/LocalHistory.svelte) also
+offers this correction for an event when its assigned day differs from
+the day in the verified zone. The [controller](../../client/enrollment.ts)
+checks the current event, proposed day and grant again under the local
+write lock. Daily selections and recovered read-only entries have no move
+action. The [paired check](../agents/dev-env.md#correct-an-assigned-day)
+compares both visible lists after restart and retry.
 
 ### A change to an existing break
 
@@ -1069,7 +1078,9 @@ The [local log](../../client/offline.ts) checks ancestry and the source
 day before applying a change. Check the writer's original grant on both
 days. Hold a stale local sibling for review. A full reader applies
 [both visibility rules](#calendar-and-write-authority) for the recipient.
-An arrival includes just the new day, calendar reference and operation.
+An authorized reader derives the original time and zone from the visible
+parent chain. An arrival includes the new day, calendar reference,
+operation and original indicator meaning without the hidden ancestry.
 A withdrawal refers to the last visible version on its visible day.
 Neither exposes the hidden day or its key. A full upgrade requires the
 matching complete move before closing the gap. A previously shared copy
