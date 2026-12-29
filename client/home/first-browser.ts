@@ -129,13 +129,13 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     const configuration = progress.applicant ? progress.active?.configuration : settings;
     if (!configuration || (grant.access === "limited" && (!grant.firstDay || grant.firstDay !== progress.active?.firstDay)))
       throw Error("Missing verified configuration");
-    const { active, pending, provisional, conflicts, settings: changes, calendar, skipped } = await device.localBreaks(account);
+    const { active, pending, provisional, conflicts, settings: changes, calendar, skipped, answers } = await device.localBreaks(account);
     check();
     const day = assignedDay(new Date(), calendar ?? configuration);
     const choices = (date: string) => catalog(changes, configuration.indicators, active, date);
     const indicators = choices(day);
     const names = indicators.length ? indicators.map(item => item.name) : [preset.name];
-    return { account, pending, provisional, skipped, access: grant.access, firstDay: grant.firstDay,
+    return { account, pending, provisional, skipped, answers, access: grant.access, firstDay: grant.firstDay,
       indicatorsFor: (date: string) => date === day ? indicators : choices(date),
       activation: activation(changes, configuration.settings).mode, conflict: conflicts.length > 0,
       configuration: { ...configuration, zone: calendar?.zone ?? configuration.zone,
@@ -289,10 +289,10 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       }
     },
     history,
-    async skipToday(day: string) {
+    async checkIn(day: string, impression?: Indicator["color"]) {
       check();
       if (!target) throw Error("History locked");
-      await connection.device.skipToday(target, day, settings);
+      await connection.device.checkIn(target, day, settings, impression);
       check();
     },
     async configure(indicator: Indicator, versions: string[]) {

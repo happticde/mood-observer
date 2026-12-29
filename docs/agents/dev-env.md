@@ -439,6 +439,41 @@ The [model](../../tests/devices/check_daily_signal.mjs) also covers a
 withdrawal, an empty source day, concurrent meanings and recovery. A
 recovered skip cannot reveal the result if its author's grant is unverifiable.
 
+### Compare a manual check-in
+
+Use the same [model and paired runs](#explain-the-daily-signal) for
+[F-015](../product/user-journeys.md#notice-a-difference-before-it-becomes-routine).
+Use **Check in** on either device. Leave automatic prompting for C7.
+
+1. Enable one tap, open the question on the offline phone and record a break.
+   Expect one pending event within five seconds. The question stays open.
+   No answer, comparison or live announcement of a result appears.
+   Reopen offline. Skip explicitly and verify that no impression was added.
+2. With the phone still missing the desktop's red entry, open **Check in**
+   again. Give a yellow impression. Verify **Result at check-in** with
+   provisional green, the original reason, time and device. Restart offline.
+   On the desktop open the question before signing in. Sync the phone and
+   desktop. The question stays open on the desktop until a deliberate skip.
+   This adds no second decision. Repeat the dismissal just across midnight
+   before the timer refreshes. Yesterday's result must not appear. After
+   replay and offline restart both devices show live red and the same
+   earlier comparison on the original day.
+3. On a new day, record red on desktop with the question open. Interrupt
+   a green answer and compare the encrypted queue. Submit two choices at
+   once. Only the first saves. Check the red explanation. Undo the red
+   entry. Only the live result becomes unknown.
+   On the phone reject a stale answer across midnight. Answer with no
+   entries, then record a break. Only the live result turns green.
+   Sync and verify each comparison on its peer without a skip on either
+   day. Reopen offline. Lock and verify the unrelated account's draft.
+
+The answer and original explanation share one encrypted edit. They never
+count as observations. Long lists of determining names show a count for
+the remaining names to fit the [local record](../../client/vault.ts).
+The [daily model](../../tests/devices/check_daily_signal.mjs) checks long
+Unicode and escaped labels, malformed answers, replay, recovery and the
+first permitted day. See [D-051](../product/product-decisions.md#comparing-independent-impressions).
+
 ### Desktop and Android together
 
 Run from the repository root with Docker running, Python 3.9 or later
