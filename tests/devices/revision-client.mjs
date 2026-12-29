@@ -12,10 +12,10 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
 });
-const [revision, delivery, exchange, revocation, recovery, conflicts, envelope, transfer, writer, archive] = await Promise.all(
-  ["revision", "delivery", "exchange", "revocation", "recovery", "conflicts", "envelope", "transfer", "writer", "archive"]
+const [revision, delivery, exchange, revocation, recovery, conflicts, envelope, transfer, writer, archive, indicators] = await Promise.all(
+  ["revision", "delivery", "exchange", "revocation", "recovery", "conflicts", "envelope", "transfer", "writer", "archive", "indicators"]
   .map(name => import(client + name + ".ts"))).finally(() => hooks.deregister());
-export { exchange, revocation, recovery, conflicts, envelope, transfer, delivery, writer, archive };
+export { exchange, revocation, recovery, conflicts, envelope, transfer, delivery, writer, archive, indicators };
 export const { prepareRevision, verifyAttempt, openDevice, openRecovery, proveRevision, withPeerRevisionKey,
   recoveryAuthorization, recoverWriter } = revision;
 export const { sealConfiguration, openConfiguration, deliverRevision, openDelivery } = delivery;

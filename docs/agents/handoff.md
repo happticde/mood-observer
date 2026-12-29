@@ -21,29 +21,23 @@ for regression checks. [PR #89](https://github.com/happticde/mood-observer/pull/
 merged and passed its [push run](https://github.com/happticde/mood-observer/actions/runs/52312818851).
 Repeat both journeys for a separate [owner verdict on the integrated app](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
 
-**Home sync · [B4 #74](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
-[B3 passed after merge](https://github.com/happticde/mood-observer/issues/73#issuecomment-8179150927)
-on [88fff8f](https://github.com/happticde/mood-observer/commit/88fff8fdb5187e713ac3946b82615e739bd698e3).
-The [paired phone](dev-env.md#home-phone-pairing) saw only eligible
-history and kept its own pending break after restart. The
-[B4 merge](https://github.com/happticde/mood-observer/pull/98) passed its
-[push run](https://github.com/happticde/mood-observer/actions/runs/52515970087).
-The owner paused the integrated trial at pairing and chose
-[one scan and one local password](../product/product-decisions.md#pairing-a-phone-at-home).
-The owner accepted the [example](dev-env.md#phone-pairing-prototype) and
-confirmed [QR pairing](dev-env.md#qr-pairing) on physical Android.
-The approval prompt needed clarification. Both pairing methods
-now identify the local password for Mood Observer on the desktop.
-After the offline trial, the owner tested
-[sync sign-in without repeating the local password](../product/product-decisions.md#signing-in-after-local-unlock)
-on physical Android. The owner confirmed successful sync and found the
-revised sign-in much easier. Verify the revised sign-in and approval
-wording on the reviewed build before closing B4.
+**Personal indicators · [C1 #75](https://github.com/happticde/mood-observer/issues/75#issuecomment-8192170352).**
+Follow the [ten-indicator example](../product/user-journeys.md#find-a-favorite-among-ten-indicators).
+The [paired check](dev-env.md#personal-indicators) changes an event to a
+daily attribute while the phone is away. Earlier observations must retain
+their meaning. Keep the one-tap preference, speed check and targeted undo
+with [C2 #76](https://github.com/happticde/mood-observer/issues/76).
+
+**Home sync · [B4 owner decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
+The owner closed B4 after [PR #99](https://github.com/happticde/mood-observer/pull/99)
+and ended further B4 checks. The physical Android feedback on
+[QR pairing](../product/product-decisions.md#pairing-a-phone-at-home) and
+[sync sign-in](../product/product-decisions.md#signing-in-after-local-unlock)
+came from development builds. Keep the separate release candidate checks in R1.
 
 The owner assigned [dedicated accessibility work](../product/product-decisions.md#accessibility-priority)
 the lowest project priority. Skip further manual accessibility rounds during
-the pilot. Keep the [integrated owner check](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
-and existing automated checks.
+the pilot. Keep existing automated checks.
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)

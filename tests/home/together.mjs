@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { pageClient, withPageSocket } from "../postgres/sessions/android.mjs";
-import { waitForPage, withPhone } from "./android.mjs";
+import { navigateHome, waitForPage, withPhone } from "./android.mjs";
+import { indicators } from "./indicators.mjs";
 
 // Each visit owns its tab until both browsers finish. Leaving the first
 // desktop visit waits for Chrome's actual exit before either can reopen.
@@ -120,7 +121,7 @@ export function observer({ origin, api, instance, signal }, name, evaluate) {
 }
 
 export async function together(fixture, mode, host) {
-  async function desktop(run) {
+  async function desktop(run, offline = false) {
     await host.call("desktop-launch");
     await host.tunnel("desktop", async debug => {
       const response = await fetch(debug + "/json/new?about:blank", {
@@ -132,8 +133,11 @@ export async function together(fixture, mode, host) {
         const { evaluate, page } = pageClient(socket);
         try {
           const url = fixture.origin + "/";
-          const navigation = await page("Page.navigate", { url });
-          assert.ok(!navigation.errorText, "Desktop navigation failed");
+          if (offline) await navigateHome(page, url, "restart", true);
+          else {
+            const navigation = await page("Page.navigate", { url });
+            assert.ok(!navigation.errorText, "Desktop navigation failed");
+          }
           await waitForPage(evaluate, url);
           await run({ evaluate, page });
         } finally {
@@ -149,5 +153,11 @@ export async function together(fixture, mode, host) {
     await rehearse(fixture, (_, run) => desktop(watch("Desktop", run)),
       (cold, run) => visit(cold ? "reopen" : "first", watch(label, run)), quit);
     await deliveries(fixture, desktop, visit, quit);
+    await fixture.restore();
+    await indicators({
+      desktop, phone: (phase, run) => visit(phase, run, true), quit,
+      invitation: () => host.call("invitation"),
+      committed: account => host.call("committed", account),
+    });
   });
 }

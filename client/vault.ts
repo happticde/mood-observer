@@ -240,6 +240,7 @@ function attempts(row: Row, key: CryptoKey) {
       const sealed = await seal(key, [...row.scope, operation], "attempt", utf8.encode(data));
       const bytes = local && utf8.encode(local.intent);
       const record = bytes && await seal(key, [...row.scope, operation], "record", bytes).finally(() => bytes.fill(0));
+      if (record && record.length > 4096) throw Error("Invalid record");
       current();
       await access(operation, current, (store, id) => {
         // A receipt removes the attempt only. The local edit survives sync.

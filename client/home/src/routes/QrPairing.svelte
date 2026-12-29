@@ -77,7 +77,7 @@
     } else if (phone) {
       const result = await phone.poll();
       if (stopped) return;
-      if (result?.ready) return finish("Phone paired. Settings verified. You can save a short break now.");
+      if (result?.ready) return finish("Phone paired. Settings verified. You can record now.");
       if (result?.fingerprint) {
         fingerprint = result.fingerprint;
         await focus();

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { until, controls, storage } from "./controls.mjs";
 import { homeSync } from "./home-sync.mjs";
+import { indicators } from "./indicators.mjs";
 import { pairDevices } from "./phone-pairing.mjs";
 import { inBrowser } from "../interop/chrome.mjs";
 import { createIdentity } from "../../client/identity.ts";
@@ -366,6 +367,15 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         },
       }, offline);
     }
+    await restore();
+    await indicators({
+      desktop: (run, offline = false) => client(profile, offline, run),
+      phone: (phase, run) => client(join(temp, "indicators"), phase !== "first", run),
+      quit() {}, // inBrowser waits for the child process to exit.
+      invitation: () => sql("SELECT code FROM mood.issue_invitation()", "mood_admin"),
+      committed: id => Number(sql(`SELECT count(*) FROM mood.revisions WHERE account_id = '${id}'`)),
+      audit,
+    });
     assert.ok(secrets.every(value => !diagnostics.includes(value)), "Setup secret in diagnostics");
     console.log("First setup passed. Saved copies, local checks, offline restarts, lost replies, replay and two isolated queues.");
   } finally {

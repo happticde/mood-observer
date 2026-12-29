@@ -94,7 +94,7 @@ def start_driver(network, html):
     sources = ["tests/postgres/sessions/android.mjs", "client/shell.js"]
     sources.extend("tests/home/" + name + ".mjs" for name in
                    ("paired", "together", "android", "bridge", "service-checks", "publisher",
-                    "phone-pairing", "home-sync", "controls", "loopback"))
+                    "phone-pairing", "home-sync", "indicators", "controls", "loopback"))
     for path in sources:
         mounts.extend(["-v", f"{Path.cwd() / path}:/repo/{path}:ro"])
     return subprocess.Popen([

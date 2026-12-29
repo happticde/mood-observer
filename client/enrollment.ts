@@ -1,6 +1,8 @@
 import type { Coverage, Evidence } from "./conflicts.js";
 import { serialize } from "./conflicts.js";
 import { activeBreaks, captureBreak, moveBreak, undoBreak } from "./offline.js";
+import { catalog, define, recordChoice, star } from "./indicators.js";
+import type { Choice, Indicator } from "./indicators.js";
 import { createIdentity } from "./identity.js";
 import { recoveryAuthorization } from "./revision.js";
 import type { Hpke, RecoveryDocument } from "./revision.js";
@@ -17,6 +19,8 @@ import type { Recovery } from "./revocation.js";
 import type { Configuration } from "./delivery.js";
 
 type Unlocked = Extract<Awaited<ReturnType<typeof unlockVault>>, { status: "active" }>;
+type IndicatorAction = { type: "define"; indicator: Indicator; versions: string[] } |
+  { type: "favorite"; key: string; favorite: boolean } | { type: "capture"; choice: Choice };
 
 type Draft = Pick<Awaited<ReturnType<typeof createIdentity>>, "identity" | "approvalKey"> &
   { accountPart: string; contentPart: string };
@@ -292,6 +296,33 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const verified = authorized(accountId).transfer.calendar();
       return record(accountId, captureBreak(new Date(), verified ?? calendar));
     },
+    changeIndicator(accountId: string, calendar: Parameters<typeof captureBreak>[1], action: IndicatorAction) {
+      const device = authorized(accountId);
+      const { signal } = writes;
+      const time = new Date(), zone = device.transfer.calendar() ?? calendar;
+      const { day, calendar: reference } = captureBreak(time, zone);
+      // Re-read the same account under the write lock. An editor or a
+      // capture from an old screen cannot silently replace a synced edit.
+      return serialize(origin, accountId, async () => {
+        device.check();
+        const writer = device.writer(), state = await writer.records(device.check);
+        const view = await breakList(device, state);
+        const progress = device.controller.progress();
+        const seed = progress.applicant ? progress.active?.configuration.indicators : undefined;
+        const items = catalog(view.settings, seed, view.active, day);
+        let value: ReturnType<typeof captureBreak>, removed = false;
+        if (action.type === "capture") {
+          ({ value, removed } = recordChoice(items, action.choice, time, zone));
+        } else {
+          const change = action.type === "define" ? define(items, action.indicator, action.versions, time.getTime())
+            : star(items, action.key, action.favorite, time.getTime());
+          value = { day, calendar: reference, observation: JSON.stringify({ kind: "setting", change }) };
+        }
+        const operation = await writer.stage(hpke, JSON.stringify(value), device.check, undefined, signal);
+        device.check();
+        return { operation, removed };
+      });
+    },
     changeZone(accountId: string, zone: string) {
       return authorized(accountId).transfer.changeZone(zone, writes.signal);
     },
@@ -317,7 +348,8 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const view = await breakList(device, state);
       const calendar = device.transfer.calendar(), rights = device.grant();
       const active = view.active.map(row => {
-        const entry = { ...row, pending: !row.recovered && pending.has(row.operation) };
+        const entry = { ...row, pending: !row.recovered &&
+          (row.selections ?? [row.operation]).some(operation => pending.has(operation)) };
         if (entry.recovered || !calendar || !entry.at || entry.calendar === calendar.calendar)
           return { ...entry, correction: undefined, restricted: false };
         const proposed = captureBreak(new Date(entry.at), calendar).day;
@@ -325,7 +357,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
         const allowed = rights.access === "full" || proposed >= rights.firstDay!;
         return { ...entry, correction: allowed ? proposed : undefined, restricted: !allowed };
       });
-      return { ...view, active };
+      return { ...view, active, calendar };
     },
     async syncBreaks(accountId: string, distribute = true) {
       const device = authorized(accountId);

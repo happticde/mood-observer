@@ -31,7 +31,7 @@ async function selectAccount(ui, user) {
     selector.dispatchEvent(new Event("change", { bubbles: true })); void 0 }`);
 }
 
-async function unlock(ui, user) {
+export async function unlock(ui, user) {
   await selectAccount(ui, user);
   await ui.fill("passphrase", user.passphrase);
   await ui.enter("unlock");
@@ -39,7 +39,7 @@ async function unlock(ui, user) {
 }
 
 // A paired, unlocked browser should need only the account credentials.
-async function signIn(ui, user, action = "pair-local") {
+export async function signIn(ui, user, action = "pair-local") {
   if (action) await ui.enter(action);
   await ui.wait("pair-name");
   assert.ok(await ui.evaluate(`document.querySelectorAll("input").length === 2 &&
@@ -54,7 +54,7 @@ async function signIn(ui, user, action = "pair-local") {
   await ui.enter("pair-login");
 }
 
-async function rows(ui, account) {
+export async function rows(ui, account) {
   const data = await ui.evaluate(`(${storage})(true)`);
   const own = entry => entry.key[2] === account;
   return { records: data.records.filter(own), attempts: data.attempts.filter(own),
@@ -63,7 +63,7 @@ async function rows(ui, account) {
 
 // Only retain status codes and counts in the test document. Withhold a
 // successful response after the real service has committed the revision.
-async function observe(ui, loseReply = false, stall = false) {
+export async function observe(ui, loseReply = false, stall = false) {
   await ui.evaluate(`window.results = { logins: [], uploads: 0, downloads: 0 };
     window.fetch = (send => async (url, options) => {
       const response = await send(url, options);
@@ -140,8 +140,8 @@ async function invitePhone(left, user, root, audit) {
 
 // Follow the same-origin scan link in the phone browser. No camera or
 // external scanner is involved. Keep the invitation out of diagnostics.
-async function pairByScan(left, right, user, passphrase, audit, newDocument,
-    cancel = newDocument ? "desktop" : "interrupted") {
+export async function pairByScan(left, right, user, passphrase, audit, newDocument,
+    expectedIndicator = "Short break", cancel = newDocument ? "desktop" : "interrupted") {
   const day = berlin.format(Date.now());
   const root = await right.evaluate("location.origin + '/'");
   const snapshot = () => right.evaluate(`(${storage})(true).then(JSON.stringify)`);
@@ -218,7 +218,7 @@ async function pairByScan(left, right, user, passphrase, audit, newDocument,
     await selectAccount(left, user);
     await right.denied();
     assert.equal(audit.approvals(user.account), 0);
-    return pairByScan(left, right, user, passphrase, audit, false, "phone");
+    return pairByScan(left, right, user, passphrase, audit, false, expectedIndicator, "phone");
   }
   assert.ok(label.trim() && label === await left.text("qr-label"), "Expected matching phone and desktop labels");
   const exposure = await left.text("exposure");
@@ -260,7 +260,7 @@ async function pairByScan(left, right, user, passphrase, audit, newDocument,
       await selectAccount(left, user);
       await right.denied();
       assert.equal(audit.approvals(user.account), 0);
-      return pairByScan(left, right, user, passphrase, audit, false, cancel === "phone" ? "closed" : null);
+      return pairByScan(left, right, user, passphrase, audit, false, expectedIndicator, cancel === "phone" ? "closed" : null);
     }
   }
   await right.denied();
@@ -335,8 +335,9 @@ async function pairByScan(left, right, user, passphrase, audit, newDocument,
   await right.expect("count", "0 pending");
   await right.wait("history-gap");
   const configuration = await right.text("configuration");
-  assert.ok(configuration.includes("Short break") && configuration.includes("Europe/Berlin"));
-  await right.wait("save");
+  assert.ok(configuration.includes(expectedIndicator) && configuration.includes("Europe/Berlin"));
+  if (expectedIndicator === "Short break") await right.wait("save");
+  else assert.ok(!configuration.includes("Short break") && !await right.visible("save"), "Preset replaced personal settings");
   assert.ok(!await right.visible("entries"));
   if (resume) await right.wait("sync");
   else {

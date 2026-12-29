@@ -241,8 +241,8 @@ The [temporary comparison service](../../tests/home/service/Comparison.cs)
 routes public messages by account. Entries expire after ten minutes.
 The invitation locates the exchange. Each screen calculates the comparison
 independently. The existing grant and signed configuration survive the
-loss of these messages. The test account uses a preconfigured short break
-and Berlin calendar until [C1](https://github.com/happticde/mood-observer/issues/75).
+loss of these messages. The test account uses the default Short break
+and Berlin calendar until the user adds a [personal indicator](#personal-indicators).
 
 The desktop variant also uses a different phone time zone. Reject a
 foreign sign-in, a different history for the same account, the phone's
@@ -293,9 +293,33 @@ arrives. Both must require a fresh local unlock before showing history.
 
 The browser simulates time, connectivity and reply loss. The real
 [foreground sync](../../client/sync.ts) uses the test encryption provider
-and disposable service. Record the
-[owner's integrated trial](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
-after verifying the merge.
+and disposable service. See the [owner's B4 decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).
+
+### Personal indicators
+
+Run `node tests/devices/check_indicators.mjs` as part of the fast suite.
+The [integrated check](../../tests/home/indicators.mjs) runs with
+`sh tests/postgres/check-isolation.sh 18 --home` and the
+[two-device driver](#desktop-and-android-together). Use synthetic data only.
+
+1. On the prior Berlin day, create a red event, record it and change its
+   name and color. Pair a phone today. Expect the current yellow event
+   immediately. Earlier versions and the prior observation stay on desktop.
+2. Set up six **Events** and four **Daily attributes**. Reject a duplicate
+   name without a write. Sync. Record a green Short break on the phone and
+   sync it. Record another offline and star an event.
+3. On desktop change Short break to a red daily attribute and star it.
+   The daily group gains a second page. Paging it leaves events in place.
+   The disconnected phone still shows two green events, one pending.
+4. Sync both devices. Both favorites come first in their groups. Record a
+   red daily selection. Remove the event star on desktop. After repeated
+   sync and a cold offline restart, both devices show the two original
+   green events and the red selection. Only the daily star remains.
+   Compare the other account's encrypted pending setting throughout.
+
+Desktop Chrome also drives a pointer hold and swipe. The two-device
+driver activates the controls through their click handlers. The Android
+emulator cannot establish physical touch behavior or the C2 speed target.
 
 ### Desktop and Android together
 

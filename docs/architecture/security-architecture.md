@@ -506,6 +506,33 @@ resolution, including concurrent indicator edits. A deletion prevents
 automatic resurrection. Recompute affected days without rewriting earlier
 comparisons or filling gaps with invented observations.
 
+### Personal indicators
+
+The [home client](../../client/home/first-browser.ts) sends indicator
+definitions and favorites through the existing encrypted edit queue. As
+with observations, the account calendar assigns a day to each change.
+Pairing sends only the [current settings](../../client/indicators.ts)
+in the approved encrypted snapshot. Each definition carries a random
+indicator identifier. Its version is the operation that created it.
+An edit supersedes only the versions the editor saw. A phone can apply
+that edit even when earlier versions are outside its grant.
+
+Keep concurrent definitions for explicit resolution. Coalesce identical
+definitions. If separate indicators have the same name, require a rename
+before recording. Order favorites independently of those definitions.
+Use the latest rank for each indicator and the operation identifier to
+break a tie. A new rank exceeds those already observed. Disconnected
+devices with different clocks may disagree about which star came last
+until they exchange changes.
+
+An [observation](../../client/offline.ts) stores its own name, color and
+mode. Older unconfigured breaks remain green events. Equal daily selections
+count once. One row shows each distinct name and color captured for that
+attribute on the same day. Deselecting clears the observed identifiers for that indicator
+and day. A later selection survives replay. The
+[paired check](../agents/dev-env.md#personal-indicators) verifies both
+visible results and the fixed history boundary.
+
 ## Membership and synchronization
 
 Sign the public role and encrypted grant details together. Provide the
