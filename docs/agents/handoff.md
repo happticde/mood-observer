@@ -21,15 +21,15 @@ for regression checks. [PR #89](https://github.com/happticde/mood-observer/pull/
 merged and passed its [push run](https://github.com/happticde/mood-observer/actions/runs/52312818851).
 Repeat both journeys for a separate [owner verdict on the integrated app](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
 
-**Phone pairing · [B3 #73](https://github.com/happticde/mood-observer/issues/73#issuecomment-8179150927).**
-[B2 passed after merge](https://github.com/happticde/mood-observer/issues/72#issuecomment-8178536281)
-on [50abf4d](https://github.com/happticde/mood-observer/commit/50abf4ddc43ef9540c3a0b00e319b5cda366a368).
-Recheck the [limited phone journey](dev-env.md#home-phone-pairing)
-on the B3 merge. Record desktop, emulator and authorized physical Android
-results separately. The phone's own break stays pending through restart.
-[B4 #74](https://github.com/happticde/mood-observer/issues/74) follows
-verified B3 integration. Check that the closed desktop later receives
-that break once. After B4, run the [integrated owner check](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4).
+**Home sync · [B4 #74](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
+[B3 passed after merge](https://github.com/happticde/mood-observer/issues/73#issuecomment-8179150927)
+on [88fff8f](https://github.com/happticde/mood-observer/commit/88fff8fdb5187e713ac3946b82615e739bd698e3).
+The [paired phone](dev-env.md#home-phone-pairing) saw only eligible
+history and kept its own pending break after restart. Verify the
+[return trip](dev-env.md#home-sync-with-the-desktop-closed) on the B4
+merge. Record desktop, emulator and authorized physical Android results
+separately. Then prepare the [integrated owner check](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
+and record the separate verdict in #74 before dependent work.
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)

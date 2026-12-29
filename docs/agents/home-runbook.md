@@ -84,8 +84,11 @@ cannot establish [deployment trust](../architecture/security-architecture.md#tru
 encrypted transport or continuous database availability. Manual HTTP
 rehearsals expose only the probe. The automated test proxies account
 requests through the temporary publisher. It checks desktop enrollment,
-limited history and offline unlock. The phone's edit stays pending until
-cleanup. Return sync belongs to [B4](https://github.com/happticde/mood-observer/issues/74).
+limited history and offline unlock. After the connection checks, the
+automated run repeats [home sync with the desktop closed](dev-env.md#home-sync-with-the-desktop-closed)
+with new accounts for both network conditions. Check the original day
+and one entry on desktop after the phone quits. The manual connection
+rehearsal cannot establish delivery or replace the owner's integrated trial.
 
 ## Backup, update, rollback and restore for D1
 

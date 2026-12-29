@@ -5,7 +5,7 @@ import { controls, until } from "./controls.mjs";
 const random = () => randomBytes(24).toString("hex");
 const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" });
 
-function screen({ evaluate, page }) {
+export function screen({ evaluate, page }) {
   const ui = controls(evaluate, page);
   async function text(id) {
     await ui.wait(id);
@@ -29,7 +29,7 @@ function screen({ evaluate, page }) {
 
 // B1 verifies a real download separately. Read this disposable desktop's
 // download in memory so the same journey also runs in the USB driver.
-async function enroll(ui, user, audit) {
+export async function enroll(ui, user, audit) {
   await until(async () => await ui.visible("setup") || await ui.visible("begin"), "Desktop not ready");
   if (await ui.visible("setup")) await ui.enter("setup");
   await ui.fill("invitation", user.code);
@@ -80,13 +80,7 @@ async function prepareBreaks(ui, day) {
   return new Date(midnight).toISOString();
 }
 
-export async function pairDevices(desktop, phone, code, audit) {
-  const left = screen(desktop), right = screen(phone);
-  const user = { username: "Breaks", password: "Aa1!" + random(), passphrase: random(), code };
-  const applicant = { ...user, passphrase: random() };
-  const day = berlin.format(Date.now());
-  await enroll(left, user, audit);
-  const morning = await prepareBreaks(left, day);
+export async function approvePhone(left, right, user, applicant, day, audit) {
   await left.login(user, "pair-local");
   let invitation = await left.text("invite-code");
   if (audit) {
@@ -244,6 +238,17 @@ export async function pairDevices(desktop, phone, code, audit) {
   await right.wait("history-gap");
   assert.ok((await right.text("configuration")).includes("Europe/Berlin"));
   assert.ok(!await right.visible("entries") && !await right.evaluate('document.body.innerText.includes("full access")'));
+  return { invitation, interrupt, selectDesktop, approvals };
+}
+
+export async function pairDevices(desktop, phone, code, audit) {
+  const left = screen(desktop), right = screen(phone);
+  const user = { username: "Breaks", password: "Aa1!" + random(), passphrase: random(), code };
+  const applicant = { ...user, passphrase: random() };
+  const day = berlin.format(Date.now());
+  await enroll(left, user, audit);
+  const morning = await prepareBreaks(left, day);
+  const { invitation, interrupt, selectDesktop, approvals } = await approvePhone(left, right, user, applicant, day, audit);
   await right.enter("save");
   await right.expect("count", "1 pending");
   await right.wait("history-gap");

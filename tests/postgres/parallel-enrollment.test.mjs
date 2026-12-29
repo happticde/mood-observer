@@ -88,12 +88,14 @@ function fixture(faults = {}) {
 }
 
 test("focused adapters run just the requested group on 18 and require every result and a clean exit", async () => {
-  for (const [group, count] of [["core", 27], ["supplemental", 2], ["android-limited", 17], ["android-full", 12]]) {
+  for (const [group, count] of [["core", 27], ["sync", 8], ["supplemental", 2],
+    ["android-limited", 17], ["android-full", 12]]) {
     const attempt = fixture();
-    assert.equal(await run(focus(group), attempt.launch), 0);
+    assert.equal(await run(focus(group), attempt.launch), 0, group);
     assert.deepEqual(attempt.variants, [["18", chrome, "1", group]]);
     assert.equal(expectedResults(group).length, count);
-    for (const fault of ["gap", "order", "missing", "exit", "cleanup", "timeout", "interrupt"]) {
+    assert.ok(output().endsWith(`(1/1 groups, ${count}/${count} results)`));
+    for (const fault of ["gap", "order", "replay", "missing", "exit", "cleanup", "timeout", "late", "interrupt"]) {
       const failed = fixture([fault]);
       assert.equal(await run(focus(group), failed.launch), 1);
       assert.deepEqual(failed.started, [group]);

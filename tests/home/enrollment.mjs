@@ -3,7 +3,8 @@ import { argon2Sync, createDecipheriv, createHash, randomBytes } from "node:cryp
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { until, controls } from "./controls.mjs";
+import { until, controls, storage } from "./controls.mjs";
+import { homeSync } from "./home-sync.mjs";
 import { pairDevices } from "./phone-pairing.mjs";
 import { inBrowser } from "../interop/chrome.mjs";
 import { createIdentity } from "../../client/identity.ts";
@@ -18,30 +19,6 @@ const bytes = value => Buffer.from(value, "hex");
 function decode(data) {
   try { return JSON.parse(data); }
   catch { throw Error("Unreadable test data"); }
-}
-
-// Run in the disposable browser. Never open a missing database just to inspect it.
-async function storage() {
-  const names = await indexedDB.databases();
-  if (localStorage.length || sessionStorage.length || document.cookie ||
-      names.some(entry => entry.name !== "mood-observer")) throw Error("Unexpected storage");
-  const result = { vaults: [], records: [], attempts: [] };
-  if (!names.length) return result;
-  const open = indexedDB.open("mood-observer");
-  const db = await new Promise((resolve, reject) => {
-    open.onsuccess = () => resolve(open.result);
-    open.onerror = reject;
-  });
-  const tx = db.transaction(db.objectStoreNames);
-  db.close();
-  const requests = Array.from(tx.objectStoreNames, name => {
-    const store = tx.objectStore(name);
-    return { name, keys: store.getAllKeys(), rows: store.getAll() };
-  });
-  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
-  for (const { name, keys, rows } of requests)
-    result[name] = rows.result.map((value, i) => ({ key: keys.result[i], value }));
-  return result;
 }
 
 // Open the test vault independently with Node to check the stored grant, break and queue.
@@ -331,20 +308,22 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
     counts(2, 2);
     committed(user);
     committed(other);
-    const client = (directory, offline, run) => inBrowser(directory, origin, offline,
+    const client = (directory, offline, run, blocked) => inBrowser(directory, origin, offline,
       (evaluate, network, page) => run({ evaluate, page }),
-      { pin, readySelector: "#preparation[data-ready]", observe: data => { diagnostics += data; } });
+      { pin, blocked, readySelector: "#preparation[data-ready]", observe: data => { diagnostics += data; } });
     const phone = join(temp, "phone");
+    const audit = {
+      remember(...values) { remember(...values); secrets.push(...values); },
+      local(...values) { local(...values); secrets.push(...values); },
+    };
     const reopen = await client(profile, false, desktop => client(phone, false, applicant =>
       pairDevices(desktop, applicant, sql("SELECT code FROM mood.issue_invitation()", "mood_admin"),
-        { other, drop, sql, storage,
+        { other, drop, sql, storage, ...audit,
           async replacement(account) {
             const { identity: { enrollment }, document } = await createIdentity(instance, account);
             return { fields: [...enrollment.root, enrollment.signature, enrollment.package, enrollment.proof],
               fingerprint: document.fingerprint };
-          },
-          remember(...values) { remember(...values); secrets.push(...values); },
-          local(...values) { local(...values); secrets.push(...values); } })));
+          } })));
     await client(phone, true, reopen);
     // Inspect the original desktop queue after a process restart as well.
     await client(profile, true, async ({ evaluate }) => {
@@ -352,6 +331,26 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
       for (const name of ["vaults", "records", "attempts"])
         assert.ok(rows[name].some(row => same(row, otherRows[name][0])), "Other account changed during pairing");
     });
+    for (const offline of [true, false]) {
+      // Start each independent journey with its own sign-in rate window.
+      await restore();
+      const mobile = join(temp, "mobile-" + offline);
+      await homeSync({
+        desktop: run => client(profile, false, run),
+        phone: (phase, run) => client(phase === "unapproved" ? mobile + "-fresh" : mobile,
+          phase === "restart" || (phase === "capture" && offline), run,
+          phase === "capture" && !offline ? [api + "/*"] : []),
+        // inBrowser already waited for the child process to exit.
+        quit() {},
+        invitation: () => sql("SELECT code FROM mood.issue_invitation()", "mood_admin"),
+        expire(id) {
+          assert.match(sql(`UPDATE mood.sessions SET expires_at = clock_timestamp()
+            WHERE account_id = '${id}' AND expires_at > clock_timestamp() RETURNING 1`), /^1(?:\n1)*$/);
+        },
+        committed: id => Number(sql(`SELECT count(*) FROM mood.revisions WHERE account_id = '${id}'`)),
+        audit,
+      }, offline);
+    }
     assert.ok(secrets.every(value => !diagnostics.includes(value)), "Setup secret in diagnostics");
     console.log("First setup passed. Saved copies, local checks, offline restarts, lost replies, replay and two isolated queues.");
   } finally {

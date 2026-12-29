@@ -6,13 +6,18 @@
 
   let setup = $state<Instance>();
   let status = $state("Checking…");
+  let latest = 0;
   let ready = $state(false);
   let preparation = $state("Preparing for offline use…");
 
   async function check() {
-    if (!setup) return;
+    if (!setup) return false;
+    const attempt = ++latest;
     status = "Checking…";
-    status = await probe(setup);
+    const result = await probe(setup);
+    if (attempt !== latest) return false;
+    status = result;
+    return result === "Instance reachable";
   }
 
   async function prepare() {
@@ -46,7 +51,7 @@
 <main>
   <header>Mood Observer <span>Test instance</span></header>
   {#if setup?.origin.startsWith("https://") && ready}
-    <FirstBrowser home={setup} />
+    <FirstBrowser home={setup} checkHome={check} />
     <h2>Home connection</h2>
   {:else}
     <h1>Home connection</h1>

@@ -28,6 +28,23 @@ def address(database, port):
     return "http://" + published
 
 
+def delivery(database, action, account):
+    # The driver may select an account, never an arbitrary query or database.
+    if not isinstance(account, str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", account):
+        raise RuntimeError("Expected a test account")
+    query = {
+        "expire": "UPDATE mood.sessions SET expires_at = clock_timestamp() "
+                  f"WHERE account_id = '{account}' AND expires_at > clock_timestamp() RETURNING 1",
+        "committed": f"SELECT count(*) FROM mood.revisions WHERE account_id = '{account}'",
+    }[action]
+    result = docker("exec", database, "psql", "-XqAt", "-h", "/tmp", "-U", "mood_migration",
+                    "-d", "first", "-c", query)
+    if action == "committed":
+        return int(result)
+    if not result:
+        raise RuntimeError("Expected a live session before expiry")
+
+
 class Desktop:
     def __init__(self, profile):
         self.profile = profile
@@ -77,7 +94,7 @@ def start_driver(network, html):
     sources = ["tests/postgres/sessions/android.mjs", "client/shell.js"]
     sources.extend("tests/home/" + name + ".mjs" for name in
                    ("paired", "together", "android", "bridge", "service-checks", "publisher",
-                    "phone-pairing", "controls", "loopback"))
+                    "phone-pairing", "home-sync", "controls", "loopback"))
     for path in sources:
         mounts.extend(["-v", f"{Path.cwd() / path}:/repo/{path}:ro"])
     return subprocess.Popen([
@@ -135,6 +152,8 @@ def run(database, builder, sdk, mode, binding):
             elif name == "invitation" and service:
                 return docker("exec", database, "psql", "-XqAt", "-h", "/tmp", "-U", "mood_admin",
                               "-d", "first", "-c", "SELECT code FROM mood.issue_invitation()")
+            elif name in ("expire", "committed") and service:
+                return delivery(database, name, arg)
             elif name == "stop" and service:
                 stop()
             elif name == "desktop-launch":

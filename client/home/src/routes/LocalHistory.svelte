@@ -33,7 +33,7 @@
         <time datetime={entry.at ?? entry.day}>
           {entry.day}{entry.at ? " · " + new Date(entry.at).toLocaleTimeString(undefined, { timeZone: entry.zone }) : ""}
         </time>
-        {#if entry.pending}<strong>Pending sync</strong>{/if}
+        {#if entry.pending}<strong>Pending sync</strong>{:else}<span>On home server</span>{/if}
       </li>
     {/each}
   </ul>

@@ -29,6 +29,21 @@ export async function waitForPage(evaluate, url) {
   throw Error("Chrome did not load the expected test document");
 }
 
+// Set conditions on the new test tab before its first app request. The
+// USB adapter puts only service traffic under /api/ on the same origin.
+export async function navigateHome(page, url, phase, offline) {
+  if (phase === "capture" || phase === "restart") {
+    await page("Network.enable");
+    if (offline || phase === "restart") {
+      await page("Network.emulateNetworkConditions", {
+        offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+      });
+    } else await page("Network.setBlockedURLs", { urls: [url + "api/*"] });
+  }
+  const result = await page("Page.navigate", { url });
+  if (result.errorText) throw Error("Android navigation failed");
+}
+
 export async function withPhone({ origin, signal }, host, run) {
   const blank = origin + "/" + randomUUID();
   const root = origin + "/";
@@ -50,24 +65,29 @@ export async function withPhone({ origin, signal }, host, run) {
       signal.throwIfAborted();
       return host.call("android-quit");
     }
-    async function visit(cold, check) {
+    async function visit(phase, check, offline) {
+      const fresh = phase === "first" || phase === "unapproved";
+      // Only the pairing rehearsal shuts down the entire publisher.
+      const direct = phase === "reopen";
+      assert.equal(ownsData, !fresh, "Unexpected Android test storage lifecycle");
       await openChrome(host, debug);
-      await visitTab(cold ? root : blank, async socket => {
+      await visitTab(direct ? root : blank, async socket => {
         const client = pageClient(socket);
         const { evaluate, page } = client;
         let keepForRestart = false;
         try {
-          if (!cold) {
+          if (!direct) {
             await waitForPage(evaluate, blank);
             assert.ok(await evaluate('document.title === "Fixture"'), "Missing Android setup page");
-            assert.ok(await evaluate(empty), "Expected an unused Android test origin");
-            ownsData = true;
-            const result = await page("Page.navigate", { url: root });
-            if (result.errorText) throw Error("Android navigation failed");
+            if (fresh) {
+              assert.ok(await evaluate(empty), "Expected an unused Android test origin");
+              ownsData = true;
+            }
+            await navigateHome(page, root, phase, offline);
           }
           await waitForPage(evaluate, root);
           await check(client);
-          keepForRestart = !cold;
+          keepForRestart = phase === "first" || phase === "capture";
         } finally {
           if (ownsData && !keepForRestart) await clear(client);
         }

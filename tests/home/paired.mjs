@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { bridge } from "./bridge.mjs";
+import { homeSync } from "./home-sync.mjs";
 import { proxy, transport } from "./loopback.mjs";
 import { pairDevices } from "./phone-pairing.mjs";
 import { publisher } from "./publisher.mjs";
@@ -61,6 +62,15 @@ try {
     async restore() {
       await host.call("stop");
       await start("first", first);
+    },
+    async sync(browsers, offline) {
+      publishing = true;
+      await homeSync({
+        ...browsers,
+        invitation: () => host.call("invitation"),
+        expire: account => host.call("expire", account),
+        committed: account => host.call("committed", account),
+      }, offline);
     },
   }, mode, host);
   controller.signal.throwIfAborted();
