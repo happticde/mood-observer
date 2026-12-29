@@ -49,6 +49,7 @@ if (enrollment)
 {
     app.UseBrowserSessions(origin);
     app.MapRegistration();
+    app.MapPost("/comparison", new Comparison(instance).Exchange);
 }
 else app.UseCors(policy => policy.WithOrigins(origin).WithMethods("GET"));
 app.MapGet("/instance", () => Results.Text(instance.ToString("D")));
@@ -57,7 +58,9 @@ await app.RunAsync("http://0.0.0.0:8080");
 static bool EnrollmentRoute(HttpRequest request) => request.Path.Value switch
 {
     "/session" => request.Method is "GET" or "OPTIONS",
-    "/registration-scope" or "/register" or "/login" or "/enrollment" =>
+    "/registration-scope" or "/register" or "/login" or "/enrollment" or "/comparison" or
+    "/pairing-root" or "/pairing" or "/revision-challenge" or "/revocations" or
+    "/relay" or "/sync" or "/revisions" =>
         request.Method is "POST" or "OPTIONS",
     _ => false
 };

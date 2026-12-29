@@ -59,7 +59,8 @@ const tls = manual ? null : certificate();
 const site = manual ? createServer() : secureServer(tls);
 let probes = 0;
 const gateway = manual ? null : secureServer(tls);
-const paths = ["/registration-scope", "/register", "/login", "/session", "/enrollment"];
+const paths = ["/registration-scope", "/register", "/login", "/session", "/enrollment", "/comparison",
+  "/pairing-root", "/pairing", "/revision-challenge", "/revocations", "/relay", "/sync", "/revisions"];
 
 function observe(origin, api) {
   const host = new URL(api).host;
@@ -93,7 +94,8 @@ function observe(origin, api) {
             try { remember(JSON.parse(received).handle); } catch { unsafe = true; }
           }
           // The service has committed, but the client never receives the receipt.
-          if (lost === url && (status === 201 || status === 200)) {
+          const action = url === "/pairing" ? JSON.parse(sent).fields[2] : url;
+          if (lost === action && (status === 201 || status === 200)) {
             lost = undefined;
             return res.writeHead(503, { "Access-Control-Allow-Origin": origin, "Cache-Control": "no-store" }).end();
           }
@@ -105,7 +107,7 @@ function observe(origin, api) {
     req.pipe(upstream);
   });
   function inspect() {
-    const rows = sql(["invitations", "local_accounts", "sessions", "first_enrollments", "revisions"]
+    const rows = sql(["invitations", "local_accounts", "sessions", "first_enrollments", "revisions", "pairings"]
       .map(table => "COPY mood." + table + " TO STDOUT;").join("\n"));
     const logs = run(["logs", container], null, true) + run(["exec", database, "cat", "/tmp/server.log"], null, true);
     for (const secret of secrets) {
@@ -124,7 +126,7 @@ function observe(origin, api) {
       values.forEach(secret => privateValues.add(secret));
     },
     drop(path) {
-      assert.ok(!lost && ["/register", "/enrollment"].includes(path));
+      assert.ok(!lost && ["/register", "/enrollment", "pair-approve"].includes(path));
       lost = path;
     },
     attempts: path => responses.filter(item => item.url === path),

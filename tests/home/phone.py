@@ -125,7 +125,7 @@ def preflight(mode):
 
 
 @contextmanager
-def connect(mode, key, origin, api):
+def connect(mode, key, origin):
     device = _Device(mode, key)
     device.origin = origin
     with ExitStack() as cleanup:
@@ -135,13 +135,12 @@ def connect(mode, key, origin, api):
             raise RuntimeError("Could not verify the new Android debugging port")
         device.port = int(port)
         cleanup.callback(device.remove, "forward", "tcp:" + port, debug)
-        for address in (origin, api):
-            match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})", address)
-            if not match or int(match[1]) > 65535:
-                raise RuntimeError("Expected an Android loopback test address")
-            rule = "tcp:" + match[1]
-            device.command("reverse", "--no-rebind", rule, rule)
-            cleanup.callback(device.remove, "reverse", rule, rule)
+        match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})", origin)
+        if not match or int(match[1]) > 65535:
+            raise RuntimeError("Expected an Android loopback test address")
+        rule = "tcp:" + match[1]
+        device.command("reverse", "--no-rebind", rule, rule)
+        cleanup.callback(device.remove, "reverse", rule, rule)
         yield device
 
 

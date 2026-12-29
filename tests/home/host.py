@@ -76,7 +76,8 @@ def start_driver(network, html):
     mounts = ["-v", f"{html}:/repo/index.html:ro"]
     sources = ["tests/postgres/sessions/android.mjs", "client/shell.js"]
     sources.extend("tests/home/" + name + ".mjs" for name in
-                   ("paired", "together", "android", "bridge", "service-checks", "publisher"))
+                   ("paired", "together", "android", "bridge", "service-checks", "publisher",
+                    "phone-pairing", "controls", "loopback"))
     for path in sources:
         mounts.extend(["-v", f"{Path.cwd() / path}:/repo/{path}:ro"])
     return subprocess.Popen([
@@ -86,7 +87,8 @@ def start_driver(network, html):
 
 
 def run(database, builder, sdk, mode, binding):
-    origin, api = address(database, 8081), address(database, 8080)
+    origin = address(database, 8081)
+    api = origin.replace("http://", "https://")
     network = "--network=container:" + database
     service = driver = None
     interrupted = complete = opened = False
@@ -117,7 +119,7 @@ def run(database, builder, sdk, mode, binding):
             subprocess.run(["sh", "tests/home/build.sh"], check=True, stdout=target, timeout=240)
         if interrupted:
             raise RuntimeError("Two-device check interrupted during setup")
-        device = cleanup.enter_context(phone.connect(mode, binding, origin, api))
+        device = cleanup.enter_context(phone.connect(mode, binding, origin))
         desktop = Desktop(work / "profile")
         cleanup.callback(desktop.cleanup)
         cleanup.callback(stop)
@@ -129,7 +131,10 @@ def run(database, builder, sdk, mode, binding):
             if name == "start" and arg in ids and not service:
                 service = docker("run", "--rm", "-d", "--init", "--pull=never", network,
                                  "--volumes-from", builder + ":ro", "-w", "/out", sdk,
-                                 "dotnet", "Home.dll", origin, ids[arg])
+                                 "dotnet", "Home.dll", api, ids[arg], arg)
+            elif name == "invitation" and service:
+                return docker("exec", database, "psql", "-XqAt", "-h", "/tmp", "-U", "mood_admin",
+                              "-d", "first", "-c", "SELECT code FROM mood.issue_invitation()")
             elif name == "stop" and service:
                 stop()
             elif name == "desktop-launch":

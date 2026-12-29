@@ -1,9 +1,10 @@
 import { createEnrollment } from "../enrollment.js";
 import { createSession } from "../session.js";
 import { transaction } from "../storage.js";
-import type { Argon2id } from "../vault.js";
+import { hasVault, type Argon2id } from "../vault.js";
 import type { Hpke } from "../revision.js";
 import { probe, type Instance } from "./probe.js";
+import { invitation, phonePairing, settings } from "./phone.js";
 
 type Preparation = Awaited<ReturnType<ReturnType<typeof createEnrollment>["prepare"]>>;
 
@@ -32,12 +33,14 @@ export function recoveryFile(document: Preparation["document"]) {
   }, null, 2)], { type: "application/json" });
 }
 
-export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock: () => void) {
+export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock: () => void, checkIdle: () => void) {
   let target: string | undefined;
   let interrupted = false;
   let switching = false;
+  let pairing: ReturnType<typeof phonePairing> | undefined;
 
   function check() {
+    if (!interrupted) checkIdle();
     if (interrupted) throw Error("Setup interrupted");
   }
 
@@ -56,7 +59,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
   }
 
   function connect() {
-    const session = createSession(home.origin);
+    const session = createSession(home.origin, check);
     let reserved: string | undefined;
     const device = createEnrollment({
       ...session,
@@ -89,6 +92,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       if (switching) return;
       interrupted = true;
       target = undefined;
+      pairing = undefined;
       onLock();
     });
     return { session, device };
@@ -105,19 +109,69 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     if (!target) throw Error("History locked");
     const account = target;
     const { device } = connection;
-    device.save(account, grant => {
-      if (grant.instanceId !== home.instance || grant.accountId !== account || grant.access !== "full")
-        throw Error("First browser access required");
+    const grant = device.save(account, grant => {
+      if (grant.instanceId !== home.instance || grant.accountId !== account)
+        throw Error("Unexpected account");
+      return grant;
     });
+    const progress = device.pairing(account).progress();
+    const configuration = progress.applicant ? progress.active?.configuration : settings;
+    if (!configuration || (grant.access === "limited" && (!grant.firstDay || grant.firstDay !== progress.active?.firstDay)))
+      throw Error("Missing verified configuration");
     const { active, pending, provisional } = await device.localBreaks(account);
     check();
-    return { account, pending, provisional, entries: active.map(({ at, day, zone, pending }) =>
+    return { account, pending, provisional, access: grant.access, firstDay: grant.firstDay, configuration,
+      connected: !!pairing && !!progress.active, entries: active.map(({ at, day, zone, pending }) =>
       ({ at, day, zone, pending })) };
   }
 
   return {
     close: () => connection.device.close(),
     lock: () => connection.device.lock(),
+    async connectPhone(username: string, password: string, passphrase: string, selected: string, code: string) {
+      if (!username || !password || !passphrase || password === passphrase || (!selected && !code))
+        throw Error("Separate credentials required");
+      await atHome();
+      const { session, device } = connection;
+      try {
+        await change(() => session.login(username, password));
+        const account = await session.account();
+        if (!account || (selected && account !== selected)) throw Error("Different account");
+        match(account);
+        const invite = code ? await invitation(session, account, home.instance, code) : undefined;
+        const existing = invite && await hasVault(home.origin, account);
+        if (invite && !existing) await change(() => device.join(invite, passphrase));
+        await change(() => device.unlock(account, passphrase, existing ? invite : undefined));
+        const progress = device.pairing(account).progress();
+        if (progress.instance !== home.instance || (code && !progress.applicant)) throw Error("Unexpected device");
+        // A local grant can still be read offline after the account starts
+        // a new history. Never present it as connected to that history.
+        if (!invite && progress.rootDigest) await session.checkInvitation(account, progress.rootDigest);
+        check();
+        target = account;
+        pairing = phonePairing(session, device, account);
+        const view = await pairing.resume(code);
+        check();
+        return { account, view };
+      } catch (error) {
+        if (!interrupted) {
+          change(device.close);
+          target = pairing = undefined;
+          connection = connect();
+        }
+        throw error;
+      }
+    },
+    pairing() {
+      check();
+      if (!pairing) throw Error("Sign in first");
+      return pairing;
+    },
+    async transfer() {
+      await atHome();
+      if (!pairing) throw Error("Sign in first");
+      await pairing.transfer();
+    },
     async prepare(code: string) {
       await atHome();
       const draft = await change(() => connection.device.prepare(code));
@@ -167,9 +221,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       check();
       if (!target) throw Error("History locked");
       const { device } = connection;
-      // The same protected writer as offline recording. This fixture uses
-      // the Berlin test calendar until the account has a verified calendar.
-      await device.recordBreak(target, { zone: "Europe/Berlin", calendar: "zone-1" });
+      await device.recordBreak(target, settings);
       check();
     },
   };

@@ -814,8 +814,8 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           return state;
         }
         const boundary = async (approval: string[]) => device.boundaries?.[await hash(approval)];
-        async function savePair(pairing: PairState) {
-          if (device.status !== "active" || !pairing.approval || !pairing.snapshot) return persist({ pairing });
+        async function savePair(pairing: PairState | undefined) {
+          if (device.status !== "active" || !pairing?.approval || !pairing.snapshot) return persist({ pairing });
           const boundaries = { ...device.boundaries, [await hash(pairing.approval)]: pairing.snapshot.firstDay };
           const { zone, calendar } = pairing.snapshot.configuration;
           await persist({ pairing, boundaries, calendar: device.calendar ?? { zone, calendar, version: 1 } });

@@ -104,10 +104,10 @@ class PhoneTests(unittest.TestCase):
     def test_shared_sequence_uses_only_bound_profile_and_urls(self):
         for mode, self.row in [("android", USB), ("emulator", EMULATOR)]:
             self.actions.clear()
-            with phone.connect(mode, phone.preflight(mode), SITE, API) as device:
+            with phone.connect(mode, phone.preflight(mode), SITE) as device:
                 self.assertEqual(device.port, 6100)
                 self.assertEqual(self.rules["reverse"], {
-                    **OTHER, "tcp:7101": "tcp:7101", "tcp:7102": "tcp:7102",
+                    **OTHER, "tcp:7101": "tcp:7101",
                 })
                 device.launch()
                 device.open(SITE + "/12345678-9abc-4def-8123-456789abcdef")
@@ -129,10 +129,10 @@ class PhoneTests(unittest.TestCase):
         key = phone.preflight("android")
         for self.row, self.user in [(USB.replace(":5", ":7"), "11"), ("other" + USB, "11"), (USB, "12")]:
             with self.assertRaisesRegex(RuntimeError, "changed"):
-                with phone.connect("android", key, SITE, API):
+                with phone.connect("android", key, SITE):
                     self.fail()
         self.user = "11"
-        with phone.connect("android", key, SITE, API) as device:
+        with phone.connect("android", key, SITE) as device:
             self.user = "12"
             for action in (device.launch, device.quit, lambda: device.open(SITE + "/")):
                 with self.assertRaisesRegex(RuntimeError, "changed"):
@@ -141,35 +141,40 @@ class PhoneTests(unittest.TestCase):
 
     def test_partial_setup_signal_and_failed_quit_release_only_owned_rules(self):
         key = phone.preflight("android")
-        self.rules["reverse"]["tcp:7102"] = "tcp:81"
+        self.rules["reverse"]["tcp:7101"] = "tcp:81"
         with self.assertRaisesRegex(RuntimeError, "Busy"):
-            with phone.connect("android", key, SITE, API):
+            with phone.connect("android", key, SITE):
                 self.fail()
-        self.assertEqual(self.rules["reverse"].pop("tcp:7102"), "tcp:81")
+        self.assertEqual(self.rules["reverse"].pop("tcp:7101"), "tcp:81")
         previous = signal.signal(signal.SIGINT, signal.default_int_handler)
         self.addCleanup(signal.signal, signal.SIGINT, previous)
         with self.assertRaises(KeyboardInterrupt):
-            with phone.connect("android", key, SITE, API):
+            with phone.connect("android", key, SITE):
                 signal.raise_signal(signal.SIGINT)
         with self.assertRaisesRegex(RuntimeError, "still running"):
-            with phone.connect("android", key, SITE, API) as device:
+            with phone.connect("android", key, SITE) as device:
                 self.running = "1234"
                 device.quit()
         self.assertEqual(self.rules, {"forward": {}, "reverse": OTHER})
 
     def test_cleanup_detects_replacement_and_continues_after_failure(self):
-        self.blocked = "tcp:7102"
         with self.assertRaisesRegex(RuntimeError, "changed"):
-            with phone.connect("android", phone.preflight("android"), SITE, API):
+            with phone.connect("android", phone.preflight("android"), SITE):
                 self.rules["reverse"]["tcp:7101"] = "tcp:90"
-        self.assertEqual(self.rules["reverse"], {
-            **OTHER, "tcp:7101": "tcp:90", "tcp:7102": "tcp:7102",
-        })
+        self.assertEqual(self.rules["reverse"], {**OTHER, "tcp:7101": "tcp:90"})
+        self.assertEqual(self.rules["forward"], {})
+
+    def test_reverse_removal_failure_still_releases_forward(self):
+        self.blocked = "tcp:7101"
+        with self.assertRaisesRegex(RuntimeError, "Removal failed"):
+            with phone.connect("android", phone.preflight("android"), SITE):
+                pass
+        self.assertEqual(self.rules["reverse"], {**OTHER, "tcp:7101": "tcp:7101"})
         self.assertEqual(self.rules["forward"], {})
 
     def test_global_forward_list_cannot_authorize_removal_from_another_device(self):
         with self.assertRaisesRegex(RuntimeError, "changed"):
-            with phone.connect("android", phone.preflight("android"), SITE, API):
+            with phone.connect("android", phone.preflight("android"), SITE):
                 self.forward_owner = "other"
         self.assertIn("tcp:6100", self.rules["forward"])
         self.assertEqual(self.rules["reverse"], OTHER)

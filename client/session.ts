@@ -11,7 +11,7 @@ const interrupted = "Code replacement unconfirmed. Keep the old document. " +
   "Sign in with the new password and request another code if the reset succeeded.";
 
 // One instance per open page and selected service. The bearer never leaves this closure.
-export function createSession(origin: string) {
+export function createSession(origin: string, checkCurrent?: () => void) {
   const service = new URL(origin);
   if (service.protocol !== "https:" || service.origin !== origin)
     throw new Error("Select an HTTPS origin without credentials, path, query or fragment");
@@ -28,7 +28,7 @@ export function createSession(origin: string) {
     locks.dispatchEvent(new CustomEvent("lock", { detail: resetAccount }));
   }
   type Path = "/login" | "/session" | "/logout" | "/registration-scope" | "/register" | "/enrollment" |
-    "/revision-challenge" | "/revisions" | "/sync" | "/pairing" | "/pairing-root" | "/devices" | "/device-access" |
+    "/revision-challenge" | "/revisions" | "/sync" | "/pairing" | "/pairing-root" | "/comparison" | "/devices" | "/device-access" |
     "/reset-challenge" | "/reset-code" | "/reset-device" | "/recovery-code" | "/revocations" |
     "/recovery-state" | "/recovery-read" | "/recovery-commit" | "/relay";
 
@@ -37,6 +37,7 @@ export function createSession(origin: string) {
   }
 
   async function request(path: Path, payload?: object): Promise<Record<string, unknown> | null> {
+    checkCurrent?.();
     if (pending) throw new Error("A session request is already in progress");
     pending = true;
     try {
@@ -48,6 +49,7 @@ export function createSession(origin: string) {
         method: path === "/session" ? "GET" : "POST", headers, body: JSON.stringify(payload),
         credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
       });
+      checkCurrent?.();
       if (path === "/register" && response.status === 201) return null;
       if ((path === "/session" && response.status === 401) || (path === "/logout" && response.status === 204)) {
         session = undefined;
@@ -249,6 +251,16 @@ export function createSession(origin: string) {
     async checkInvitation(accountId: string, fingerprint: string) {
       requireAccount(accountId);
       if ((await request("/pairing-root", {}))?.fingerprint !== fingerprint) throw Error("Wrong enrollment");
+    },
+    async comparison(accountId: string, kind: "first-full" | "pair-request" | "pair-offer" | "pair-answer",
+        code: string, fields?: string[]): Promise<string[]> {
+      requireAccount(accountId);
+      const row = (await request("/comparison", { kind, code, fields }))?.fields;
+      requireAccount(accountId);
+      if (!Array.isArray(row) || !row.every(item => typeof item === "string") ||
+          row[2] !== kind || row[4] !== accountId || (code.length === 32 && row[8] !== code) ||
+          (fields && JSON.stringify(fields) !== JSON.stringify(row))) throw Error("Unexpected comparison");
+      return row;
     },
     async pair(accountId: string, fields: string[], challenge: string, proof: string): Promise<string[][]> {
       requireAccount(accountId);

@@ -131,8 +131,9 @@ adds the expected instance and address before calculating the integrity
 hash for the [offline worker](../../client/shell.js).
 
 The [desktop runner](../../tests/home/run.mjs) pins a short-lived test
-certificate on two HTTPS loopback origins. Only the probe, invitation,
-registration, sign-in, session lookup and activation routes are available.
+certificate on two HTTPS loopback origins. The [test host](../../tests/home/service/Program.cs)
+allows the probe, registration, session lookup, sign-in, activation and
+the routes needed for comparison, membership checks and limited delivery.
 The test host uses the [same service sources](../../tests/postgres/SessionService.props)
 as the session fixture. The [build](../../tests/home/build.sh) checks the
 [pinned Argon2id bundle and license](../../tests/devices/argon.mjs) in
@@ -172,14 +173,57 @@ The [connection check](../../tests/home/browser.mjs) uses a separate
 profile. Expect a cold restart, rejection of the second database's
 identity and two successful retries after restoring the original service.
 The separate isolation check covers the shared database fixture.
-Phone pairing, delivery and manual accessibility checks remain separate.
+Manual accessibility checks remain separate.
+
+### Home phone pairing
+
+The [pairing check](../../tests/home/phone-pairing.mjs) runs with
+`--home` in two disposable desktop profiles and in the
+[two-device rehearsal](#desktop-and-android-together). It uses the real
+session and [pairing controller](../../client/pairing.ts). The test
+desktop reads its synthetic setup document in memory. The separate
+first browser check verifies the file download.
+
+1. Save one break just before Berlin midnight and another at midnight.
+   Choose **Pair a phone or resume delivery**. Sign in to the same account
+   on both screens. On the phone choose **Join on this phone** and enter
+   the eight-character desktop invitation and a separate local passphrase.
+2. Choose **Find phone request** on the desktop and **Show comparison**
+   on the phone. Check the target and all eight groups. Stop on any
+   mismatch. Confirm first on the phone, then on the desktop. Review
+   the exposed settings and first day before approving with the desktop
+   passphrase. A prompt preference has no effect on access.
+3. Check for settings on the phone. Expect limited access from today,
+   an empty list and a missing-history notice. Save one pending break.
+   Send eligible history from the desktop and check for it on the phone.
+   Repeat. After a cold offline restart, unlock locally. Only the midnight
+   break and the pending phone break appear. The phone never uploads in
+   this check. [B4](https://github.com/happticde/mood-observer/issues/74)
+   covers the return trip.
+
+The [temporary comparison service](../../tests/home/service/Comparison.cs)
+routes public messages by account. Entries expire after ten minutes.
+The invitation locates the exchange. Each screen calculates the comparison
+independently. The existing grant and signed configuration survive the
+loss of these messages. The test account uses a preconfigured short break
+and Berlin calendar until [C1](https://github.com/happticde/mood-observer/issues/75).
+
+The desktop variant also uses a different phone time zone. Reject a
+foreign sign-in, a different history for the same account, an incorrect
+approval passphrase and approval after five minutes of inactivity.
+Interrupt the offer,
+answer and approval before dispatch. Replace an expired request with a
+new comparison. Lose the approval reply after commit and resume from
+the local account. Check the pending count after interrupted delivery.
+Verify a single limited approval and the unchanged
+encrypted queue of another account after restart.
 
 ### Desktop and Android together
 
 Run from the repository root with Docker running, Python 3.9 or later
 (standard library only), desktop Chrome and Android Debug Bridge (`adb`).
-The HTTP rehearsal exposes the instance check only. It cannot verify
-first enrollment on Android.
+The automated check enrolls the desktop and pairs Android. The
+[manual rehearsal](home-runbook.md#manual-rehearsal) checks connectivity only.
 Have `node:24-alpine`, `postgres:18-alpine` and
 `mcr.microsoft.com/dotnet/sdk:10.0-noble` available locally. The [build](../../tests/home/build.sh)
 needs access to the npm registry. Both the build and the two-device
@@ -209,12 +253,15 @@ screens automatically.
 The [host adapter](../../tests/home/host.py) starts desktop Chrome, runs
 the [USB commands](../../tests/home/phone.py) and owns the test containers.
 The [driver](../../tests/home/paired.mjs) uses the container's standard
-input and output to reach the two browser debugging ports. Only the
-client and test service get Docker port mappings on `127.0.0.1`.
+input and output to reach the two browser debugging ports. A
+[test adapter](../../tests/home/loopback.mjs) maps the expected HTTPS
+service address to the publisher's same-origin HTTP route on `127.0.0.1`.
+The service stays inside the disposable Docker network. USB simulates
+transport. This does not verify certificates or deployment trust.
 The driver receives read-only test files. The Docker socket and the
 browser profiles stay on the host.
 
-The runner creates two reverse port mappings for the client and service
+The runner creates one reverse port mapping for the publisher
 and one forward for Chrome debugging. On success, failure or interruption,
 check that it removes its own rules, test tabs, site data, temporary
 desktop profile and services. A missing or ambiguous target, denied

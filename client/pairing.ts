@@ -29,7 +29,7 @@ function today(zone: string) {
 // State is authenticated inside the vault. Keep exact signed attempts across lost replies.
 export function pairing(identity: ActiveIdentity | Applicant, session: Session, hpke: Hpke,
     current: () => void, approveKey: (passphrase: string) => Promise<CryptoKey>,
-    initial: PairState | undefined, persist: (state: PairState) => Promise<void>,
+    initial: PairState | undefined, persist: (state: PairState | undefined) => Promise<void>,
     sync: (fields: string[], request?: string[]) => Promise<Verified>, guard: (tips: string[]) => Promise<void>,
     boundary: (approval: string[]) => Promise<string | undefined>,
     calendar: () => Pick<Configuration, "zone" | "calendar"> | undefined) {
@@ -42,7 +42,7 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
   let actionEpoch: number | undefined;
   let epoch = 0;
 
-  async function save(next: PairState) {
+  async function save(next: PairState | undefined) {
     current();
     check(actionEpoch === epoch);
     await persist(next);
@@ -196,6 +196,18 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
 
   return {
     grant,
+    // Only the authenticated local snapshot determines which step can resume.
+    progress() {
+      current();
+      const request = applicant?.request ?? state?.request;
+      return {
+        instance: root[3], rootDigest: request?.[7], applicant: !!applicant,
+        target: request?.[8], expires: Number(request?.[9]),
+        offered: !!state, confirmed: !!state?.answer,
+        response: applicant && state?.answer?.slice(),
+        active: state?.active && structuredClone(state.active),
+      };
+    },
     receiveAll: action(async () => {
       check(!!applicant);
       const saved = await refresh(), edits = [];
@@ -297,6 +309,16 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
     }),
 
     review: action(review),
+    retireExpiredOffer: action(async () => {
+      const saved = known();
+      check(!!peer && !saved.active && Number(saved.request[9]) <= Date.now());
+      // Resolve an uncertain commit before the service can replace this
+      // request. A later restart cannot rely on its row still existing.
+      if (saved.approval && (await read()).approval) return false;
+      check(!saved.configuration);
+      await save(undefined);
+      return true;
+    }),
     approve: action(async (passphrase: string) => {
       const { request, snapshot, offer, expected, answer, approval } = known();
       check(!!peer && !!snapshot && !!answer);

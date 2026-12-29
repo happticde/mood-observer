@@ -156,15 +156,36 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
           options.previousPassphrase);
       await storeApplicant(origin, enrollment, passphrase, argon, check);
     },
-    async unlock(accountId: string, passphrase: string) {
+    async unlock(accountId: string, passphrase: string, invitation?: Enrollment) {
       lockTabs();
       const start = epoch;
-      current(start, accountId);
-      const vault = await unlockVault(origin, accountId, passphrase, argon);
-      current(start, accountId);
-      if (vault.status !== "active") throw Error("Finish activation online");
-      if (vault.retiring) throw Error("Resume device removal");
-      active = vault.connect(session, hpke, () => current(start, accountId));
+      const check = () => current(start, accountId);
+      async function open() {
+        check();
+        const vault = await unlockVault(origin, accountId, passphrase, argon);
+        check();
+        if (vault.status !== "active") throw Error("Finish activation online");
+        if (vault.retiring) throw Error("Resume device removal");
+        return vault.connect(session, hpke, check);
+      }
+      let candidate = await open();
+      // Only a new online invitation can replace an expired applicant.
+      // Keep the entire renewal inside this unlock's cancellation boundary.
+      if (invitation) {
+        const progress = candidate.controller.progress();
+        const digest = await hash(invitation.root);
+        if (!progress.applicant || progress.instance !== invitation.root[3] ||
+            accountId !== invitation.root[4] || progress.rootDigest !== digest)
+          throw Error("Wrong invitation");
+        await session.checkInvitation(accountId, digest);
+        check();
+        if (!progress.active && Date.now() >= progress.expires) {
+          await candidate.renew(passphrase);
+          candidate = await open();
+        }
+      }
+      check();
+      active = candidate;
     },
     async resetWithDevice(accountId: string, passphrase: string, password: string) {
       if (typeof passphrase !== "string" || typeof password !== "string" || !password ||

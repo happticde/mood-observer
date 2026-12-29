@@ -49,6 +49,9 @@ created for this run and restart with fresh ports.
 
 Wait for both devices at each step. Use regular tabs without installation.
 Only the manual rehearsal requires pressing Enter and removing rules by hand.
+The automated run also [pairs the phone](dev-env.md#home-phone-pairing)
+before shutdown in step 2. It checks the ordinary list after local unlock
+while both hosts are down, before switching instances in step 3.
 
 1. Open the same client root address on both devices. Check that the
    service address and expected identifier agree. Wait for **Instance
@@ -69,7 +72,7 @@ Only the manual rehearsal requires pressing Enter and removing rules by hand.
    with `adb reverse --list`. Clear only this test site's data.
 
 Record the revision, browser, outcome at each step and cleanup separately
-for desktop, emulator and physical Android in [A4 #91](https://github.com/happticde/mood-observer/issues/91).
+for desktop, emulator and physical Android in the current issue.
 If cleanup fails, inspect `adb reverse --list` and `adb forward --list`
 locally. Remove only rules known to belong to this run. Leave any
 unverified step open. Keep identifiers, traffic and device details out
@@ -78,10 +81,11 @@ of reports.
 USB and unencrypted loopback traffic simulate the home route. The public identifier can
 detect a mix-up. It provides no proof of server authenticity. This run
 cannot establish [deployment trust](../architecture/security-architecture.md#trust-and-deployment),
-encrypted transport or database availability after startup. These HTTP
-rehearsals expose no account routes. Only the [separate HTTPS desktop
-test](dev-env.md#home-test-instance) exercises first enrollment and a
-local encrypted write. Offline unlock and sync remain untested here.
+encrypted transport or continuous database availability. Manual HTTP
+rehearsals expose only the probe. The automated test proxies account
+requests through the temporary publisher. It checks desktop enrollment,
+limited history and offline unlock. The phone's edit stays pending until
+cleanup. Return sync belongs to [B4](https://github.com/happticde/mood-observer/issues/74).
 
 ## Backup, update, rollback and restore for D1
 

@@ -23,6 +23,9 @@
   onMount(() => { void check(false); });
 </script>
 
+{#if history.access === "limited"}
+  <p id="configuration">Verified settings · {history.configuration.indicators.join(", ")} · {history.configuration.zone}</p>
+{/if}
 {#if history.entries.length}
   <ul id="entries" aria-label="Local short breaks">
     {#each history.entries as entry}
@@ -34,10 +37,10 @@
       </li>
     {/each}
   </ul>
-{:else}
+{:else if history.access === "full"}
   <p>This browser has full access to your history. This does not give you administrator rights.</p>
 {/if}
-{#if history.provisional}<p>Some history may still be missing.</p>{/if}
+{#if history.provisional}<p id="history-gap" role="status">Some history may still be missing. You can record now.</p>{/if}
 <p id="persistence" role="status">{persistence} Clearing site data can erase pending edits.</p>
 {#if !persistent}
   <button id="persist" disabled={checking} onclick={() => check(true)}>Request persistent storage</button>
