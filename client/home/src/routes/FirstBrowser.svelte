@@ -26,6 +26,10 @@
   let forSync = $state(false);
   let fragment = $state("");
   let history = $state.raw<Awaited<ReturnType<Browser["history"]>>>();
+  const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zones = [...new Set(["UTC", localZone, ...Intl.supportedValuesOf("timeZone")])];
+  let setupZone = $state(localZone);
+  let newZone = $derived(history?.configuration.zone ?? "");
   let generation = 0;
   let invitation = $state("");
   let username = $state("");
@@ -141,6 +145,7 @@
   function begin() {
     return run(async () => {
       const draft = await browser.prepare(invitation.trim());
+      setupZone = localZone;
       copy = recoveryFile(draft.document);
       groups = [draft.accountGroup + 1, draft.contentGroup + 1];
       await go("document");
@@ -171,7 +176,7 @@
       return;
     }
     return run(async () => {
-      await browser.confirm(code.toLowerCase(), key.toLowerCase(), passphrase);
+      await browser.confirm(code.toLowerCase(), key.toLowerCase(), passphrase, setupZone);
       if (isLocked()) return;
       code = key = "";
       await go("finish");
@@ -223,7 +228,7 @@
     } finally { busy = false; }
   }
 
-  async function write(action: () => Promise<boolean | void>, message: string, setting = false) {
+  async function write(action: () => Promise<boolean | void>, message: string, kind: "entry" | "setting" | "zone" = "entry") {
     checkIdle();
     if (busy || isLocked()) return false;
     if (step !== "active" || !history) {
@@ -240,7 +245,7 @@
       checkIdle();
       if (isLocked()) return false;
       history = view;
-      result = (removed ? "Daily selection removed locally." : message) + " Pending sync.";
+      result = kind === "zone" ? message : (removed ? "Daily selection removed locally." : message) + " Pending sync.";
       return true;
     } catch (error) {
       checkIdle();
@@ -248,10 +253,13 @@
       if (committed) {
         browser.lock();
         failure = "Saved locally, but the list could not be refreshed. Unlock to check before recording again.";
+      } else if (error instanceof Error && error.message === "Outside the verified history grant") {
+        failure = "This day is outside your access. Request earlier history or use a browser with full history.";
       } else {
         failure = error instanceof DOMException && error.name === "QuotaExceededError"
           ? "Storage full. Free space without clearing this site's data."
-          : setting ? "Change not saved. Check the indicator and local storage. Sync to review newer edits."
+          : kind === "setting" ? "Change not saved. Check the indicator and local storage. Sync to review newer edits."
+          : kind === "zone" ? "Time zone not saved. Check local storage and reopen this browser."
           : "Save failed. Check browser storage and try again.";
       }
       return false;
@@ -392,6 +400,11 @@
     <input id="account-part" type="password" data-group={groups[0]} autocomplete="off" disabled={busy} bind:value={code} />
     <label for="content-part">Content key · group {groups[1]} in contentGroups</label>
     <input id="content-part" type="password" data-group={groups[1]} autocomplete="off" disabled={busy} bind:value={key} />
+    <label for="setup-zone">Account time zone</label>
+    <select id="setup-zone" disabled={busy} bind:value={setupZone}>
+      {#each zones as zone}<option>{zone}</option>{/each}
+    </select>
+    <small>All devices use this zone to assign entries to days. You can change it later on this browser.</small>
   {:else if step === "finish"}
     <p>Finish at home to give this browser full history. Registration uses the invitation once. If a reply was lost, try signing in first.</p>
     {#if resuming}
@@ -414,10 +427,24 @@
     <div class="feedback">{@render feedback()}</div>
     <Indicators items={history.indicators} activation={history.activation} {busy} record={save}
       clearResult={() => { result = ""; }}
-      changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", true)}
-      configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", true)}
-      favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", true)} />
-    <LocalHistory {history} {busy} undo={id => write(() => browser.undo(id), "Event undone locally.")} />
+      changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", "setting")}
+      configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", "setting")}
+      favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", "setting")} />
+    {#if history.canChangeZone}
+      <details>
+        <summary>Account time zone · <span id="current-zone">{history.configuration.zone}</span></summary>
+        <p>New entries use this zone. Existing dates and the phone’s history access stay the same.</p>
+        <label for="zone">New time zone</label>
+        <select id="zone" disabled={busy} bind:value={newZone}>
+          {#each zones as zone}<option>{zone}</option>{/each}
+        </select>
+        <button id="apply-zone" class="secondary" disabled={busy || !newZone || newZone === history.configuration.zone}
+          onclick={() => write(() => browser.changeZone(newZone),
+            "Time zone saved locally. Sync both devices to share it.", "zone")}>Change time zone</button>
+      </details>
+    {/if}
+    <LocalHistory {history} {busy} undo={id => write(() => browser.undo(id), "Event undone locally.")}
+      move={(id, day) => write(() => browser.correct(id, day), "Event moved to " + day + " locally.")} />
     {#if history.connected}
       <div class="actions">
         <button id="sync" disabled={busy} onclick={() => transfer("sync")}>Sync now</button>
@@ -511,6 +538,8 @@
   label { display: block; font-weight: 600; margin-top: .75rem; }
   input, select { box-sizing: border-box; width: 100%; padding: .65rem; margin: .25rem 0; font: inherit; border: 1px solid var(--accent); border-radius: .5rem; }
   #unlock { margin-top: .75rem; }
+  summary { color: var(--accent); cursor: pointer; font-weight: 600; padding-block: .6rem; overflow-wrap: anywhere; }
+  details p { margin: .25rem 0; }
   .actions span { overflow-wrap: anywhere; }
   .actions, footer { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.25rem; align-items: center; }
   footer { justify-content: space-between; padding-top: 1rem; border-top: 1px solid var(--line); }

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { activeBreaks, captureBreak, mergeEdits, moveBreak, undoBreak, visibleEdits } from "../../client/offline.ts";
+import { activeBreaks, captureBreak, correctBreak, dayCorrection, mergeEdits, moveBreak, undoBreak,
+  visibleEdits } from "../../client/offline.ts";
 
 const time = new Date("2031-06-07T22:30:00Z");
 const action = captureBreak(time, { zone: "Europe/Berlin", calendar: "zone-1" });
 assert.equal(action.day, "2031-06-08");
 assert.equal(captureBreak(time, { zone: "America/New_York", calendar: "zone-2" }).day, "2031-06-07");
-assert.throws(() => captureBreak(time, { zone: "unknown", calendar: "zone-3" }));
+for (const zone of ["unknown", "+02:00", "", ["UTC"]])
+  assert.throws(() => captureBreak(time, { zone, calendar: "zone-3" }));
 const row = (id, value) => ({ operation: id.repeat(32), intent: JSON.stringify(value) });
 const first = row("a", action), second = row("b", action);
 const saved = { records: [first, second], pending: 2 };
@@ -38,17 +40,61 @@ assert.throws(() => moveBreak(saved, first.operation, "2031-02-29"));
 assert.throws(() => moveBreak({ records: [first, move], pending: 0 }, first.operation, boundary));
 assert.throws(() => mergeEdits([first, move], [row("c", undo)]));
 assert.throws(() => mergeEdits([first], [{ ...move, intent: move.intent.replace(boundary, earlier) }]));
-assert.equal(mergeEdits([], history).active[0].day, earlier);
+const corrected = mergeEdits([], history).active[0];
+assert.equal(corrected.day, earlier);
+assert.equal(corrected.at, time.toISOString(), "An authorized correction lost the capture instant");
+assert.equal(corrected.zone, "Europe/Berlin");
 const visible = visibleEdits(history, boundary);
+assert.deepEqual(visible.find(item => item.operation === move.operation), row("d", {
+  day: boundary, calendar: action.calendar, observation: JSON.stringify({ kind: "withdraw", target: first.operation }),
+}));
 // The original tap already included a UTC timestamp on the previous day.
 assert.ok(!JSON.stringify(visible.filter(edit => edit.operation !== first.operation)).includes(earlier));
 assert.equal(mergeEdits([], visible).active.length, 0);
 const arrived = visible.find(item => item.operation === back.operation);
 assert.ok(!arrived.intent.includes(move.operation) && !arrived.intent.includes("Europe/Berlin"));
-assert.equal(mergeEdits([], [arrived]).active[0].day, boundary);
+const arrival = mergeEdits([], [arrived]).active[0];
+assert.equal(arrival.day, boundary);
+assert.equal(arrival.at, undefined);
+assert.equal(arrival.zone, undefined);
 assert.equal(mergeEdits(visible, [arrived, first]).active.length, 0);
 assert.deepEqual(visibleEdits([first, move], "2031-06-09"), []);
 console.log("Moves in both directions, stale edits, limited arrivals and durable removals passed.");
+
+// A correction offered on a stale screen must still match the active event,
+// current account calendar and both dates of the verified grant when saved.
+const berlin = { zone: "Europe/Berlin", calendar: action.calendar };
+const newYork = { zone: "America/New_York", calendar: "zone-2" };
+const full = { access: "full" }, both = { access: "limited", firstDay: earlier };
+const phone = { access: "limited", firstDay: boundary };
+const original = activeBreaks(saved).active.find(entry => entry.operation === first.operation);
+const moved = { records: [move, second, first, move], pending: 1, pendingIds: [move.operation] };
+const shifted = activeBreaks(moved).active.find(entry => entry.operation === move.operation);
+for (const grant of [full, both]) {
+  assert.equal(dayCorrection(original, newYork, grant).correction, earlier);
+  assert.equal(dayCorrection(shifted, newYork, grant).correction, undefined);
+  assert.equal(dayCorrection(shifted, berlin, grant).correction, boundary);
+  assert.deepEqual(row("d", correctBreak(saved, first.operation, earlier, newYork, grant)), move);
+  assert.deepEqual(row("e", correctBreak(moved, move.operation, boundary, berlin, grant)), back);
+}
+for (const [state, entry, to, calendar] of [[saved, original, earlier, newYork], [moved, shifted, boundary, berlin]]) {
+  assert.deepEqual(dayCorrection(entry, calendar, phone), { correction: undefined, restricted: true });
+  assert.throws(() => correctBreak(state, entry.operation, to, calendar, phone), /history grant/);
+}
+assert.throws(() => correctBreak(moved, first.operation, earlier, newYork, full));
+assert.throws(() => correctBreak(saved, first.operation, earlier, berlin, full));
+assert.throws(() => correctBreak(saved, first.operation, earlier, undefined, full));
+assert.throws(() => correctBreak(saved, first.operation, "2031-06-06", newYork, full));
+const daily = row("7", captureBreak(time, berlin, {
+  id: "8".repeat(32), name: "Rested", color: "green", mode: "daily",
+}));
+for (const edit of [daily, arrived]) {
+  const state = { records: [edit], pending: 0 };
+  assert.deepEqual(dayCorrection(activeBreaks(state).active[0], newYork, full),
+    { correction: undefined, restricted: false });
+  assert.throws(() => correctBreak(state, edit.operation, earlier, newYork, full));
+}
+console.log("Calendar corrections checked both days, current event, verified zone and redacted arrivals.");
 
 // A returning device can have both an unconfirmed sibling and an unrelated tap.
 // The committed undo must win even if it is also replayed from the archive.
@@ -97,4 +143,5 @@ for (const edits of [[removed], [first, removed, move], [first, archived(move, {
 }
 const limited = restored([archived(first, { limited: true })]);
 assert.ok(limited.provisional && limited.active[0].recovered);
+assert.deepEqual(dayCorrection(limited.active[0], newYork, full), { correction: undefined, restricted: false });
 console.log("Read-only recovery, reversed pages, moves, undo, independent gaps and live work passed.");

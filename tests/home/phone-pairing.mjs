@@ -46,6 +46,11 @@ export async function enroll(ui, user, audit) {
   await ui.enter("download");
   await ui.enter("kept");
   await ui.wait("account-part");
+  await ui.evaluate(`{
+    const zone = document.getElementById("setup-zone");
+    zone.value = ${JSON.stringify(user.zone ?? "Europe/Berlin")};
+    zone.dispatchEvent(new Event("change", { bubbles: true }));
+  }`);
   for (const kind of ["account", "content"]) {
     const id = kind + "-part";
     const value = await ui.evaluate(`copy.then(doc => doc.${kind}Groups[document.getElementById("${id}").dataset.group])`);

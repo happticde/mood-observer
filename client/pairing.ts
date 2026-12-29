@@ -60,7 +60,8 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
 
   async function review() {
     const { request, offer, snapshot } = known();
-    return { target: request[8], firstDay: snapshot?.firstDay, offer, fingerprint: await comparison(offer),
+    return { target: request[8], firstDay: snapshot?.firstDay, zone: snapshot?.configuration.zone,
+      offer, fingerprint: await comparison(offer),
       exposure: "Shares current indicators, scoring, recommendations and settings." };
   }
 

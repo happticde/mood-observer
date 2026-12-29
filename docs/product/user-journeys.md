@@ -12,8 +12,9 @@ as described in [D-048](product-decisions.md#a2-feedback-on-ten-indicators).
 1. At home, check a single-use invitation. Save one [recovery document](../architecture/decisions/006-local-account-recovery.md#one-recovery-document)
    outside the browser. The account code resets the account password. The content
    key restores encrypted content. Keep both private.
-2. Read one requested group from each part of the saved copy. Choose a
-   separate **Local password** to unlock this browser. Both answers are checked here,
+2. Read one requested group from each part of the saved copy. Check the
+   suggested [account time zone](domain-model.md#calendar-days-and-corrections)
+   and choose a separate **Local password** to unlock this browser. Both answers are checked here,
    even offline. An empty, partial or incorrect answer leaves history
    locked. A save attempt creates neither a record nor a queued change.
 3. Restart offline before verification. Discard the unfinished copy and

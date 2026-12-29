@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { interrupt } from "../offline/interrupt.mjs";
+import { checkNetwork, checkPublisher, observe, pairByScan, rows, signIn, unlock } from "./home-sync.mjs";
+import { change, sync } from "./indicators.mjs";
+import { enroll, screen } from "./phone-pairing.mjs";
+
+const event = "Quiet pause", berlin = "Europe/Berlin", west = "America/New_York";
+const random = () => randomBytes(24).toString("hex");
+const network = (ui, offline) => ui.page("Network.emulateNetworkConditions", {
+  offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+});
+const button = id => `#entries li[data-operation="${id}"] .move`;
+
+async function zone(ui, name) {
+  await ui.evaluate('document.querySelector("#zone").closest("details").open = true');
+  await ui.wait("zone");
+  await ui.evaluate(`{
+    const zone = document.getElementById("zone");
+    zone.value = "${name}";
+    zone.dispatchEvent(new Event("change", { bubbles: true }));
+  }`);
+  await ui.enter("apply-zone");
+  await ui.expect("current-zone", name);
+  await ui.expect("save-result", "Time zone saved locally.");
+}
+
+async function list(ui) {
+  return ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => {
+    const time = row.querySelector("time");
+    return { id: row.dataset.operation, at: time.dateTime, day: time.innerText.slice(0, 10),
+      move: row.querySelector(".move:enabled")?.innerText,
+      restricted: row.innerText.includes("Request earlier history"),
+      pending: row.innerText.includes("Pending sync"),
+      visible: time.checkVisibility() && row.innerText.includes("${event} · green · event") &&
+        (row.innerText.includes("On home server") || row.innerText.includes("Pending sync")) };
+  })`);
+}
+
+async function expectList(ui, expected, pending = []) {
+  const actual = await list(ui);
+  assert.ok(actual.length === expected.length && expected.every(item => actual.some(row =>
+    row.id === item.id && row.day === item.day && row.at === item.at && row.visible &&
+    row.pending === pending.includes(row.id))), "Wrong events, dates, instants or sync states in history");
+  await ui.expect("count", pending.length + " pending");
+  assert.ok(await ui.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Date controls overflow");
+}
+
+async function added(ui, act) {
+  const before = new Set((await list(ui)).map(row => row.id));
+  await act();
+  const added = (await list(ui)).filter(row => !before.has(row.id));
+  assert.ok(added.length === 1 && added[0].pending, "Expected exactly one new pending event version");
+  return added[0];
+}
+
+// Vary the observation instant only. Keep the actual approval, session and idle clocks.
+async function capture(ui, at, day) {
+  await ui.evaluate(`window.RealDate = Date; window.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [${at}])); }
+  }; void 0`);
+  try {
+    const record = () => ui.evaluate('document.querySelector("#events .record-indicator").click()');
+    if (!day) {
+      await record();
+      await ui.expect("setup-error", "This day is outside your access.");
+      assert.equal(await ui.text("save-result"), "");
+      return;
+    }
+    const row = await added(ui, async () => {
+      await record();
+      await ui.expect("save-result", event + " saved locally.");
+    });
+    assert.equal(row.day, day);
+    assert.equal(row.at, new Date(at).toISOString());
+    return row;
+  } finally { await ui.evaluate("window.Date = RealDate; delete window.RealDate"); }
+}
+
+async function move(ui, entry, day) {
+  assert.equal((await list(ui)).find(item => item.id === entry.id)?.move, "Move to " + day);
+  await ui.accessible("button", "Move to " + day);
+  const moved = await added(ui, async () => {
+    await ui.evaluate(`document.querySelector('${button(entry.id)}').click()`);
+    await ui.expect("save-result", "Event moved to " + day);
+  });
+  assert.equal(moved.day, day);
+  assert.equal(moved.at, entry.at);
+  assert.ok(!moved.move && !moved.restricted);
+  return moved;
+}
+
+async function reopen(ui, user) {
+  await checkNetwork(ui, false);
+  await unlock(ui, user);
+}
+
+async function retry(ui, user, committed, count) {
+  await network(ui, false);
+  await observe(ui, true);
+  await signIn(ui, user);
+  await ui.enter("sync");
+  await ui.expect("setup-error", "Sync unconfirmed");
+  assert.equal(await committed(user.account), count + 1);
+  await sync(ui);
+  await sync(ui);
+  assert.equal(await committed(user.account), count + 1, "Duplicate correction after retry");
+}
+
+export async function dayCorrection({ desktop, phone: visit, quit, invitation, committed, audit }) {
+  const phone = (phase, check) => visit(phase, async tab => {
+    if (audit) {
+      await tab.page("Emulation.setDeviceMetricsOverride",
+        { width: 320, height: 568, deviceScaleFactor: 2, mobile: true });
+      await tab.page("Emulation.setTimezoneOverride", { timezoneId: "Pacific/Honolulu" });
+    }
+    await check(tab);
+  });
+  const account = async username => ({
+    username, code: await invitation(), password: "Aa1!" + random(), passphrase: random(),
+  });
+  const user = { ...await account("Traveller"), zone: "Asia/Tokyo" }, other = await account("OtherDraft");
+  const applicant = { ...user, passphrase: random() };
+  audit?.local(user.zone, west, event, applicant.passphrase);
+  let draft, first, next, prior, boundary, twin, selected, control, moved, hidden, baseline, returned, arrival;
+  async function isolated(ui) {
+    await ui.expect("access", "Limited from " + first);
+    assert.ok(JSON.stringify(await rows(ui, other.account)) === draft, "Other account's pending edit changed");
+    assert.equal(await committed(other.account), 0);
+  }
+
+  await desktop(tab => phone("first", async mobile => {
+    const left = screen(tab), right = screen(mobile);
+    await enroll(left, user, audit);
+    await change(left, event, "green", "event");
+    await enroll(right, other, audit);
+    await right.enter("save");
+    await right.expect("count", "1 pending");
+    draft = JSON.stringify(await rows(right, other.account));
+    await right.enter("lock");
+    await right.wait("unlock");
+    applicant.account = user.account;
+    await pairByScan(left, right, user, applicant.passphrase, undefined, true, event);
+    first = (await right.text("access")).slice(-10);
+    const midnight = Date.parse(first), hour = 3600000;
+    const day = offset => new Date(midnight + offset * 24 * hour).toISOString().slice(0, 10);
+    next = day(1);
+    prior = day(-1);
+    await signIn(right, applicant);
+    await right.wait("sync");
+    await observe(left);
+    await zone(left, berlin);
+    await sync(left);
+    await sync(right);
+    await right.expect("current-zone", berlin);
+    assert.ok(!await right.evaluate('!!document.querySelector("#zone")'));
+    await right.page("Network.enable");
+    await network(right, true);
+    await checkPublisher(right, false);
+    await zone(left, west);
+    await sync(left);
+
+    // 01:00 UTC is still the previous day in New York in both summer and winter.
+    boundary = await capture(right, midnight + hour, first);
+    selected = await capture(right, midnight + 25 * hour, next);
+    twin = await capture(right, midnight + 25 * hour, next);
+    if (audit) [selected, twin] = [twin, selected];
+    await expectList(right, [boundary, selected, twin], [boundary.id, selected.id, twin.id]);
+    await network(right, false);
+    for (const ui of [right, right, left]) {
+      await sync(ui);
+      await ui.expect("current-zone", west);
+      await expectList(ui, [boundary, selected, twin]);
+    }
+    const restricted = (await list(right)).find(row => row.id === boundary.id);
+    assert.ok(restricted.restricted && !restricted.move, "Phone offered a move before its grant");
+    await network(right, true);
+    control = await capture(right, midnight + 25 * hour, first);
+    const snapshot = async () => JSON.stringify([await list(right), await rows(right, user.account)]);
+    const before = await snapshot();
+    await capture(right, midnight + hour);
+    assert.ok(await snapshot() === before, "Rejected day changed existing pending work");
+    await network(right, false);
+    await sync(right);
+    await sync(left);
+    baseline = await committed(user.account);
+    await network(right, true);
+    const original = await snapshot();
+    assert.ok(await right.evaluate(`(${interrupt})("abort", '${button(selected.id)}')`));
+    await right.expect("setup-error", "Save failed");
+    assert.ok(await snapshot() === original, "Rolled back correction changed history or storage");
+    moved = await move(right, selected, first);
+    await expectList(right, [boundary, twin, control, moved], [moved.id]);
+    await isolated(right);
+  }));
+  await quit();
+
+  await desktop(tab => phone("capture", async mobile => {
+    const left = screen(tab), right = screen(mobile);
+    await reopen(right, applicant);
+    const all = [boundary, twin, control, moved];
+    await expectList(right, all, [moved.id]);
+    await retry(right, applicant, committed, baseline);
+    await unlock(left, user);
+    await observe(left);
+    await signIn(left, user);
+    for (const ui of [left, left, right]) {
+      await sync(ui);
+      await expectList(ui, all);
+    }
+    await isolated(right);
+    await network(right, true);
+    await left.page("Network.enable");
+    await network(left, true);
+    hidden = await move(left, boundary, prior);
+    await expectList(left, [hidden, twin, control, moved], [hidden.id]);
+  }));
+  await quit();
+
+  await desktop(tab => phone("capture", async mobile => {
+    const left = screen(tab), right = screen(mobile);
+    await reopen(left, user);
+    await reopen(right, applicant);
+    const visible = [twin, control, moved];
+    await expectList(left, [hidden, ...visible], [hidden.id]);
+    await retry(left, user, committed, baseline + 1);
+    await network(right, false);
+    await observe(right);
+    await signIn(right, applicant);
+    for (let i = 0; i < 2; ++i) {
+      await sync(right);
+      await expectList(right, visible);
+      await isolated(right);
+      // The withdrawal keeps the operation ID. The direct model test
+      // verifies its exact payload, without the hidden day or ancestry.
+      assert.equal((await rows(right, user.account)).records.filter(row => row.key.at(-1) === hidden.id).length, 1);
+      assert.ok(!await right.evaluate(`document.getElementById("entries").outerHTML.includes("${prior}")`),
+        "Hidden date disclosed");
+    }
+    await zone(left, berlin);
+    await sync(left);
+    await sync(right);
+    await right.expect("current-zone", berlin);
+    await expectList(right, visible);
+    assert.ok(await right.evaluate(`document.querySelector('${button(moved.id)}').closest("li")
+      .querySelector("time").innerText.includes("Recorded ${next}")`), "Assigned day obscured the original date");
+    for (const ui of [right, left]) await network(ui, true);
+    returned = await move(right, moved, next);
+    arrival = await move(left, hidden, first);
+    await isolated(right);
+  }), true);
+  await quit();
+
+  await desktop(tab => phone("restart", async mobile => {
+    const left = screen(tab), right = screen(mobile);
+    await reopen(right, applicant);
+    await reopen(left, user);
+    await expectList(right, [twin, control, returned], [returned.id]);
+    await expectList(left, [twin, control, moved, arrival], [arrival.id]);
+    await retry(right, applicant, committed, baseline + 2);
+    await retry(left, user, committed, baseline + 3);
+    const final = [twin, control, returned, arrival];
+    for (let i = 0; i < 2; ++i) {
+      await sync(left);
+      await sync(right);
+      await expectList(left, final);
+      await expectList(right, [twin, control, returned, { ...arrival, at: first }]);
+      await isolated(right);
+    }
+    assert.ok(!(await list(right)).find(row => row.id === arrival.id).move, "Arrival exposes hidden history");
+    assert.equal(await committed(user.account), baseline + 4);
+  }), true);
+  await quit();
+  console.log("Day correction passed. Fixed grant, both directions, offline restarts, limited views and isolated retries.");
+}

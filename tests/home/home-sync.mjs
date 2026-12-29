@@ -146,7 +146,8 @@ async function invitePhone(left, user, root, audit) {
 // external scanner is involved. Keep the invitation out of diagnostics.
 export async function pairByScan(left, right, user, passphrase, audit, newDocument,
     expectedIndicator = "Short break", cancel = newDocument ? "desktop" : "interrupted") {
-  const day = berlin.format(Date.now());
+  const zone = user.zone ?? "Europe/Berlin";
+  const day = new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(Date.now());
   const root = await right.evaluate("location.origin + '/'");
   const snapshot = () => right.evaluate(`(${storage})(true).then(JSON.stringify)`);
   const before = await snapshot();
@@ -226,7 +227,7 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
   }
   assert.ok(label.trim() && label === await left.text("qr-label"), "Expected matching phone and desktop labels");
   const exposure = await left.text("exposure");
-  assert.ok(exposure.includes(day) && exposure.includes("settings"), "Missing scope of phone access");
+  assert.ok(exposure.includes(day) && exposure.includes(zone) && exposure.includes("settings"), "Missing scope of phone access");
   await left.accessible("textbox", "Local password for Mood Observer on this desktop");
   if (audit) {
     const pending = await snapshot();
@@ -339,7 +340,7 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
   await right.expect("count", "0 pending");
   await right.wait("history-gap");
   const configuration = await right.text("configuration");
-  assert.ok(configuration.includes(expectedIndicator) && configuration.includes("Europe/Berlin"));
+  assert.ok(configuration.includes(expectedIndicator) && configuration.includes(zone));
   if (expectedIndicator === "Short break") await right.wait("save");
   else assert.ok(!configuration.includes("Short break") && !await right.visible("save"), "Preset replaced personal settings");
   assert.ok(!await right.visible("entries"));

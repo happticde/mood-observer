@@ -4,6 +4,7 @@ import { pageClient, withPageSocket } from "../postgres/sessions/android.mjs";
 import { navigateHome, waitForPage, withPhone } from "./android.mjs";
 import { indicators } from "./indicators.mjs";
 import { quickCapture } from "./quick-capture.mjs";
+import { dayCorrection } from "./day-correction.mjs";
 
 // Each visit owns its tab until both browsers finish. Leaving the first
 // desktop visit waits for Chrome's actual exit before either can reopen.
@@ -154,7 +155,7 @@ export async function together(fixture, mode, host) {
     await rehearse(fixture, (_, run) => desktop(watch("Desktop", run)),
       (cold, run) => visit(cold ? "reopen" : "first", watch(label, run)), quit);
     await deliveries(fixture, desktop, visit, quit);
-    for (const scenario of [indicators, quickCapture]) {
+    for (const scenario of [indicators, quickCapture, dayCorrection]) {
       await fixture.restore();
       await scenario({
         desktop, phone: (phase, run) => visit(phase, run, true), quit,

@@ -202,7 +202,7 @@
 {/if}
 {#if review}
   <p id="exposure">Phone {review.target.slice(0, 8)} · {review.exposure}
-    History begins at midnight on {review.firstDay} (Europe/Berlin). Earlier days stay private.</p>
+    History begins at midnight on {review.firstDay} ({review.zone}). Earlier days stay private.</p>
   <label class="match"><input id="qr-match" type="checkbox" bind:checked={matches} disabled={busy}
     aria-describedby="qr-label exposure" />
     This label matches my phone</label>

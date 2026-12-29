@@ -8,7 +8,7 @@ import { invitation, phonePairing, settings } from "./phone.js";
 import { desktopInvite, readScan, scannedApplicant } from "./qr.js";
 import { activation, catalog, preset } from "../indicators.js";
 import type { Choice, Indicator, RecordingMode } from "../indicators.js";
-import { captureBreak } from "../offline.js";
+import { assignedDay } from "../offline.js";
 import { nonce } from "../exchange.js";
 
 type Preparation = Awaited<ReturnType<ReturnType<typeof createEnrollment>["prepare"]>>;
@@ -131,16 +131,23 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       throw Error("Missing verified configuration");
     const { active, pending, provisional, conflicts, settings: changes, calendar } = await device.localBreaks(account);
     check();
-    const { day } = captureBreak(new Date(), calendar ?? configuration);
+    const day = assignedDay(new Date(), calendar ?? configuration);
     const indicators = catalog(changes, configuration.indicators, active, day);
     const names = indicators.length ? indicators.map(item => item.name) : [preset.name];
     return { account, pending, provisional, access: grant.access, firstDay: grant.firstDay, indicators,
       activation: activation(changes, configuration.settings).mode, conflict: conflicts.length > 0,
-      configuration: { ...configuration, zone: calendar?.zone ?? configuration.zone, indicators: names },
+      configuration: { ...configuration, zone: calendar?.zone ?? configuration.zone,
+        calendar: calendar?.calendar ?? configuration.calendar, indicators: names },
+      canChangeZone: !progress.applicant && (!progress.offered || !!progress.active),
       paired: !!progress.active,
       connected: !!pairing && !!progress.active,
-      entries: active.map(({ operation, recovered, at, day, zone, pending, indicator, otherMeanings }) =>
-        ({ operation, recovered, at, day, zone, pending, indicator: indicator ?? preset, otherMeanings })) };
+      entries: active.map(entry => {
+        const { operation, recovered, at, day, zone, pending, indicator, otherMeanings, correction, restricted } = entry;
+        const recorded = entry.kind === "move" && at && zone
+          ? assignedDay(new Date(at), { zone, calendar: entry.calendar }) : day;
+        return { operation, recovered, at, day, zone, recorded, pending, indicator: indicator ?? preset,
+          otherMeanings, correction, restricted };
+      }) };
   }
 
   return {
@@ -242,8 +249,8 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       target = draft.document.root[4];
       return draft;
     },
-    confirm: (code: string, key: string, passphrase: string) =>
-      connection.device.confirm(code, key, passphrase),
+    confirm: (code: string, key: string, passphrase: string, zone: string) =>
+      connection.device.confirm(code, key, passphrase, zone),
     async finish(username: string, password: string, passphrase: string, invitation?: string) {
       if (!username || !password || !passphrase || password === passphrase || invitation === "")
         throw Error("Separate credentials required");
@@ -298,6 +305,18 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       check();
       if (!target) throw Error("History locked");
       await connection.device.changeIndicator(target, settings, { type: "activation", mode });
+      check();
+    },
+    async changeZone(zone: string) {
+      check();
+      if (!target) throw Error("History locked");
+      await connection.device.changeZone(target, zone);
+      check();
+    },
+    async correct(operation: string, day: string) {
+      check();
+      if (!target) throw Error("History locked");
+      await connection.device.correctBreak(target, operation, day);
       check();
     },
     async undo(operation: string) {

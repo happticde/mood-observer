@@ -7,6 +7,7 @@ import { until, controls, storage } from "./controls.mjs";
 import { homeSync } from "./home-sync.mjs";
 import { indicators } from "./indicators.mjs";
 import { quickCapture } from "./quick-capture.mjs";
+import { dayCorrection } from "./day-correction.mjs";
 import { pairDevices } from "./phone-pairing.mjs";
 import { inBrowser } from "../interop/chrome.mjs";
 import { createIdentity } from "../../client/identity.ts";
@@ -40,7 +41,8 @@ function inspect(rows, { passphrase, root }, api, status, saved, secrets) {
   const key = open(wrapper, "vault", row.wrapped);
   const clear = open(key, "snapshot", row.snapshot).toString();
   assert.ok(secrets.every(value => !clear.includes(value)), "Setup secret in decrypted vault");
-  const { identity, status: actual } = decode(clear);
+  const { identity, status: actual, calendar } = decode(clear);
+  assert.equal(calendar?.zone, "Asia/Tokyo", "Setup lost the chosen account zone");
   assert.ok(actual === status && same(identity.enrollment.root, root), "Unexpected vault state");
   assert.equal("verifier" in identity, status === "pending");
   if (!saved) return;
@@ -49,7 +51,8 @@ function inspect(rows, { passphrase, root }, api, status, saved, secrets) {
   assert.ok(record && attempt && same(record.key, attempt.key), "Missing corresponding pending break");
   const edit = decode(open(key, "record", record.value, record.key));
   const { revision } = decode(open(key, "attempt", attempt.value, attempt.key));
-  assert.ok(decode(edit.observation).kind === "break" && revision.record[9] === record.key.at(-1) &&
+  assert.ok(decode(edit.observation).kind === "break" && decode(edit.observation).zone === calendar.zone &&
+    edit.calendar === calendar.calendar && revision.record[9] === record.key.at(-1) &&
     same(revision.record.slice(3, 8), root.slice(3, 8)), "Expected a break from the first browser");
   return { day: edit.day, at: decode(edit.observation).at };
 }
@@ -142,6 +145,13 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         };
         const first = accountGroups[await group("account", "Account code")];
         const second = contentGroups[await group("content", "Content key")];
+        assert.ok(await evaluate('document.querySelector("#setup-zone")?.value === Intl.DateTimeFormat().resolvedOptions().timeZone'),
+          "First setup did not suggest the local time zone");
+        await evaluate(`{
+          const field = document.getElementById("setup-zone");
+          field.value = "Asia/Tokyo";
+          field.dispatchEvent(new Event("change", { bubbles: true }));
+        }`);
         local(accountCode, contentKey, first, second);
         secrets.push(accountCode, contentKey, first, second);
         await ui.accessible("button", "Check both parts");
@@ -368,7 +378,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         },
       }, offline);
     }
-    for (const scenario of [indicators, quickCapture]) {
+    for (const scenario of [indicators, quickCapture, dayCorrection]) {
       await restore();
       await scenario({
         desktop: (run, offline = false) => client(profile, offline, run),

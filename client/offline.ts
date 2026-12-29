@@ -1,4 +1,5 @@
 import type { Change, Indicator } from "./indicators.js";
+import type { Grant } from "./vault.js";
 
 export type Edit = { operation: string; intent: string };
 export type RecoveredEdit = Edit & { generation: string; limited: boolean };
@@ -41,9 +42,13 @@ export function checkedChange(change: Change): Change {
   throw Error("Invalid indicator change");
 }
 
+export function assignedDay(time: Date, { zone, calendar }: Calendar) {
+  if (typeof zone !== "string" || !zone || !calendar || /^[+-]/.test(zone)) throw Error("Missing calendar");
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(time);
+}
+
 export function captureBreak(time: Date, { zone, calendar }: Calendar, indicator?: Indicator) {
-  if (!zone || !calendar || /^[+-]/.test(zone)) throw Error("Missing calendar");
-  const day = new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(time);
+  const day = assignedDay(time, { zone, calendar });
   return { day, calendar, observation: JSON.stringify({ kind: "break", at: time.toISOString(), zone,
     indicator: indicator === undefined ? undefined : checkedIndicator(indicator) }) };
 }
@@ -119,7 +124,13 @@ export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = 
       const parent = known.get(edit.target);
       checkTarget(edit, parent);
       visit(parent);
-      if (edit.kind === "move") edit.indicator = parent.indicator;
+      if (edit.kind === "move") {
+        // Derive these only from visible ancestry. A redacted arrival
+        // cannot supply its former timestamp or zone to a later move.
+        edit.indicator = parent.indicator;
+        edit.at = parent.at;
+        edit.zone = parent.zone;
+      }
       if (replaced.has(parent.operation) || conflicts.has(parent.operation)) {
         if (!queued.has(edit.operation)) throw Error("Revision conflict");
         conflicts.add(edit.operation);
@@ -246,17 +257,43 @@ export function activeBreaks({ records, pending, pendingIds }: LocalRecords,
 function selected(state: LocalRecords, target: string) {
   const entry = activeBreaks(state).active.find(entry => entry.operation === target);
   if (!entry) throw Error("Break no longer available");
+  if (entry.indicator?.mode === "daily") throw Error("Use the daily selection toggle");
   return entry;
 }
 
 export function undoBreak(state: LocalRecords, target: string) {
-  const { day, calendar, indicator } = selected(state, target);
-  if (indicator?.mode === "daily") throw Error("Use the daily selection toggle");
+  const { day, calendar } = selected(state, target);
   return { day, calendar, observation: JSON.stringify({ kind: "undo", target }) };
 }
 
-export function moveBreak(state: LocalRecords, target: string, day: string) {
-  const { day: from, calendar } = selected(state, target);
+function moveTo({ operation: target, day: from, calendar }: Action, day: string) {
   if (!validDay(day) || from === day) throw Error("Choose a different date");
   return { day, calendar, observation: JSON.stringify({ kind: "move", target, from }) };
+}
+
+export function moveBreak(state: LocalRecords, target: string, day: string) {
+  return moveTo(selected(state, target), day);
+}
+
+type Access = Pick<Grant, "access" | "firstDay">;
+
+export function dayCorrection(entry: Action, calendar: Calendar | undefined, grant: Access) {
+  const none = { correction: undefined, restricted: false };
+  if (entry.recovered || entry.indicator?.mode === "daily" || !calendar || !entry.at) return none;
+  // Moves keep the original calendar reference even when the effective day changes.
+  if (entry.kind === "break" && entry.calendar === calendar.calendar) return none;
+  const day = assignedDay(new Date(entry.at), calendar);
+  if (day === entry.day) return none;
+  const allowed = grant.access === "full" ||
+    (validDay(grant.firstDay) && entry.day >= grant.firstDay && day >= grant.firstDay);
+  return { correction: allowed ? day : undefined, restricted: !allowed };
+}
+
+export function correctBreak(state: LocalRecords, target: string, day: string, calendar: Calendar | undefined,
+    grant: Access) {
+  const entry = selected(state, target);
+  const { correction, restricted } = dayCorrection(entry, calendar, grant);
+  if (restricted) throw Error("Outside the verified history grant");
+  if (!correction || correction !== day) throw Error("Day correction no longer available");
+  return moveTo(entry, day);
 }
