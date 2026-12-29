@@ -3,10 +3,17 @@
   import type { firstBrowser } from "../../first-browser";
 
   type History = Awaited<ReturnType<ReturnType<typeof firstBrowser>["history"]>>;
-  let { history }: { history: History } = $props();
+  let { history, busy, undo }: {
+    history: History;
+    busy: boolean;
+    undo: (operation: string) => Promise<boolean>;
+  } = $props();
   let persistence = $state("Checking storage…");
   let persistent = $state(false);
   let checking = $state(true);
+  const entries = $derived(history.entries.map(entry => ({
+    ...entry, time: entry.at ? new Date(entry.at).toLocaleTimeString(undefined, { timeZone: entry.zone }) : "",
+  })));
 
   async function check(request: boolean) {
     checking = true;
@@ -29,16 +36,21 @@
 {#if history.entries.length}
   <h2>History</h2>
   <ul id="entries" aria-label="Local observations">
-    {#each history.entries as { indicator: item, otherMeanings, day, at, zone, pending }}
-      <li data-name={item.name} data-mode={item.mode} data-color={item.color}>
-        <b>{item.name} · {item.color} · {item.mode === "event" ? "event" : "daily attribute"}</b>
+    {#each entries as { operation, recovered, indicator: item, otherMeanings, day, at, time, pending }, i (operation)}
+      <li data-operation={operation} data-name={item.name} data-mode={item.mode} data-color={item.color}>
+        <b>{i + 1}. {item.name} · {item.color} · {item.mode === "event" ? "event" : "daily attribute"}</b>
         {#each otherMeanings ?? [] as other}
           <b>Also selected as {other.name} · {other.color}</b>
         {/each}
-        <time datetime={at ?? day}>
-          {day}{at ? " · " + new Date(at).toLocaleTimeString(undefined, { timeZone: zone }) : ""}
-        </time>
-        {#if pending}<strong>Pending sync</strong>{:else}<span>On home server</span>{/if}
+        <div>
+          <time datetime={at ?? day}>{day}{time ? " · " + time : ""}</time>
+          {#if recovered}<span>Recovered (read-only)</span>
+          {:else if pending}<strong>Pending sync</strong>{:else}<span>On home server</span>{/if}
+        </div>
+        {#if !recovered && item.mode === "event"}
+          <button class="undo" disabled={busy} aria-label={`Undo ${item.name}, entry ${i + 1}, ${day} ${time}`}
+            onclick={() => undo(operation)}>Undo</button>
+        {/if}
       </li>
     {/each}
   </ul>
@@ -46,6 +58,7 @@
   <p>This browser has full access to your history. This does not give you administrator rights.</p>
 {/if}
 {#if history.provisional}<p id="history-gap" role="status">Some history may still be missing. You can record now.</p>{/if}
+{#if history.conflict}<p role="status">An entry changed elsewhere. A pending edit needs review.</p>{/if}
 <p id="persistence" role="status">{persistence} Clearing site data can erase pending edits.</p>
 {#if !persistent}
   <button id="persist" disabled={checking} onclick={() => check(true)}>Request persistent storage</button>
@@ -57,7 +70,8 @@
   ul { margin-top: .25rem; padding: 0; list-style: none; }
   li { border-bottom: 1px solid var(--line); padding: .65rem 0; display: flex; flex-wrap: wrap; gap: .25rem .75rem; justify-content: space-between; }
   b { flex-basis: 100%; font-weight: 600; overflow-wrap: anywhere; }
-  time { font-variant-numeric: tabular-nums; }
+  time { display: block; font-variant-numeric: tabular-nums; }
+  .undo { align-self: center; padding-inline: .85rem; }
   strong { color: var(--accent); }
   p { font-size: .95rem; overflow-wrap: anywhere; }
   small { display: block; margin-top: .75rem; }

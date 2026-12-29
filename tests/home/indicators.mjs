@@ -18,7 +18,7 @@ async function click(ui, selector) {
   await ui.evaluate(`${button}.click()`);
 }
 
-async function change(ui, name, color, mode, previous) {
+export async function change(ui, name, color, mode, previous) {
   if (previous) await click(ui, tile(previous) + " .edit-indicator");
   else await ui.enter("add-indicator");
   await ui.fill("indicator-name", name);
@@ -107,7 +107,7 @@ async function capture(ui, hold = false) {
   await ui.expect("save-result", "Short break saved locally.");
 }
 
-async function sync(ui) {
+export async function sync(ui) {
   const previous = await ui.evaluate("results.downloads");
   await ui.enter("sync");
   await until(() => ui.evaluate(`results.downloads > ${previous} &&

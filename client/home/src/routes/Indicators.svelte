@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import type { Choice, Indicator } from "../../../indicators";
+  import type { Choice, Indicator, RecordingMode } from "../../../indicators";
 
-  let { items, busy, configure, favorite, record }: {
+  let { items, busy, activation, changeMode, clearResult, configure, favorite, record }: {
     items: Choice[];
     busy: boolean;
+    activation: RecordingMode;
+    changeMode: (mode: RecordingMode) => Promise<boolean>;
+    clearResult: () => void;
     configure: (item: Indicator, versions: string[]) => Promise<boolean>;
     favorite: (id: string, value: boolean) => Promise<boolean>;
     record: (item: Choice) => Promise<boolean>;
@@ -63,6 +66,9 @@
   let timer: number;
   function cancel() {
     window.clearTimeout(timer);
+    // Clear the previous confirmation when the gesture ends. Changing the
+    // layout on pointerdown could move the button out from under the finger.
+    if (press?.button?.dataset.record) clearResult();
     press = undefined;
     holding = "";
     ready = false;
@@ -75,7 +81,7 @@
     const button = event.target.closest("button");
     event.currentTarget.setPointerCapture(event.pointerId);
     press = { pointer: event.pointerId, x: event.clientX, y: event.clientY, button, moved: false };
-    if (button?.dataset.record && !button.disabled) {
+    if (activation === "hold" && button?.dataset.record && !button.disabled) {
       holding = button.dataset.record;
       timer = window.setTimeout(() => { ready = true; }, 500);
     }
@@ -92,7 +98,7 @@
   function release(event: PointerEvent, mode: Indicator["mode"], page: number, last: number) {
     if (press?.pointer !== event.pointerId) return;
     const { button, moved, x, y } = press;
-    const activate = button && (!button.dataset.record || ready);
+    const activate = button && (!button.dataset.record || activation === "tap" || ready);
     cancel();
     if (busy) return;
     const dx = event.clientX - x, dy = event.clientY - y;
@@ -142,7 +148,9 @@
   </form>
 {:else}
   <div class="tools">
-    {#if items.length}<span>{ready ? "Release to record" : "Hold for ½ s, then release"}</span>{/if}
+    {#if items.length}
+      <span>{activation === "tap" ? "Tap or click to record" : ready ? "Release to record" : "Hold for ½ s, then release"}</span>
+    {/if}
     <button id="add-indicator" bind:this={add} disabled={busy} onclick={() => edit()}>Add indicator</button>
   </div>
   {#each visible as { group, choices, page, last }}
@@ -158,8 +166,11 @@
               onclick={() => pages[group.mode] = page + 1}>›</button>
           {/if}
         </div>
+        <!-- Pointer release already activates the intended button. Suppress
+             the extra touch click after feedback or paging moves the controls. -->
         <div class="strip" role="group" aria-labelledby={group.id + "-title"}
           onpointerdown={start} onpointermove={move} onpointerup={event => release(event, group.mode, page, last)}
+          ontouchend={event => { if (event.cancelable) event.preventDefault(); }}
           onpointercancel={cancel} onlostpointercapture={cancel} oncontextmenu={event => event.preventDefault()}>
           {#each choices as choice (choice.id)}
             <div class="indicator" data-name={choice.name} data-mode={choice.mode} data-color={choice.color}>
@@ -183,6 +194,22 @@
       </div>
     {/if}
   {/each}
+  {#if items.length}
+    <details>
+      <summary>Personal preferences</summary>
+      <label for="activation">How to record</label>
+      <select id="activation" value={activation} disabled={busy} onchange={event => {
+        const mode = event.currentTarget.value;
+        // Keep the saved choice visible if the local transaction fails.
+        event.currentTarget.value = activation;
+        if (mode === "hold" || mode === "tap") void changeMode(mode);
+      }}>
+        <option value="hold">Hold for ½ s and release</option>
+        <option value="tap">Tap or click once</option>
+      </select>
+      <small>Applies to your indicators. Sync at home to share this choice with your other devices.</small>
+    </details>
+  {/if}
 {/if}
 
 <style>
@@ -190,6 +217,8 @@
   .tools span:first-child, h2 { margin-right: auto; }
   h2 { margin-block: 0; font-size: 1.05rem; }
   form { margin-top: 1rem; }
+  details { margin-top: 1rem; }
+  summary { color: var(--accent); cursor: pointer; font-weight: 600; padding-block: .6rem; }
   label { display: block; font-weight: 600; margin-top: .75rem; }
   input, select {
     box-sizing: border-box; width: 100%; padding: .65rem; margin-top: .25rem;
@@ -222,7 +251,7 @@
     border-radius: .7rem .7rem 0 0;
   }
   small { display: block; font-weight: 500; }
-  small::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; margin-right: .25rem; }
+  .record-indicator small::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; margin-right: .25rem; }
   [data-color="green"] small::before { background: #368457; }
   [data-color="yellow"] small::before { background: #dda80d; }
   [data-color="red"] small::before { background: #cb5249; }

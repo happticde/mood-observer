@@ -91,10 +91,10 @@ class Desktop:
 def start_driver(network, html):
     # No Docker socket, browser profile or USB device is mounted.
     mounts = ["-v", f"{html}:/repo/index.html:ro"]
-    sources = ["tests/postgres/sessions/android.mjs", "client/shell.js"]
+    sources = ["tests/postgres/sessions/android.mjs", "tests/offline/interrupt.mjs", "client/shell.js"]
     sources.extend("tests/home/" + name + ".mjs" for name in
                    ("paired", "together", "android", "bridge", "service-checks", "publisher",
-                    "phone-pairing", "home-sync", "indicators", "controls", "loopback"))
+                    "phone-pairing", "home-sync", "indicators", "quick-capture", "controls", "loopback"))
     for path in sources:
         mounts.extend(["-v", f"{Path.cwd() / path}:/repo/{path}:ro"])
     return subprocess.Popen([

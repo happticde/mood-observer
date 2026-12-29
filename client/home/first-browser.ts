@@ -6,8 +6,8 @@ import type { Hpke } from "../revision.js";
 import type { Instance } from "./probe.js";
 import { invitation, phonePairing, settings } from "./phone.js";
 import { desktopInvite, readScan, scannedApplicant } from "./qr.js";
-import { catalog, preset } from "../indicators.js";
-import type { Choice, Indicator } from "../indicators.js";
+import { activation, catalog, preset } from "../indicators.js";
+import type { Choice, Indicator, RecordingMode } from "../indicators.js";
 import { captureBreak } from "../offline.js";
 import { nonce } from "../exchange.js";
 
@@ -129,17 +129,18 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     const configuration = progress.applicant ? progress.active?.configuration : settings;
     if (!configuration || (grant.access === "limited" && (!grant.firstDay || grant.firstDay !== progress.active?.firstDay)))
       throw Error("Missing verified configuration");
-    const { active, pending, provisional, settings: changes, calendar } = await device.localBreaks(account);
+    const { active, pending, provisional, conflicts, settings: changes, calendar } = await device.localBreaks(account);
     check();
     const { day } = captureBreak(new Date(), calendar ?? configuration);
     const indicators = catalog(changes, configuration.indicators, active, day);
     const names = indicators.length ? indicators.map(item => item.name) : [preset.name];
     return { account, pending, provisional, access: grant.access, firstDay: grant.firstDay, indicators,
+      activation: activation(changes, configuration.settings).mode, conflict: conflicts.length > 0,
       configuration: { ...configuration, zone: calendar?.zone ?? configuration.zone, indicators: names },
       paired: !!progress.active,
       connected: !!pairing && !!progress.active,
-      entries: active.map(({ at, day, zone, pending, indicator, otherMeanings }) =>
-        ({ at, day, zone, pending, indicator: indicator ?? preset, otherMeanings })) };
+      entries: active.map(({ operation, recovered, at, day, zone, pending, indicator, otherMeanings }) =>
+        ({ operation, recovered, at, day, zone, pending, indicator: indicator ?? preset, otherMeanings })) };
   }
 
   return {
@@ -291,6 +292,18 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       check();
       if (!target) throw Error("History locked");
       await connection.device.changeIndicator(target, settings, { type: "favorite", key, favorite });
+      check();
+    },
+    async setActivation(mode: RecordingMode) {
+      check();
+      if (!target) throw Error("History locked");
+      await connection.device.changeIndicator(target, settings, { type: "activation", mode });
+      check();
+    },
+    async undo(operation: string) {
+      check();
+      if (!target) throw Error("History locked");
+      await connection.device.undoBreak(target, operation);
       check();
     },
     async save(choice?: Choice) {

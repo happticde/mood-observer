@@ -1,7 +1,7 @@
 import type { createEnrollment } from "../enrollment.js";
 import type { createSession } from "../session.js";
 import { nonce } from "../exchange.js";
-import { catalog, snapshot } from "../indicators.js";
+import { activation, catalog, snapshot } from "../indicators.js";
 
 // Retain the original quick action until a personal list exists.
 export const settings = {
@@ -15,7 +15,9 @@ type Device = ReturnType<typeof createEnrollment>;
 export async function currentSettings(device: Device, account: string) {
   const { settings: changes } = await device.localBreaks(account);
   const indicators = snapshot(catalog(changes));
-  return indicators.length ? { ...settings, indicators } : settings;
+  const preference = activation(changes);
+  return { ...settings, indicators: indicators.length ? indicators : settings.indicators,
+    settings: preference.operation ? [JSON.stringify(preference)] : [] };
 }
 
 export type Comparison = {

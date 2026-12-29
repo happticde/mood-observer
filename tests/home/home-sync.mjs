@@ -8,6 +8,10 @@ const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" });
 
 export async function checkNetwork(ui, online) {
   await ui.expect("status", "Service unavailable");
+  await checkPublisher(ui, online);
+}
+
+export async function checkPublisher(ui, online) {
   // The emulator can still report navigator.onLine during a network
   // outage. The publisher serves this file outside the worker's cache
   // and outside the blocked service route in both browser adapters.
@@ -20,7 +24,7 @@ export async function checkNetwork(ui, online) {
     if (error.name !== "TypeError") throw error;
     return false;
   })`);
-  assert.equal(reachable, online, "Unexpected publisher reachability while the home service is unavailable");
+  assert.equal(reachable, online, "Unexpected publisher reachability");
 }
 
 async function selectAccount(ui, user) {

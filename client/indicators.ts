@@ -6,7 +6,9 @@ export type Indicator = {
 };
 type Definition = { type: "define"; indicator: Indicator; versions: string[]; order: number };
 type Star = { type: "favorite"; key: string; favorite: boolean; rank: number };
-export type Change = Definition | Star;
+export type RecordingMode = "hold" | "tap";
+type Activation = { type: "activation"; mode: RecordingMode; rank: number };
+export type Change = Definition | Star | Activation;
 type Mark = { operation: string; favorite: boolean; rank: number };
 type Current = { indicator: Indicator; versions: string[]; order: number; mark?: Mark };
 export type Choice = Indicator & Omit<Current, "indicator"> & {
@@ -16,6 +18,33 @@ export type Choice = Indicator & Omit<Current, "indicator"> & {
 type History = ReturnType<typeof activeBreaks>;
 
 export const preset: Indicator = { id: "0".repeat(32), name: "Short break", color: "green", mode: "event" };
+
+// Retain the winning rank in the pairing snapshot. An offline change on
+// a phone with an earlier clock must still supersede the setting it saw.
+type Preference = { mode: RecordingMode; rank: number; operation: string };
+export function activation(settings: History["settings"], seed: string[] = []): Preference {
+  let current: Preference = { mode: "hold", rank: 0, operation: "" };
+  if (seed.length) {
+    try {
+      const { mode, rank, operation } = JSON.parse(seed[0]);
+      checkedChange({ type: "activation", mode, rank });
+      if (seed.length !== 1 || typeof operation !== "string" || !/^[a-f0-9]{32}$/.test(operation)) throw Error();
+      current = { mode, rank, operation };
+    } catch { throw Error("Invalid recording preference"); }
+  }
+  for (const { operation, change } of settings) {
+    if (change?.type !== "activation") continue;
+    const { mode, rank } = change;
+    if (rank > current.rank || (rank === current.rank && operation > current.operation))
+      current = { mode, rank, operation };
+  }
+  return current;
+}
+
+export function setActivation(current: Preference, mode: RecordingMode, now: number): Change {
+  if (mode === current.mode) throw Error("Recording preference already set");
+  return checkedChange({ type: "activation", mode, rank: Math.max(now, current.rank + 1) });
+}
 
 // Keep the verified pairing snapshot small. Only live definitions and
 // the winning star (including an unstar) may cross the history boundary.
@@ -47,6 +76,7 @@ export function catalog(settings: History["settings"], seed: string[] = [],
   const definitions = new Map<string, Map<string, Definition>>();
   const marks = new Map<string, Mark>();
   function apply(operation: string, change: Change) {
+    if (change.type === "activation") return;
     if (change.type === "favorite") {
       const { key, rank, favorite } = change;
       const old = marks.get(key);

@@ -25,8 +25,13 @@ Repeat both journeys for a separate [owner verdict on the integrated app](../arc
 Follow the [ten-indicator example](../product/user-journeys.md#find-a-favorite-among-ten-indicators).
 The [paired check](dev-env.md#personal-indicators) changes an event to a
 daily attribute while the phone is away. Earlier observations must retain
-their meaning. Keep the one-tap preference, speed check and targeted undo
-with [C2 #76](https://github.com/happticde/mood-observer/issues/76).
+their meaning.
+
+**Quick capture · [C2 #76](https://github.com/happticde/mood-observer/issues/76#issuecomment-8194856395).**
+Use the [paired example](dev-env.md#quick-capture-and-undo) for the
+one-tap preference and targeted undo. Keep the desktop, emulator,
+physical Android and manual closed-app measurements separate. Repeat
+the open-app timing with the unanswered prompt in [C7 #81](https://github.com/happticde/mood-observer/issues/81).
 
 **Home sync · [B4 owner decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
 The owner closed B4 after [PR #99](https://github.com/happticde/mood-observer/pull/99)

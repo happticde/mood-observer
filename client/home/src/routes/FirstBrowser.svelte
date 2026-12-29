@@ -322,7 +322,8 @@
       }
       if (isLocked()) return;
       if (action === "sync") {
-        result = history?.pending ? "Some edits are still pending. Try syncing again."
+        result = history?.conflict ? "An entry changed elsewhere. A pending edit needs review."
+          : history?.pending ? "Some edits are still pending. Try syncing again."
           : "Home server confirmed. Other devices can sync when they connect.";
       } else {
         result = history?.access === "limited"
@@ -410,11 +411,13 @@
       <span>Local account {accountLabel(history.account)}</span>
       <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
     </div>
-    {@render feedback()}
-    <Indicators items={history.indicators} {busy} record={save}
+    <div class="feedback">{@render feedback()}</div>
+    <Indicators items={history.indicators} activation={history.activation} {busy} record={save}
+      clearResult={() => { result = ""; }}
+      changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", true)}
       configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", true)}
       favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", true)} />
-    <LocalHistory {history} />
+    <LocalHistory {history} {busy} undo={id => write(() => browser.undo(id), "Event undone locally.")} />
     {#if history.connected}
       <div class="actions">
         <button id="sync" disabled={busy} onclick={() => transfer("sync")}>Sync now</button>
@@ -516,5 +519,8 @@
   button:disabled { cursor: default; }
   [role="alert"] { color: light-dark(#962d20, #ffb6a3); }
   #save-result { margin-bottom: 0; overflow-wrap: anywhere; }
+  .feedback { position: sticky; top: 0; z-index: 1; background: light-dark(#f6f7f2, #132225); }
+  .feedback :is(p, #save-result) { margin: 0; }
+  .feedback p:not(:empty) { padding-block: .4rem; }
   @media (max-width: 32rem) { button { width: 100%; } }
 </style>

@@ -1,0 +1,363 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { interrupt } from "../offline/interrupt.mjs";
+import { until } from "./controls.mjs";
+import { checkNetwork, checkPublisher, observe, pairByScan, rows, signIn, unlock } from "./home-sync.mjs";
+import { change, sync } from "./indicators.mjs";
+import { enroll, screen } from "./phone-pairing.mjs";
+
+const event = "Quick break", attribute = "Well rested", second = "Time outdoors";
+const button = name => `.indicator[data-name="${name}"] .record-indicator`;
+const undo = id => `#entries li[data-operation="${id}"] .undo`;
+const random = () => randomBytes(24).toString("hex");
+const network = (ui, offline) => ui.page("Network.emulateNetworkConditions", {
+  offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+});
+
+async function openPreferences(ui) {
+  if (!await ui.visible("activation"))
+    await ui.evaluate('document.querySelector("#activation").closest("details").querySelector("summary").click()');
+  await ui.wait("activation");
+}
+
+async function choose(ui, mode) {
+  await openPreferences(ui);
+  await ui.evaluate(`{
+    const input = document.getElementById("activation");
+    input.value = "${mode}";
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }`);
+  await ui.expect("save-result", "Recording preference saved locally.");
+  await until(() => ui.evaluate('!document.querySelector("#activation").disabled'), "Preference not saved");
+  await preference(ui, mode);
+}
+
+async function preference(ui, mode) {
+  assert.equal(await ui.evaluate('document.querySelector("#activation")?.value'), mode, "Wrong recording preference");
+}
+
+async function list(ui) {
+  return ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => ({
+    id: row.dataset.operation, name: row.dataset.name, at: row.querySelector("time")?.dateTime,
+    visible: row.checkVisibility() && row.innerText.includes(row.dataset.name) &&
+      row.querySelector("time")?.checkVisibility(),
+    undo: !!row.querySelector("button.undo:enabled")?.checkVisibility(),
+    state: row.innerText.includes("Pending sync") ? "pending" :
+      row.innerText.includes("On home server") ? "confirmed" : "unknown"
+  }))`);
+}
+
+async function events(ui, expected, state) {
+  const actual = await list(ui);
+  assert.ok(actual.every(row => row.visible && row.name === event && row.undo && row.state === state),
+    "Unexpected name, state or undo control in the ordinary list");
+  const values = records => records.map(({ id, at }) => id + " " + at).sort();
+  assert.ok(JSON.stringify(values(actual)) === JSON.stringify(values(expected)), "Unexpected set of breaks");
+  assert.ok(await ui.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Capture page overflows");
+}
+
+async function point(ui, selector) {
+  return ui.evaluate(`(() => {
+    const target = document.querySelector('${selector}');
+    target.scrollIntoView({ block: "center", behavior: "instant" });
+    const box = target.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    if (target.disabled || !target.contains(document.elementFromPoint(x, y))) throw Error("Input target unavailable");
+    return { x, y };
+  })()`);
+}
+
+// Dispatch a pointer sequence in Chrome. Include input transport and observation
+// latency in the upper bound. Never use the simulated capture clock for timing.
+async function press(ui, selector, touch, gesture = "tap") {
+  const { x, y } = await point(ui, selector);
+  const started = performance.now();
+  if (touch) {
+    await ui.page("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    if (gesture === "hold") await until(() => ui.evaluate('!!document.querySelector(".record-indicator.ready")'),
+      "Missing hold cue");
+    await ui.page("Input.dispatchTouchEvent", {
+      type: gesture === "cancel" ? "touchCancel" : "touchEnd", touchPoints: [],
+    });
+  } else {
+    const send = (type, x) => ui.page("Input.dispatchMouseEvent", {
+      type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1,
+    });
+    await send("mousePressed", x);
+    if (gesture === "swipe") await send("mouseMoved", x + 48);
+    await send("mouseReleased", gesture === "swipe" ? x + 48 : x);
+  }
+  return started;
+}
+
+async function record(ui, user, touch, label) {
+  const before = new Set((await rows(ui, user.account)).records.map(row => row.key.at(-1)));
+  const count = (await list(ui)).length;
+  const start = await press(ui, button(event), touch);
+  await until(() => ui.evaluate(`(() => {
+    const result = document.getElementById("save-result");
+    const box = result.getBoundingClientRect();
+    const entries = [...document.querySelectorAll("#entries li")];
+    return entries.length === ${count + 1} && entries.every(row => row.checkVisibility()) &&
+      result.checkVisibility() && box.top >= 0 && box.bottom <= innerHeight &&
+      result.innerText.startsWith("${event} saved locally.") &&
+      document.querySelector('#events .record-indicator:enabled') !== null;
+  })()`), "Expected one new saved break and visible confirmation");
+  const elapsed = Math.ceil(performance.now() - start);
+  const entries = await list(ui);
+  const added = (await rows(ui, user.account)).records.filter(row => !before.has(row.key.at(-1)));
+  assert.equal(added.length, 1, "One input must create exactly one operation");
+  const entry = entries.find(row => row.id === added[0].key.at(-1));
+  assert.ok(entry?.visible && entry.state === "pending" && entry.at, "New break missing from the list");
+  if (label) console.log(`Quick capture ${label} <= ${elapsed} ms`);
+  assert.ok(elapsed < 5000, "In-app recording took at least five seconds");
+  return entry;
+}
+
+async function remove(ui, entry, touch = false) {
+  await press(ui, undo(entry.id), touch);
+  await until(() => ui.evaluate(`!document.querySelector('${undo(entry.id)}') &&
+    document.querySelector("#events .record-indicator:enabled") !== null`), "Undo did not finish");
+  await ui.expect("save-result", "Event undone locally.");
+  assert.ok(!(await list(ui)).some(row => row.id === entry.id));
+}
+
+async function failed(ui, user, selector, reason, value) {
+  const snapshot = async () => JSON.stringify([await list(ui), await rows(ui, user.account)]);
+  const before = await snapshot();
+  assert.ok(await ui.evaluate(`(${interrupt})("${reason}", ${JSON.stringify(selector)}, ${JSON.stringify(value)})`),
+    "Partial write committed");
+  await ui.expect("setup-error", reason === "quota" ? "Storage full" : "Save failed");
+  assert.equal(await ui.text("save-result"), "");
+  assert.ok(await snapshot() === before, "Failed write changed the list or encrypted storage");
+}
+
+// Advance only the observation clock on the disposable page. Two inputs
+// share an instant, while performance.now(), session and idle clocks run.
+async function series(ui, user, count) {
+  const saved = [];
+  const start = await ui.evaluate("Date.now()");
+  for (let i = 0; i < count; ++i) {
+    const at = start + (i === 3 ? 2 : i) * 1000;
+    await ui.evaluate(`window.RealDate = Date; window.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [${at}])); }
+    }; void 0`);
+    try {
+      const row = await record(ui, user, true, i === 0 && count === 7 ? "phone offline" : undefined);
+      assert.equal(row.at, new Date(at).toISOString());
+      saved.push(row);
+    } finally { await ui.evaluate("window.Date = RealDate; delete window.RealDate"); }
+  }
+  await events(ui, saved, "pending");
+  return saved;
+}
+
+async function reconnect(ui, user, lose = false) {
+  await network(ui, false);
+  await observe(ui, lose);
+  await signIn(ui, user);
+  await ui.wait("sync");
+}
+
+export async function quickCapture({ desktop, phone: visit, quit, invitation, committed, audit }) {
+  // Only the simulated phone gets a fixed viewport. Preserve real Android metrics.
+  const phone = (phase, check) => visit(phase, async tab => {
+    if (audit) {
+      await tab.page("Emulation.setDeviceMetricsOverride",
+        { width: 320, height: 640, deviceScaleFactor: 2, mobile: true });
+      await tab.page("Emulation.setTouchEmulationEnabled", { enabled: true });
+    }
+    await check(tab);
+  });
+  const account = async username => ({
+    username, code: await invitation(), password: "Aa1!" + random(), passphrase: random(),
+  });
+  const user = await account("Capture"), other = await account("SeparateDraft");
+  const applicant = { ...user, passphrase: random() };
+  audit?.local(applicant.passphrase, event, attribute, second);
+  let draft, three, survivors, baseline;
+  async function isolated(ui) {
+    assert.ok(JSON.stringify(await rows(ui, other.account)) === draft, "Other account's pending edit changed");
+    assert.equal(await committed(other.account), 0);
+  }
+
+  await desktop(tab => phone("first", async mobile => {
+    const left = screen(tab), right = screen(mobile);
+    await enroll(left, user, audit);
+    await change(left, event, "green", "event");
+    await change(left, attribute, "yellow", "daily");
+    await change(left, second, "green", "daily");
+    await preference(left, "hold");
+    await press(left, button(event), false);
+    await choose(left, "tap");
+    await events(left, [], "pending");
+    await enroll(right, other, audit);
+    await change(right, "Separate routine", "red", "event");
+    await right.expect("count", "1 pending");
+    draft = JSON.stringify(await rows(right, other.account));
+    await right.enter("lock");
+    await right.wait("unlock");
+    applicant.account = user.account;
+    await pairByScan(left, right, user, applicant.passphrase, undefined, true, event);
+    await preference(right, "tap");
+    await signIn(right, applicant);
+    await right.wait("sync");
+    await observe(left);
+    await sync(left);
+    await sync(right);
+    if (audit) {
+      await openPreferences(right);
+      await failed(right, user, "#activation", "quota", "hold");
+      await preference(right, "tap");
+    }
+    await choose(right, "hold");
+    await sync(right);
+    await sync(left);
+    await preference(left, "hold");
+    await press(right, button(event), true, "hold");
+    await right.expect("save-result", event + " saved locally.");
+    const held = await list(right);
+    assert.equal(held.length, 1);
+    const saved = JSON.stringify(await rows(right, user.account));
+    await press(right, button(event), true);
+    assert.equal(await right.text("save-result"), "", "Short press repeated an earlier success message");
+    assert.ok(!await right.visible("indicator-name") && await right.visible("events"),
+      "Short press activated a different control when the confirmation cleared");
+    await events(right, held, "pending");
+    assert.ok(JSON.stringify(await rows(right, user.account)) === saved, "Brief tap changed storage");
+    await remove(right, held[0], true);
+    await choose(left, "tap");
+    await sync(left);
+    await sync(right);
+    await preference(right, "tap");
+    await press(left, button(event), false, "swipe");
+    await press(right, button(event), true, "cancel");
+    for (const ui of [left, right]) await events(ui, [], "pending");
+
+    await remove(left, await record(left, user, false, "desktop online"));
+    const online = await record(right, user, true, "phone online");
+    await press(right, button(event), true, "cancel");
+    assert.equal(await right.text("save-result"), "", "Cancelled press retained a success message");
+    await events(right, [online], "pending");
+    await remove(right, online, true);
+    await left.page("Network.enable");
+    await network(left, true);
+    await checkPublisher(left, false);
+    await remove(left, await record(left, user, false, "desktop offline"));
+    await network(left, false);
+    for (const ui of [left, right, left]) await sync(ui);
+    await right.page("Network.enable");
+    await network(right, true);
+    await checkPublisher(right, false);
+    three = await series(right, user, 3);
+    await isolated(right);
+  }));
+  await quit();
+
+  await phone("capture", async mobile => {
+    const right = screen(mobile);
+    await checkNetwork(right, false);
+    await unlock(right, applicant);
+    await events(right, three, "pending");
+    await reconnect(right, applicant);
+    await sync(right);
+    await sync(right);
+    await events(right, three, "confirmed");
+    await isolated(right);
+  });
+  await quit();
+
+  await desktop(async tab => {
+    const left = screen(tab);
+    await unlock(left, user);
+    await reconnect(left, user);
+    await sync(left);
+    await events(left, three, "confirmed");
+    for (const mode of ["hold", "tap"]) {
+      await choose(left, mode);
+      await events(left, three, "confirmed");
+    }
+    await remove(left, three[1]);
+    await sync(left);
+    await events(left, [three[0], three[2]], "confirmed");
+  });
+
+  await phone("capture", async mobile => {
+    const right = screen(mobile);
+    await checkNetwork(right, false);
+    await unlock(right, applicant);
+    await events(right, three, "confirmed");
+    await reconnect(right, applicant);
+    await sync(right);
+    await events(right, [three[0], three[2]], "confirmed");
+    for (const entry of [three[0], three[2]]) await remove(right, entry, true);
+    await sync(right);
+    baseline = await committed(user.account);
+    await network(right, true);
+    await checkPublisher(right, false);
+    await preference(right, "tap");
+    const seven = await series(right, user, 7);
+    assert.equal(seven[2].at, seven[3].at);
+    const labels = await right.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => [
+      row.querySelector("b").innerText, row.querySelector(".undo").getAttribute("aria-label")
+    ])`);
+    for (const index of [0, 1]) assert.equal(new Set(labels.map(pair => pair[index])).size, 7);
+    const target = seven[audit ? 3 : 2];
+    await failed(right, user, button(event), "quota");
+    for (const name of [attribute, second]) {
+      await press(right, button(name), true);
+      await right.expect("save-result", name + " saved locally.");
+    }
+    const daily = (await list(right)).filter(row => row.name === attribute);
+    assert.ok(daily.length === 1 && daily[0].visible && !daily[0].undo);
+    await failed(right, user, undo(target.id), "abort");
+    await remove(right, target, true);
+    assert.ok((await list(right)).some(row => row.id === daily[0].id), "Undo removed a daily attribute");
+    await press(right, button(second), true);
+    await right.expect("save-result", "Daily selection removed locally.");
+    assert.ok((await list(right)).some(row => row.id === daily[0].id), "Other daily selection lost");
+    await press(right, button(attribute), true);
+    await until(async () => (await list(right)).length === 6, "Daily selections did not clear");
+    await right.expect("save-result", "Daily selection removed locally.");
+    survivors = seven.filter(row => row.id !== target.id);
+    await events(right, survivors, "pending");
+    await right.expect("count", "12 pending");
+    await isolated(right);
+  });
+  await quit();
+
+  await phone("restart", async mobile => {
+    const right = screen(mobile);
+    await checkNetwork(right, false);
+    await unlock(right, applicant);
+    await preference(right, "tap");
+    await events(right, survivors, "pending");
+    await right.expect("count", "12 pending");
+    await reconnect(right, applicant, true);
+    await right.enter("sync");
+    await right.expect("setup-error", "Sync unconfirmed");
+    assert.equal(await committed(user.account), baseline + 1);
+    await events(right, survivors, "pending");
+    for (let i = 0; i < 2; ++i) {
+      await sync(right);
+      await events(right, survivors, "confirmed");
+      assert.equal(await committed(user.account), baseline + 12);
+      await isolated(right);
+    }
+    await right.enter("lock");
+    await unlock(right, other);
+    await preference(right, "hold");
+    await right.expect("count", "1 pending");
+  });
+  await quit();
+  await desktop(async tab => {
+    const left = screen(tab);
+    await unlock(left, user);
+    await reconnect(left, user);
+    for (let i = 0; i < 2; ++i) {
+      await sync(left);
+      await events(left, survivors, "confirmed");
+    }
+  });
+  console.log("Quick capture passed. Middle correction, seven taps, targeted undo, restart, failed writes and isolated retry.");
+}

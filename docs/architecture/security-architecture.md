@@ -509,8 +509,9 @@ comparisons or filling gaps with invented observations.
 ### Personal indicators
 
 The [home client](../../client/home/first-browser.ts) sends indicator
-definitions and favorites through the existing encrypted edit queue. As
-with observations, the account calendar assigns a day to each change.
+definitions, favorites and the recording preference through the existing
+encrypted edit queue. The account calendar assigns a day to each change
+as it does for observations.
 Pairing sends only the [current settings](../../client/indicators.ts)
 in the approved encrypted snapshot. Each definition carries a random
 indicator identifier. Its version is the operation that created it.
@@ -525,6 +526,11 @@ break a tie. A new rank exceeds those already observed. Disconnected
 devices with different clocks may disagree about which star came last
 until they exchange changes.
 
+Use the same ordering for the account's choice between holding and
+single tap. Default to holding. Include only the current choice, rank
+and operation identifier in the encrypted settings at pairing. A new
+choice leaves earlier observations and favorites unchanged.
+
 An [observation](../../client/offline.ts) stores its own name, color and
 mode. Older unconfigured breaks remain green events. Equal daily selections
 count once. One row shows each distinct name and color captured for that
@@ -532,6 +538,11 @@ attribute on the same day. Deselecting clears the observed identifiers for that 
 and day. A later selection survives replay. The
 [paired check](../agents/dev-env.md#personal-indicators) verifies both
 visible results and the fixed history boundary.
+
+The [capture check](../agents/dev-env.md#quick-capture-and-undo) also
+compares the ordinary lists by operation after undo and replay. Undo
+targets the selected active event even when two timestamps match.
+Recovered entries remain read-only. Daily attributes use the toggle.
 
 ## Membership and synchronization
 

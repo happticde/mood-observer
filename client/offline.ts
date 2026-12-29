@@ -33,6 +33,10 @@ export function checkedChange(change: Change): Change {
     const { key, favorite, rank } = change;
     if (id(key) && typeof favorite === "boolean" && Number.isSafeInteger(rank) && rank > 0)
       return { type: "favorite", key, favorite, rank };
+  } else if (change.type === "activation") {
+    const { mode, rank } = change;
+    if ((mode === "hold" || mode === "tap") && Number.isSafeInteger(rank) && rank > 0)
+      return { type: "activation", mode, rank };
   }
   throw Error("Invalid indicator change");
 }
@@ -246,7 +250,8 @@ function selected(state: LocalRecords, target: string) {
 }
 
 export function undoBreak(state: LocalRecords, target: string) {
-  const { day, calendar } = selected(state, target);
+  const { day, calendar, indicator } = selected(state, target);
+  if (indicator?.mode === "daily") throw Error("Use the daily selection toggle");
   return { day, calendar, observation: JSON.stringify({ kind: "undo", target }) };
 }
 
