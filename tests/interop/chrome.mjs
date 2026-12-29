@@ -5,6 +5,16 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const chrome = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
+export function browserClosed(child) {
+  // Chrome helpers can inherit stderr. Drain final diagnostics after Chrome
+  // exits, then release only our reader if a helper still holds the pipe.
+  child.once("exit", () => {
+    const drain = setTimeout(() => child.stderr.destroy(), 500);
+    child.once("close", () => clearTimeout(drain));
+  });
+  return once(child, "close");
+}
+
 export class BrowserStartupTimeout extends Error {
   constructor(method) {
     super(`${method}: timeout`);
@@ -20,7 +30,7 @@ export async function inBrowser(profile, origin, offline, test, { requireWorker 
     "--disable-sync", "--disable-extensions", "--disable-component-update",
     ...(pin ? [`--ignore-certificate-errors-spki-list=${pin}`] : []), "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
-  const closed = once(child, "close");
+  const closed = browserClosed(child);
   let diagnostics = "";
   child.stderr.on("data", observe ?? (data => { diagnostics = (diagnostics + data).slice(-600); }));
   let sequence = 0, buffer = "";
@@ -98,13 +108,10 @@ export async function inBrowser(profile, origin, offline, test, { requireWorker 
   } finally {
     if (child.exitCode === null && !child.signalCode) {
       const stop = setTimeout(() => child.kill("SIGKILL"), 7000);
-      try {
-        await call("Browser.close").catch(() => {});
-        await closed;
-      } finally {
-        clearTimeout(stop);
-      }
+      child.once("exit", () => clearTimeout(stop));
+      await call("Browser.close").catch(() => {});
     }
+    await closed;
     if (child.signalCode || child.exitCode !== 0) throw Error("Chrome did not shut down cleanly");
   }
 }
