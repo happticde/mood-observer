@@ -3,7 +3,7 @@
 set -eu
 COPYFILE_DISABLE=1 tar -cf - \
     client/archive-history.ts client/archive-store.ts client/archive.ts client/conflicts.ts \
-    client/delivery.ts client/device-access.ts client/enrollment.ts client/envelope.ts \
+    client/daily-signal.ts client/delivery.ts client/device-access.ts client/enrollment.ts client/envelope.ts \
     client/exchange.ts client/identity.ts client/indicators.ts client/offline.ts client/pairing.ts client/recovery.ts \
     client/revision.ts client/revocation.ts client/session.ts client/storage.ts client/sync.ts \
     client/transfer.ts client/vault.ts client/writer.ts \
@@ -12,7 +12,7 @@ COPYFILE_DISABLE=1 tar -cf - \
     client/home/package.json client/home/package-lock.json client/home/tsconfig.json \
     client/home/vite.config.js client/home/src/app.html client/home/src/routes/+page.ts \
     client/home/src/routes/+page.svelte client/home/src/routes/FirstBrowser.svelte \
-    client/home/src/routes/LocalHistory.svelte client/home/src/routes/PhonePairing.svelte \
+    client/home/src/routes/DailySignal.svelte client/home/src/routes/LocalHistory.svelte client/home/src/routes/PhonePairing.svelte \
     client/home/src/routes/QrPairing.svelte client/home/src/routes/Indicators.svelte client/home/qr-license.txt \
     tests/devices/argon.mjs tests/interop/web/hpke.mjs |
     docker run --rm -i --pull=never -w /build node:24-alpine sh -ec '

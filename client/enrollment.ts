@@ -303,6 +303,15 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const verified = authorized(accountId).transfer.calendar();
       return record(accountId, captureBreak(new Date(), verified ?? calendar));
     },
+    skipToday(accountId: string, expectedDay: string, fallback: Parameters<typeof captureBreak>[1]) {
+      return record(accountId, (state, device) => {
+        const calendar = device.transfer.calendar() ?? fallback;
+        const day = assignedDay(new Date(), calendar);
+        if (day !== expectedDay || activeBreaks(state).skipped.includes(day))
+          throw Error("Check-in day changed");
+        return { day, calendar: calendar.calendar, observation: JSON.stringify({ kind: "skip" }) };
+      });
+    },
     changeIndicator(accountId: string, calendar: Parameters<typeof captureBreak>[1], action: IndicatorAction) {
       const device = authorized(accountId);
       const { signal } = writes;

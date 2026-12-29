@@ -37,8 +37,14 @@ the open-app timing with the unanswered prompt in [C7 #81](https://github.com/ha
 The first browser sets the account time zone. Use the
 [paired example](dev-env.md#correct-an-assigned-day) to check both
 directions across the phone's fixed first day. Only an explicit move
-changes the day. [C4 #78](https://github.com/happticde/mood-observer/issues/78)
-must recompute both days.
+changes the day.
+
+**Daily signal · [C4 #78](https://github.com/happticde/mood-observer/issues/78#issuecomment-8200947207).**
+The [paired example](dev-env.md#explain-the-daily-signal) covers the explicit
+skip, late red entry and both corrected days. Keep the result hidden until
+[today's decision](../product/product-decisions.md#when-to-show-the-daily-signal).
+[C5 #79](https://github.com/happticde/mood-observer/issues/79) adds the
+manual impression and preserves the original **Result at check-in**.
 
 **Home sync · [B4 owner decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
 The owner closed B4 after [PR #99](https://github.com/happticde/mood-observer/pull/99)

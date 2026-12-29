@@ -8,6 +8,7 @@ import { homeSync } from "./home-sync.mjs";
 import { indicators } from "./indicators.mjs";
 import { quickCapture } from "./quick-capture.mjs";
 import { dayCorrection } from "./day-correction.mjs";
+import { dailySignal } from "./daily-signal.mjs";
 import { pairDevices } from "./phone-pairing.mjs";
 import { inBrowser } from "../interop/chrome.mjs";
 import { createIdentity } from "../../client/identity.ts";
@@ -378,7 +379,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         },
       }, offline);
     }
-    for (const scenario of [indicators, quickCapture, dayCorrection]) {
+    for (const scenario of [indicators, quickCapture, dayCorrection, dailySignal]) {
       await restore();
       await scenario({
         desktop: (run, offline = false) => client(profile, offline, run),

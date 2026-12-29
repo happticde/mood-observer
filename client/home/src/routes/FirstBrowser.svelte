@@ -2,8 +2,10 @@
   import { onMount, tick } from "svelte";
   import { firstBrowser, localAccounts, recoveryFile } from "../../first-browser";
   import type { Choice } from "../../../indicators";
+  import { assignedDay } from "../../../offline";
   import Indicators from "./Indicators.svelte";
   import LocalHistory from "./LocalHistory.svelte";
+  import DailySignal from "./DailySignal.svelte";
   import PhonePairing from "./PhonePairing.svelte";
   import QrPairing from "./QrPairing.svelte";
   import type { Instance } from "../../probe";
@@ -26,6 +28,9 @@
   let forSync = $state(false);
   let fragment = $state("");
   let history = $state.raw<Awaited<ReturnType<Browser["history"]>>>();
+  const accountDay = () => history ? assignedDay(new Date(), history.configuration) : "";
+  let day = $derived(accountDay());
+  const indicators = $derived(history?.indicatorsFor(day) ?? []);
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const zones = [...new Set(["UTC", localZone, ...Intl.supportedValuesOf("timeZone")])];
   let setupZone = $state(localZone);
@@ -94,6 +99,13 @@
 
   onMount(() => {
     browser = firstBrowser(home, argon, hpke, locked, checkIdle, checkHome);
+    // Keep selections and the signal on the same account day across midnight and sleep.
+    const refresh = () => {
+      checkIdle();
+      const current = accountDay();
+      if (current !== day) day = current;
+    };
+    const clock = window.setInterval(() => { if (history) refresh(); }, 1000);
     void localAccounts(home.origin).then(ids => {
       accounts = ids;
       if (step !== "opening") return;
@@ -105,13 +117,14 @@
     });
     const hide = () => browser.close();
     window.addEventListener("pagehide", hide);
-    document.addEventListener("visibilitychange", checkIdle);
+    document.addEventListener("visibilitychange", refresh);
     window.addEventListener("keydown", activity);
     window.addEventListener("input", activity);
     window.addEventListener("pointerdown", activity);
     return () => {
       window.removeEventListener("pagehide", hide);
-      document.removeEventListener("visibilitychange", checkIdle);
+      document.removeEventListener("visibilitychange", refresh);
+      window.clearInterval(clock);
       window.removeEventListener("keydown", activity);
       window.removeEventListener("input", activity);
       window.removeEventListener("pointerdown", activity);
@@ -255,6 +268,8 @@
         failure = "Saved locally, but the list could not be refreshed. Unlock to check before recording again.";
       } else if (error instanceof Error && error.message === "Outside the verified history grant") {
         failure = "This day is outside your access. Request earlier history or use a browser with full history.";
+      } else if (error instanceof Error && error.message === "Check-in day changed") {
+        failure = "The day or check-in has changed. Reopen to check before trying again.";
       } else {
         failure = error instanceof DOMException && error.name === "QuotaExceededError"
           ? "Storage full. Free space without clearing this site's data."
@@ -360,7 +375,7 @@
     {:else if step === "finish"}{resuming ? "Continue setup at home" : "Both parts checked locally"}
     {:else if step === "locked"}Browser locked
     {:else if step === "pair"}{fragment ? "Pair this phone" : forSync ? "Sync at home" : "Pair a phone"}
-    {:else if history?.indicators.length}Your indicators
+    {:else if indicators.length}Your indicators
     {:else if history?.access === "limited"}Short breaks
     {:else}{history?.entries.length ? "Short breaks" : "Your first browser is ready"}{/if}
   </h1>
@@ -425,11 +440,13 @@
       <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
     </div>
     <div class="feedback">{@render feedback()}</div>
-    <Indicators items={history.indicators} activation={history.activation} {busy} record={save}
+    <Indicators items={indicators} activation={history.activation} {busy} record={save}
       clearResult={() => { result = ""; }}
       changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", "setting")}
       configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", "setting")}
       favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", "setting")} />
+    <DailySignal {history} {day} {busy}
+      skip={date => write(() => browser.skipToday(date), `Check-in skipped for ${date}.`)} />
     {#if history.canChangeZone}
       <details>
         <summary>Account time zone · <span id="current-zone">{history.configuration.zone}</span></summary>
@@ -519,7 +536,7 @@
         <div id="count">0 pending for this setup</div>
       {/if}
     </div>
-    {#if step !== "locked" && step !== "opening" && step !== "pair" && !history?.indicators.length}
+    {#if step !== "locked" && step !== "opening" && step !== "pair" && !indicators.length}
       <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={() => save()}>Save short break</button>
     {/if}
   </footer>
