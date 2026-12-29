@@ -119,6 +119,8 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         try { copy = JSON.parse(readFileSync(join(downloadPath, files()[0]), "utf8")); }
         catch { throw Error("Unreadable recovery document"); }
         const { root, fingerprint, accountCode, contentKey, accountGroups, contentGroups } = copy;
+        assert.ok(copy.accountPurpose.includes("account password") && copy.contentPurpose.includes("account password"),
+          "The recovery document must identify which password the account code resets");
         assert.ok(root[3] === instance && fingerprint === createHash("sha256").update(json(root)).digest("hex"),
           "Document must identify this instance and enrollment");
         for (const [secret, groups] of [[accountCode, accountGroups], [contentKey, contentGroups]])
@@ -126,6 +128,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
             same(Object.values(groups), secret.match(/.{8}/g)), "Invalid group numbering");
         await ui.enter("kept");
         await ui.wait("account-part");
+        await ui.accessible("textbox", "Local password");
         const group = async (id, label) => {
           const index = await evaluate(`Number(document.getElementById("${id}-part").dataset.group)`);
           assert.ok(Number.isInteger(index) && index >= 1 && index <= 8);
@@ -183,10 +186,12 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
     await visit(false, async ui => {
       const parts = await ui.challenge(other);
       await ui.verify({ ...other, passphrase: other.passphrase.slice(0, 14) }, parts, false);
-      await ui.expect("setup-error", "Choose a local passphrase of 15 to 1024 characters.");
+      await ui.expect("setup-error", "Choose a local password of 15 to 1024 characters.");
       await ui.verify(other, parts, true);
+      await ui.accessible("textbox", "Account password");
+      await ui.accessible("textbox", "Local password");
       await ui.credentials({ ...other, password: other.passphrase }, "finish");
-      await ui.expect("setup-error", "Choose a different password");
+      await ui.expect("setup-error", "Choose an account password different from your local password.");
       await ui.blocked();
       assert.equal(attempts("/register").length, 0);
       await ui.credentials(other, "finish");
@@ -348,7 +353,17 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
             WHERE account_id = '${id}' AND expires_at > clock_timestamp() RETURNING 1`), /^1(?:\n1)*$/);
         },
         committed: id => Number(sql(`SELECT count(*) FROM mood.revisions WHERE account_id = '${id}'`)),
-        audit,
+        audit: {
+          ...audit,
+          logins: () => attempts("/login").length,
+          expireApprovedPairing: offline ? undefined : id => {
+            assert.equal(sql(`UPDATE mood.pairings SET expires_at = clock_timestamp()
+              WHERE account_id = '${id}' AND approval IS NOT NULL AND configuration IS NOT NULL
+                AND expires_at > clock_timestamp() RETURNING 1`), "1");
+          },
+          approvals: id => Number(sql(`SELECT count(*) FROM mood.pairings
+            WHERE account_id = '${id}' AND approval IS NOT NULL`)),
+        },
       }, offline);
     }
     assert.ok(secrets.every(value => !diagnostics.includes(value)), "Setup secret in diagnostics");

@@ -174,7 +174,8 @@ export async function checkOffline({ profile, origin, api, accounts, assets, ver
     assert.equal(await evaluate("navigator.onLine"), false);
     await ui.locked();
     assert.ok(json(await inspect(evaluate, 2)) === json(before));
-    await ui.unlock({ ...a, passphrase: b.passphrase }, "Unlock failed");
+    assert.ok(await evaluate('document.getElementById("passphrase").labels[0].innerText.trim() === "Local password"'));
+    await ui.unlock({ ...a, passphrase: b.passphrase }, "Unlock failed. Check your account and local password.");
     await ui.unlock(a);
     await ui.check(2, 2);
     await evaluate(`document.querySelector('#entries li[data-operation="${first}"] button').click()`);

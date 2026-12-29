@@ -30,9 +30,10 @@ function today(zone: string) {
 export function pairing(identity: ActiveIdentity | Applicant, session: Session, hpke: Hpke,
     current: () => void, approveKey: (passphrase: string) => Promise<CryptoKey>,
     initial: PairState | undefined, persist: (state: PairState | undefined) => Promise<void>,
-    sync: (fields: string[], request?: string[]) => Promise<Verified>, guard: (tips: string[]) => Promise<void>,
+    sync: (fields: string[], request?: string[]) => Promise<Verified>, guard: (tips?: string[]) => Promise<void>,
     boundary: (approval: string[]) => Promise<string | undefined>,
-    calendar: () => Pick<Configuration, "zone" | "calendar"> | undefined) {
+    calendar: () => Pick<Configuration, "zone" | "calendar"> | undefined,
+    acceptPairing: (data: unknown, request: string[], approval: string[]) => Promise<string[]>) {
   const { enrollment } = identity;
   const { root } = enrollment;
   const applicant = "request" in identity ? identity : undefined;
@@ -78,13 +79,32 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
     };
   }
 
+  async function serviceProof(fields: string[], challenge: string, authority?: CryptoKey) {
+    check(/^[0-9a-f]{64}$/.test(challenge));
+    const key = authority ?? await matchKey(identity.serviceKey, applicant ? applicant.request[10] : root[8]);
+    current();
+    return sign(key, encode([...prefix(fields, "pair-service"), challenge, await hash(fields)]));
+  }
+
+  async function scanned(code: string, kind: "submit" | "replace" | "finish", fields: string[]) {
+    check(/^[0-9a-f]{64}$/.test(code));
+    const challenge = await session.scannedPhone(code, "challenge");
+    check(typeof challenge === "string");
+    const proof = await serviceProof(fields, challenge);
+    return dispatch(session.origin, account, async () => {
+      await guard();
+      current();
+      check(actionEpoch === epoch);
+      return session.scannedPhone(code, kind, fields, challenge, proof);
+    });
+  }
+
   async function send(fields: string[], authority?: CryptoKey) {
     check(actionEpoch === epoch);
     const membership = await sync(fields, state?.request);
-    const key = authority ?? await matchKey(identity.serviceKey, applicant ? applicant.request[10] : root[8]);
     current();
     const challenge = await session.challenge(account);
-    const proof = await sign(key, encode([...prefix(fields, "pair-service"), challenge, await hash(fields)]));
+    const proof = await serviceProof(fields, challenge, authority);
     const rows = await dispatch(session.origin, account, async () => {
       await guard(membership.tips);
       current();
@@ -106,8 +126,10 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
   }
 
   async function refresh() {
-    const saved = known();
-    const chain = await read();
+    return activate(known(), await read());
+  }
+
+  async function activate(saved: PairState, chain: Awaited<ReturnType<typeof verifyChain>>) {
     const { approval, configuration, fullRequest, fullGrant } = chain;
     check(!!approval && !!configuration);
     const active = applicant
@@ -245,8 +267,13 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       else state = { ...state, pendingCopy: undefined, pendingUpgrade: undefined };
       return state;
     },
-    canReplace: action(async () => {
-      check(!!applicant && !state?.active && Number(applicant.request[9]) <= Date.now());
+    canReplace: action(async (scan?: string) => {
+      check(!!applicant && !state?.active);
+      if (scan) {
+        check(await scanned(scan, "replace", applicant.request) === true);
+        return;
+      }
+      check(Number(applicant.request[9]) <= Date.now());
       // Check for a committed approval if the other screen received our answer.
       if (state?.answer) check(!(await read()).approval);
     }),
@@ -255,6 +282,34 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       check(!!peer);
       return structuredClone(enrollment);
     },
+    signInvitation: action(async (code: string) => {
+      check(!!peer && !state && /^[0-9a-f]{64}$/.test(code));
+      const key = await matchKey(peer.serviceKey, root[8]);
+      return sign(key, encode(["mood-observer", "1", "qr-invite", await hash(root), code]));
+    }),
+    // A scanned phone has no account session or membership list. It can
+    // prove possession only for its own request and the final grant read.
+    scannedRequest: action(async (code: string, kind: "submit" | "finish") => {
+      check(!!applicant && !state?.active);
+      const { request } = applicant;
+      check(kind === "submit" ? !state : !!state?.answer);
+      if (kind === "submit") unexpired(request);
+      const fields = kind === "submit" ? request : prefix(request, "pair-read");
+      const result = await scanned(code, kind, fields);
+      current();
+      if (kind === "submit") {
+        check(result === true);
+        return;
+      }
+      const { rows, state: evidence } = result as { rows: string[][]; state: unknown };
+      const saved = known();
+      check(Array.isArray(rows) && rows.length === 3);
+      const chain = await verifyChain(root, saved, rows);
+      check(!!chain.approval && !!chain.configuration);
+      const tips = await acceptPairing(evidence, request, chain.approval);
+      await guard(tips);
+      await activate(saved, chain);
+    }),
     submit: action(async () => {
       check(!!applicant);
       const { request } = applicant;
@@ -309,9 +364,23 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
     }),
 
     review: action(review),
+    hasApproval: action(async () => {
+      check(!!applicant && !!known().answer);
+      return !!(await read()).approval;
+    }),
+    discardDeclined: action(async (target: string) => {
+      const saved = known();
+      check(!!peer && !saved.configuration && !saved.active && saved.request[8] === target);
+      // Approval may have been signed locally before a failed dispatch.
+      // Never discard a committed attempt or an unconfirmed read.
+      if (saved.approval) check(!(await read()).approval);
+      await save(undefined);
+    }),
     retireExpiredOffer: action(async () => {
       const saved = known();
-      check(!!peer && !saved.active && Number(saved.request[9]) <= Date.now());
+      check(!!peer && !saved.active);
+      if (Number(saved.request[9]) > Date.now() && !await session.retiredOffer(account, saved.request))
+        return false;
       // Resolve an uncertain commit before the service can replace this
       // request. A later restart cannot rely on its row still existing.
       if (saved.approval && (await read()).approval) return false;

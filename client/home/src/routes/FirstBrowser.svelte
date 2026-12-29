@@ -3,10 +3,13 @@
   import { firstBrowser, localAccounts, recoveryFile } from "../../first-browser";
   import LocalHistory from "./LocalHistory.svelte";
   import PhonePairing from "./PhonePairing.svelte";
+  import QrPairing from "./QrPairing.svelte";
   import type { Instance } from "../../probe";
   import { argon, hpke } from "../../providers";
 
-  let { home, checkHome }: { home: Instance; checkHome: () => Promise<boolean> } = $props();
+  let { home, checkHome, scan = $bindable() }: {
+    home: Instance; checkHome: () => Promise<boolean>; scan: string;
+  } = $props();
   type Browser = ReturnType<typeof firstBrowser>;
   type Step = "opening" | "invite" | "document" | "check" | "finish" | "active" | "locked" | "pair";
   const steps = ["invite", "document", "check", "finish"];
@@ -19,6 +22,7 @@
   let account = $state("");
   let selected = $state("");
   let forSync = $state(false);
+  let fragment = $state("");
   let history = $state<Awaited<ReturnType<Browser["history"]>>>();
   let generation = 0;
   let invitation = $state("");
@@ -46,6 +50,7 @@
     window.clearTimeout(timer);
     deadline = 0;
     clearSecrets();
+    fragment = "";
     username = result = failure = "";
     history = undefined;
     account = accounts.length === 1 ? accounts[0] : "";
@@ -160,7 +165,7 @@
       return;
     }
     if (passphrase.length < 15 || passphrase.length > 1024) {
-      failure = "Choose a local passphrase of 15 to 1024 characters.";
+      failure = "Choose a local password of 15 to 1024 characters.";
       return;
     }
     return run(async () => {
@@ -173,12 +178,12 @@
 
   function finish(register: boolean) {
     if (!username.trim() || !password || !passphrase || (register && !invitation.trim())) {
-      failure = register ? "Enter the same invitation, a username, password and local passphrase."
-        : "Enter your username, account password and local passphrase.";
+      failure = register ? "Enter the same invitation, a username, an account password and your local password."
+        : "Enter your username, account password and local password.";
       return;
     }
     if (password && password === passphrase) {
-      failure = "Choose a different password for your account. Your local passphrase stays on this device.";
+      failure = "Choose an account password different from your local password. Your local password stays on this device.";
       return;
     }
     return run(async () => {
@@ -212,7 +217,7 @@
     } catch {
       checkIdle();
       if (start === generation)
-        failure = "Unlock failed. Check the account and local passphrase. Unfinished setup needs the home server.";
+        failure = "Unlock failed. Check the account and local password. Unfinished setup needs the home server.";
     } finally { busy = false; }
   }
 
@@ -252,23 +257,39 @@
   function pair(id = "", sync = false) {
     checkIdle();
     if (busy) return;
-    restart();
+    if (sync) {
+      if (step !== "active" || !history?.paired || history.account !== id) return;
+      // Hide the list during sign-in without closing the unlocked browser.
+      history = undefined;
+      fragment = "";
+    } else restart();
     selected = id;
     forSync = sync;
     startDeadline();
     void go("pair");
   }
 
+  // A camera may navigate a new tab or change the hash of an open one.
+  // Never reuse a previous tab's sign-in for the applicant.
+  $effect(() => {
+    if (!scan || step === "opening" || busy) return;
+    const link = scan;
+    scan = "";
+    pair();
+    fragment = link;
+  });
+
   function remember(id: string) {
     if (step === "pair" && !accounts.includes(id)) accounts.push(id);
   }
 
-  async function paired() {
+  async function paired(message = "") {
     const view = await browser.history();
     checkIdle();
     if (step !== "pair") return;
     history = view;
     await go("active");
+    if (!isLocked()) result = message;
   }
 
   function transfer(action: "sync" | "history") {
@@ -321,7 +342,7 @@
     {:else if step === "check"}Check your saved copy
     {:else if step === "finish"}{resuming ? "Continue setup at home" : "Both parts checked locally"}
     {:else if step === "locked"}Browser locked
-    {:else if step === "pair"}{forSync ? "Sync at home" : "Pair a phone"}
+    {:else if step === "pair"}{fragment ? "Pair this phone" : forSync ? "Sync at home" : "Pair a phone"}
     {:else if history?.access === "limited"}Short breaks
     {:else}{history?.entries.length ? "Short breaks" : "Your first browser is ready"}{/if}
   </h1>
@@ -338,13 +359,17 @@
         <button class="secondary" disabled={busy} onclick={() => browser.lock()}>Back to local unlock</button>
       {/if}
     </div>
+  {:else if step === "pair" && fragment}
+    {#key browser}
+      <QrPairing {browser} {fragment} {checkIdle} {remember} finish={paired} />
+    {/key}
   {:else if step === "pair"}
     <PhonePairing {browser} {selected} {forSync} {checkIdle} {remember} finish={paired} />
   {:else if step === "document"}
     <p>Keep this file somewhere safe outside this browser. Anyone with the file has both secrets.</p>
     <dl>
-      <dt>Account code</dt><dd>Reset your password. This does not open your history.</dd>
-      <dt>Content key</dt><dd>Restore your encrypted content. This cannot reset your password.</dd>
+      <dt>Account code</dt><dd>Reset your account password. This does not open your history.</dd>
+      <dt>Content key</dt><dd>Restore your encrypted content. This cannot reset your account password.</dd>
     </dl>
     <div class="actions">
       <button id="download" disabled={busy} onclick={download}>Download document</button>
@@ -399,7 +424,7 @@
     {/if}
   {:else if step === "locked"}
     {#if accounts.length}
-      <p>Use your local passphrase, even when the home server is offline.</p>
+      <p>Use your local password, even when the home server is offline.</p>
       <label for="account">Local account</label>
       <select id="account" bind:value={account} disabled={busy} onchange={() => { passphrase = failure = ""; }}>
         {#if accounts.length > 1}<option value="">Choose an account</option>{/if}
@@ -407,7 +432,7 @@
           <option value={id}>{accountLabel(id)}</option>
         {/each}
       </select>
-      <label for="passphrase">Local passphrase</label>
+      <label for="passphrase">Local password</label>
       <input id="passphrase" type="password" autocomplete="off" disabled={busy} bind:value={passphrase}
         onkeydown={event => { if (event.key === "Enter") void unlock(); }} />
       <button id="unlock" disabled={busy || !account || !passphrase} onclick={unlock}>Unlock locally</button>
@@ -421,9 +446,12 @@
     </div>
   {/if}
   {#if step === "check" || step === "finish"}
-    <label for="passphrase">{step === "check" ? "Choose a local passphrase" : "Local passphrase"}</label>
-    <input id="passphrase" type="password" autocomplete="off" disabled={busy} bind:value={passphrase} />
-    <small>Use 15 to 1024 characters, different from your account password. This stays on this device.</small>
+    <label for="passphrase">Local password</label>
+    <input id="passphrase" type="password" autocomplete="off" disabled={busy} bind:value={passphrase}
+      aria-describedby="local-password-hint" />
+    <small id="local-password-hint">{step === "check"
+      ? "Choose 15 to 1024 characters to unlock Mood Observer in this browser. Use a different password for your account."
+      : "Enter the local password you chose when checking the saved copy in this browser."}</small>
     <div class="actions">
       {#if step === "check"}
         <button id="verify" disabled={busy} onclick={verify}>Check both parts</button>
@@ -437,7 +465,7 @@
   {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
   <footer>
     <div>
-      <strong id="access">{!history ? "History locked" : history.access === "limited"
+      <strong id="access">{step === "pair" && forSync ? "History hidden" : !history ? "History locked" : history.access === "limited"
         ? "Limited from " + history.firstDay : "Full history"}</strong>
       {#if history}
         <div id="count">{history.pending} pending sync</div>

@@ -317,7 +317,7 @@ async function storeDevice(origin: string, device: Setup,
 async function prepareDevice(origin: string, device: Setup, approvalKey: string, passphrase: string,
     argon: Argon2id): Promise<Row> {
   if (passphrase.length < 15 || passphrase.length > 1024 || /[\ud800-\udfff]/u.test(passphrase))
-    throw Error("Choose a long local passphrase");
+    throw Error("Choose a local password of 15 to 1024 characters.");
   const root = device.identity.enrollment.root;
   const scope = [origin, ...root.slice(3, 7), device.status === "applicant" ? device.identity.request[8] : root[7]];
   const salt = hex(random(16)), approvalSalt = hex(random(16));
@@ -775,8 +775,10 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           if (value === undefined) return;
           return JSON.parse(new TextDecoder().decode(await open(key, scope, "membership", value)));
         }
-        async function pin(tip: string | undefined, ledger: Ledger) {
-          const resolved = ledger.covered.length > (device.ledger?.covered.length ?? 0);
+        async function pin(tip: string | undefined, ledger: Ledger, initialGrant = false) {
+          // A resolution predating the first verified phone grant is part of
+          // its baseline. Later resolutions still invalidate pending offers.
+          const resolved = !initialGrant && ledger.covered.length > (device.ledger?.covered.length ?? 0);
           const removed = device.status === "active" && device.pairing && ledger.revoked.includes(device.pairing.request[8]);
           if (!removed && !resolved && !review(ledger).restricted) return persist({ tip, ledger });
           const pairing = invalidate([...ledger.revoked, ...ledger.suspended]);
@@ -832,7 +834,8 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
           available();
         }
         const { invalidate, receiveAll, receipt, authored, ...controller } = pairing(identity, session, hpke, available,
-          approvalKey, device.pairing, savePair, sync, guard, boundary, () => transfer.calendar());
+          approvalKey, device.pairing, savePair, sync, guard, boundary, () => transfer.calendar(),
+          membership.acceptPairing);
         const transfer = transfers({ session, hpke, identity, device, writer, current: available, guard, sync,
           checkpoint, receipt, authored });
         async function archive(secret: string) {
@@ -971,9 +974,9 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
               actor: authorized().enrollment, root: identity.enrollment.root, unlock: () => approvalKey(secret),
             });
           },
-          async renew(secret: string) {
+          async renew(secret: string, scan?: string) {
             if (latest.conflict || await interrupted()) throw Error("Resolve device changes first");
-            await controller.canReplace();
+            await controller.canReplace(scan);
             await approvalKey(secret);
             await storeApplicant(origin, identity.enrollment, secret, argon, current, latest, device.tip,
               device.ledger, device.importFrom);

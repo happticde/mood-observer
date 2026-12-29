@@ -23,6 +23,7 @@ async function unchanged(ui, expected) {
 
 async function locked(ui) {
   await ui.expect("access", "History locked");
+  await ui.accessible("textbox", "Local password");
   assert.ok(await ui.evaluate(`!document.querySelector("#count, #entries, #save") &&
     !document.getElementById("passphrase").value && !document.getElementById("save-result").innerText`),
     "Locked browser still shows private state or recording controls");
@@ -42,7 +43,7 @@ async function unlock(ui, user, passphrase = user.passphrase) {
 
 async function rejected(ui, user, passphrase, expected) {
   await unlock(ui, user, passphrase);
-  await ui.expect("setup-error", "Unlock failed");
+  await ui.expect("setup-error", "Unlock failed. Check the account and local password.");
   await ui.accessible("alert");
   await locked(ui);
   await unchanged(ui, expected);

@@ -161,7 +161,7 @@ export async function revokeWithRecovery(session: Session, account: string, targ
 
 export function revocations(identity: ActiveIdentity | Applicant, session: Session,
     approval: (secret: string) => Promise<CryptoKey>, guard: () => Promise<void>,
-    pinned: () => string | undefined, pin: (tip: string | undefined, ledger: Ledger) => Promise<void>,
+    pinned: () => string | undefined, pin: (tip: string | undefined, ledger: Ledger, initialGrant?: boolean) => Promise<void>,
     recoveryTip?: string, initial?: Ledger,
     interrupted: () => Promise<Ledger | undefined> = async () => undefined) {
   const { enrollment } = identity;
@@ -170,9 +170,9 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
   let ledger = initial;
   const restricted = () => review(ledger).restricted;
 
-  async function remember(next: Ledger, tip = pinned()) {
+  async function remember(next: Ledger, tip = pinned(), initialGrant = false) {
     if (ledger?.seen.length === next.seen.length && pinned() === tip) return;
-    if (next.seen.length > 1 || tip !== pinned()) await pin(tip, next);
+    if (next.seen.length > 1 || tip !== pinned()) await pin(tip, next, initialGrant);
     ledger = next;
   }
 
@@ -182,7 +182,7 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
     if (checkpoint) await remember(checkpoint);
   }
 
-  async function accept(state: Verified) {
+  async function accept(state: Verified, initialGrant = false) {
     const next = await merge(ledger, state, root);
     const previous = pinned();
     const consistent = next.tips.length === 1 && next.tips[0] === state.tip;
@@ -192,11 +192,11 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
       (consistent && !!ledger?.seen.includes(tip));
     const valid = known(previous) && known(recoveryTip);
     if (!restricted() || !consistent || valid)
-      await remember(next, consistent && state.changes.length && valid ? state.tip : previous);
+      await remember(next, consistent && state.changes.length && valid ? state.tip : previous, initialGrant);
     requireProof((consistent && valid) || (!consistent && restricted()));
   }
 
-  function apply(data: unknown) {
+  function apply(data: unknown, grant?: { request: string[]; approval: string[] }) {
     return serialize(session.origin, account, async () => {
       await restore();
       // Retain a verified prefix even if the last row is malformed.
@@ -208,7 +208,9 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
         if (verified) await accept(await verifyChanges(root, { grants, changes: changes.slice(0, verified) }));
         throw error;
       }
-      await accept(state);
+      if (grant) requireProof(state.grants.some(rows => rows.length === 2 &&
+        same(rows[0], grant.request) && same(rows[1], grant.approval)));
+      await accept(state, !!grant && !ledger && !pinned() && !recoveryTip);
       await guard();
       return verifyConfirmations(state);
     });
@@ -236,7 +238,10 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
   }
 
   async function syncState(fields?: string[], request?: string[]) {
-    const state = await confirm(await read());
+    return permittedState(await confirm(await read()), fields, request);
+  }
+
+  async function permittedState(state: Verified, fields?: string[], request?: string[]) {
     permitted();
     const target = fields?.[8];
     const excluded = [...state.exclusions.revoked, ...state.exclusions.suspended];
@@ -257,6 +262,13 @@ export function revocations(identity: ActiveIdentity | Applicant, session: Sessi
   }
 
   return {
+    // A new phone can check the signed membership delivered with its grant.
+    // Confirmation is an authenticated operation on the next normal sync.
+    async acceptPairing(data: unknown, request: string[], approval: string[]) {
+      const state = await permittedState(await apply(data, { request, approval }), request, request);
+      requireProof(![...state.exclusions.revoked, ...state.exclusions.suspended].includes(root[7]));
+      return state.tips;
+    },
     review: async () => display(await confirm(await read())),
     conflict: () => serialize(session.origin, account, async () => {
       await restore();

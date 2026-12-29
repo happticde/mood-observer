@@ -121,7 +121,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     async register(username: string, password: string, code: string, passphrase: string) {
       lockTabs();
       const start = epoch;
-      if (password === passphrase) throw Error("Choose a separate passphrase");
+      if (password === passphrase) throw Error("Choose an account password different from your local password.");
       const { instanceId, accountId } = await session.scope(code);
       const vault = await unlockVault(origin, accountId, passphrase, argon);
       current(start, accountId);
@@ -140,6 +140,19 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       current(start, accountId);
       active = activated.connect(session, hpke, () => current(start, accountId));
     },
+    // A scan authenticates the desktop's root independently of the relay.
+    // It can only create an unapproved applicant, never replace a local vault.
+    async joinScanned(invitation: Enrollment, fingerprint: string, passphrase: string) {
+      lockTabs();
+      const start = epoch;
+      const enrollment = structuredClone(invitation);
+      const accountId = enrollment.root[4];
+      const check = () => current(start, accountId);
+      if (await hash(enrollment.root) !== fingerprint || await hasVault(origin, accountId))
+        throw Error("Check the scanned invitation and local account");
+      check();
+      await storeApplicant(origin, enrollment, passphrase, argon, check);
+    },
     async join(invitation: Enrollment, passphrase: string, options?: {
       archivePrevious: boolean; previousPassphrase?: string;
     }) {
@@ -156,7 +169,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
           options.previousPassphrase);
       await storeApplicant(origin, enrollment, passphrase, argon, check);
     },
-    async unlock(accountId: string, passphrase: string, invitation?: Enrollment) {
+    async unlock(accountId: string, passphrase: string, invitation?: Enrollment, scan?: string) {
       lockTabs();
       const start = epoch;
       const check = () => current(start, accountId);
@@ -177,10 +190,11 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
         if (!progress.applicant || progress.instance !== invitation.root[3] ||
             accountId !== invitation.root[4] || progress.rootDigest !== digest)
           throw Error("Wrong invitation");
-        await session.checkInvitation(accountId, digest);
+        if (!scan) await session.checkInvitation(accountId, digest);
+        else if (progress.active) throw Error("Already enrolled");
         check();
-        if (!progress.active && Date.now() >= progress.expires) {
-          await candidate.renew(passphrase);
+        if (!progress.active && (scan || Date.now() >= progress.expires)) {
+          await candidate.renew(passphrase, scan);
           candidate = await open();
         }
       }

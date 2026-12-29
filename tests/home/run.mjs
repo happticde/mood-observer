@@ -50,7 +50,8 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => p
 async function start(name, origin) {
   const id = identity(name);
   container = docker("run", "--rm", "-d", "--init", "--ulimit", "core=0", "--pull=never", "--network=container:" + database,
-    "--volumes-from", builder + ":ro", "-w", "/out", sdk, "dotnet", "Home.dll", origin, id, ...(manual ? [] : [name]));
+    "--volumes-from", builder + ":ro", "-w", "/out", sdk, "dotnet", "Home.dll", origin, id,
+    ...(origin.startsWith("https:") ? [name] : []));
   await ready(service, origin, id);
 }
 
@@ -59,7 +60,7 @@ const tls = manual ? null : certificate();
 const site = manual ? createServer() : secureServer(tls);
 let probes = 0;
 const gateway = manual ? null : secureServer(tls);
-const paths = ["/registration-scope", "/register", "/login", "/session", "/enrollment", "/comparison",
+const paths = ["/registration-scope", "/register", "/login", "/session", "/enrollment", "/comparison", "/qr",
   "/pairing-root", "/pairing", "/revision-challenge", "/revocations", "/relay", "/sync", "/revisions", "/devices"];
 
 function observe(origin, api) {
@@ -137,6 +138,13 @@ try {
   site.on("request", publisher(api, instance));
   const origin = await listen(site);
   const audit = manual ? null : observe(origin, api);
+  if (!manual) {
+    // The connection-only rehearsal must never expose pairing or enrollment.
+    const probeOrigin = origin.replace("https:", "http:");
+    await start("first", probeOrigin);
+    await boundaries(service, probeOrigin);
+    shutdown();
+  }
   await start("first", origin);
   await boundaries(service, origin);
   const fixture = {

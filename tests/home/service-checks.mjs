@@ -33,10 +33,13 @@ export async function boundaries(service, origin) {
     [400, { ...post, Cookie: "synthetic=1" }, "/enrollment", "POST"],
     [404, post, "/logout", "POST"], [404, post, "/device-access", "POST"], [404, post, "/reset-code", "POST"],
     ...protectedPosts.map(path => [enrollment ? 401 : 404, post, path, "POST"]),
-    [404, { Origin: origin }, "/comparison"],
-    [403, { ...post, Origin: "https://other.invalid" }, "/comparison", "POST"],
-    [400, post, "/comparison?code=00000000", "POST"],
-    [400, { ...post, "X-Account-Id": "synthetic" }, "/comparison", "POST"],
+    [enrollment ? 400 : 404, post, "/qr", "POST"],
+    ...["/comparison", "/qr"].flatMap(path => [
+      [404, { Origin: origin }, path],
+      [403, { ...post, Origin: "https://other.invalid" }, path, "POST"],
+      [400, post, path + "?code=00000000", "POST"],
+      [400, { ...post, "X-Account-Id": "synthetic" }, path, "POST"],
+    ]),
   ]) {
     const body = method === "POST" ? "{}" : undefined;
     const reply = await fetch(service + path, { method, headers, body, redirect: "error" });

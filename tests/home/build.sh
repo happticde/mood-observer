@@ -8,11 +8,12 @@ COPYFILE_DISABLE=1 tar -cf - \
     client/revision.ts client/revocation.ts client/session.ts client/storage.ts client/sync.ts \
     client/transfer.ts client/vault.ts client/writer.ts \
     client/home/argon.d.cts client/home/hpke.d.mts client/home/providers.ts \
-    client/home/first-browser.ts client/home/phone.ts client/home/probe.ts client/home/home.css \
+    client/home/first-browser.ts client/home/phone.ts client/home/qr.ts client/home/probe.ts client/home/home.css \
     client/home/package.json client/home/package-lock.json client/home/tsconfig.json \
     client/home/vite.config.js client/home/src/app.html client/home/src/routes/+page.ts \
     client/home/src/routes/+page.svelte client/home/src/routes/FirstBrowser.svelte \
     client/home/src/routes/LocalHistory.svelte client/home/src/routes/PhonePairing.svelte \
+    client/home/src/routes/QrPairing.svelte client/home/qr-license.txt \
     tests/devices/argon.mjs tests/interop/web/hpke.mjs |
     docker run --rm -i --pull=never -w /build node:24-alpine sh -ec '
         tar -xf -
@@ -33,5 +34,6 @@ COPYFILE_DISABLE=1 tar -cf - \
         # Minification can strip comments. Keep the checked license with the offline copy.
         echo "<!-- hash-wasm 4.13.0"
         cat ../../package/LICENSE
+        cat qr-license.txt
         echo "-->"
     '

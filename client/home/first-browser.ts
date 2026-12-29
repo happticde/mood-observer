@@ -5,6 +5,7 @@ import { hasVault, type Argon2id } from "../vault.js";
 import type { Hpke } from "../revision.js";
 import type { Instance } from "./probe.js";
 import { invitation, phonePairing, settings } from "./phone.js";
+import { desktopInvite, readScan, scannedApplicant } from "./qr.js";
 
 type Preparation = Awaited<ReturnType<ReturnType<typeof createEnrollment>["prepare"]>>;
 
@@ -25,9 +26,9 @@ export function recoveryFile(document: Preparation["document"]) {
     value.match(/.{8}/g)!.map((part, index) => [index + 1, part]));
   return new Blob([JSON.stringify({
     warning: "Keep both parts private. During setup enter only the two numbered groups requested.",
-    accountPurpose: "Reset your password. This cannot unlock encrypted content.",
+    accountPurpose: "Reset your account password. This cannot unlock encrypted content.",
     accountGroups: groups(document.accountCode),
-    contentPurpose: "Restore encrypted content. This cannot reset your password.",
+    contentPurpose: "Restore encrypted content. This cannot reset your account password.",
     contentGroups: groups(document.contentKey),
     ...document,
   }, null, 2)], { type: "application/json" });
@@ -135,8 +136,45 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
   return {
     close: () => connection.device.close(),
     lock: () => connection.device.lock(),
-    async connectPhone(username: string, password: string, passphrase: string, selected: string, code: string,
-        forSync: boolean) {
+    async invitePhone() {
+      await atHome();
+      if (!target || !pairing) throw Error("Sign in first");
+      return desktopInvite(connection.session, connection.device.pairing(target), target);
+    },
+    async scan(fragment: string) {
+      await atHome();
+      const { session, device } = connection;
+      const scan = await readScan(session, home.instance, fragment);
+      const account = scan.invitation.root[4];
+      match(account);
+      async function join(passphrase: string) {
+        await atHome();
+        const existing = await hasVault(home.origin, account);
+        if (!existing) await change(() => device.joinScanned(scan.invitation, scan.fingerprint, passphrase));
+        await change(() => device.unlock(account, passphrase, existing ? scan.invitation : undefined, scan.code));
+        const progress = device.pairing(account).progress();
+        if (!progress.applicant || progress.rootDigest !== scan.fingerprint || progress.active)
+          throw Error("Already enrolled or different history");
+        check();
+        target = account;
+        return scannedApplicant(session, device.pairing(account), scan.code, account);
+      }
+      return { join, cancel: scan.cancel };
+    },
+    async signInForSync(account: string, username: string, password: string) {
+      check();
+      if (!target || account !== target || !username || !password) throw Error("Check the unlocked account");
+      const { session, device } = connection;
+      const progress = device.pairing(account).progress();
+      if (!progress.active || progress.instance !== home.instance || !progress.rootDigest)
+        throw Error("Expected an active pairing");
+      pairing = undefined;
+      await atHome();
+      await session.signInForSync(account, progress.rootDigest, username, password);
+      check();
+      pairing = phonePairing(session, device, account);
+    },
+    async connectPhone(username: string, password: string, passphrase: string, selected: string, code: string) {
       if (!username || !password || !passphrase || password === passphrase || (!selected && !code))
         throw Error("Separate credentials required");
       await atHome();
@@ -152,7 +190,6 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
         await change(() => device.unlock(account, passphrase, existing ? invite : undefined));
         const progress = device.pairing(account).progress();
         if (progress.instance !== home.instance || (code && !progress.applicant)) throw Error("Unexpected device");
-        if (forSync && !progress.active) throw Error("Pairing incomplete");
         // A local grant can still be read offline after the account starts
         // a new history. Never present it as connected to that history.
         if (!invite && progress.rootDigest) await session.checkInvitation(account, progress.rootDigest);

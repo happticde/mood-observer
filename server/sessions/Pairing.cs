@@ -121,8 +121,8 @@ internal static class Pairing
             row.GetBoolean(5), row.GetBoolean(6), row.GetBoolean(7));
     }
 
-    private static async Task<bool> Begin(DbConnection connection, Guid account, string[] fields,
-        CancellationToken cancellation)
+    internal static async Task<bool> Begin(DbConnection connection, Guid account, string[] fields,
+        CancellationToken cancellation, DateTime? deadline = null)
     {
         // A returning device must enroll again with a fresh identity, even
         // if the previous account-scoped grant is absent from this history.
@@ -150,12 +150,13 @@ internal static class Pairing
         await using var insert = connection.CreateCommand();
         insert.CommandText = """
             INSERT INTO mood.pairings (account_id, request, expires_at, device_id)
-            SELECT $1, $2, $3, $4 WHERE $3 > clock_timestamp() AND $3 <= clock_timestamp() + interval '15 minutes'
+            SELECT $1, $2, least($3, $5), $4
+            WHERE least($3, $5) > clock_timestamp() AND $3 <= clock_timestamp() + interval '15 minutes'
             ON CONFLICT (account_id) WHERE configuration IS NULL AND NOT abandoned DO UPDATE
                 SET request = excluded.request, expires_at = excluded.expires_at, device_id = excluded.device_id
             WHERE mood.pairings.approval IS NULL AND mood.pairings.expires_at <= clock_timestamp()
             """;
-        Session.Bind(insert, account, PairingProof.Encode(fields), expiry, fields[8]);
+        Session.Bind(insert, account, PairingProof.Encode(fields), expiry, fields[8], deadline ?? expiry);
         return await insert.ExecuteNonQueryAsync(cancellation) == 1;
     }
 

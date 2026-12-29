@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { storage, until } from "./controls.mjs";
-import { approvePhone, enroll, screen } from "./phone-pairing.mjs";
+import { enroll, screen } from "./phone-pairing.mjs";
 
 const random = () => randomBytes(24).toString("hex");
 const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" });
@@ -23,19 +23,39 @@ export async function checkNetwork(ui, online) {
   assert.equal(reachable, online, "Unexpected publisher reachability while the home service is unavailable");
 }
 
-async function unlock(ui, user) {
+async function selectAccount(ui, user) {
   await ui.wait("unlock");
   await ui.denied();
   await ui.evaluate(`{ const selector = document.getElementById("account");
     selector.value = ${JSON.stringify(user.account)};
     selector.dispatchEvent(new Event("change", { bubbles: true })); void 0 }`);
+}
+
+async function unlock(ui, user) {
+  await selectAccount(ui, user);
   await ui.fill("passphrase", user.passphrase);
   await ui.enter("unlock");
   await ui.wait("count");
 }
 
+// A paired, unlocked browser should need only the account credentials.
+async function signIn(ui, user, action = "pair-local") {
+  if (action) await ui.enter(action);
+  await ui.wait("pair-name");
+  assert.ok(await ui.evaluate(`document.querySelectorAll("input").length === 2 &&
+    document.querySelectorAll('input[type="password"]').length === 1 &&
+    document.querySelector('#pair-password[type="password"]')?.checkVisibility() &&
+    !document.querySelector("#pair-secret, #passphrase, #qr-secret, #entries, #sync")`),
+    "Sync sign-in must not prompt for the local password again");
+  await ui.accessible("textbox", "Account username");
+  await ui.accessible("textbox", "Account password");
+  await ui.fill("pair-name", user.username);
+  await ui.fill("pair-password", user.password);
+  await ui.enter("pair-login");
+}
+
 async function rows(ui, account) {
-  const data = await ui.evaluate(`(${storage})()`);
+  const data = await ui.evaluate(`(${storage})(true)`);
   const own = entry => entry.key[2] === account;
   return { records: data.records.filter(own), attempts: data.attempts.filter(own),
     vaults: data.vaults.filter(entry => entry.key[1] === account) };
@@ -84,6 +104,254 @@ async function syncTwice(ui, user, saved) {
   }
 }
 
+// A rejected request must return no enrollment or account data. Check
+// the response inside the disposable phone and return only status and size.
+async function rejectQr(ui, kind, code, status, digest) {
+  const body = { kind, code };
+  if (kind === "scan") Object.assign(body, { phone: randomBytes(32).toString("hex"), fields: [digest] });
+  if (kind === "open") {
+    // Meet the message shape so this checks the sign-in requirement.
+    body.fields = ["mood-observer", "1", "first-full", ...Array(15).fill("synthetic")];
+    body.proof = "0".repeat(128);
+  }
+  const outcome = await ui.evaluate(`fetch(document.documentElement.dataset.service + "/qr", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(${JSON.stringify(body)}), credentials: "omit", cache: "no-store",
+    redirect: "error", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(5000)
+  }).then(async reply => [reply.status, (await reply.text()).length])`);
+  assert.deepEqual(outcome, [status, 0], "Expected rejection of QR " + kind);
+}
+
+async function invitePhone(left, user, root, audit) {
+  await left.login(user, "pair-local");
+  await left.wait("show-qr");
+  assert.ok(!await left.visible("invite-code"), "Manual invitation should be optional");
+  await left.enter("show-qr");
+  await left.wait("pair-qr");
+  await left.wait("pair-link");
+  const link = await left.evaluate('document.querySelector("a#pair-link")?.href');
+  assert.ok(link?.startsWith(root) && /^#pair=[a-f0-9]{64}\.[a-f0-9]{64}$/.test(link.slice(root.length)),
+    "Missing local scan link");
+  const code = link.slice(root.length + "#pair=".length).split(".")[0];
+  audit?.local(link);
+  audit?.remember(code);
+  return { link, code, digest: link.split(".").at(-1) };
+}
+
+// Follow the same-origin scan link in the phone browser. No camera or
+// external scanner is involved. Keep the invitation out of diagnostics.
+async function pairByScan(left, right, user, passphrase, audit, newDocument,
+    cancel = newDocument ? "desktop" : "interrupted") {
+  const day = berlin.format(Date.now());
+  const root = await right.evaluate("location.origin + '/'");
+  const snapshot = () => right.evaluate(`(${storage})(true).then(JSON.stringify)`);
+  const before = await snapshot();
+  let cancelled;
+  if (audit && newDocument) {
+    cancelled = await invitePhone(left, user, root, audit);
+    await left.enter("cancel-qr");
+    await selectAccount(left, user);
+    await rejectQr(right, "scan", cancelled.code, 400, cancelled.digest);
+  }
+  const { link, code, digest } = await invitePhone(left, user, root, audit);
+  assert.ok(cancelled?.code !== code, "Cancelled QR invitation reused");
+  const logins = audit?.logins();
+  if (audit) {
+    await right.page("Emulation.setDeviceMetricsOverride",
+      { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
+    await rejectQr(right, "poll", code, 401);
+    await rejectQr(right, "open", code, 401);
+    await rejectQr(right, "unknown", code, 400);
+  }
+  async function navigate(url) {
+    const navigation = await right.page("Page.navigate", { url });
+    assert.ok(!navigation.errorText, "Scan navigation failed");
+  }
+  if (!newDocument || audit) {
+    // A valid invitation paired with a different root must not create a vault.
+    const wrongRoot = link.slice(0, -1) + (link.endsWith("0") ? "1" : "0");
+    await navigate(newDocument ? wrongRoot : root + "#pair=invalid");
+    await right.wait("pair-error");
+    await right.accessible("alert");
+    await right.denied();
+    assert.ok(!await right.visible("qr-secret") && await right.evaluate("!location.hash"));
+    assert.ok(before === await snapshot(), "Invalid scan changed existing accounts or pending edits");
+    if (audit) assert.equal(audit.approvals(user.account), 0);
+  }
+  // Exercise both an initial page load and a scan in an already open app.
+  if (newDocument) {
+    await navigate("about:blank");
+    await until(() => right.evaluate('location.href === "about:blank"'), "Could not leave the app");
+  }
+  await navigate(link);
+  await right.wait("qr-secret");
+  await right.accessible("textbox", "Local password");
+  await left.wait("qr-scanned");
+  if (audit) await rejectQr(right, "scan", code, 400, digest);
+  assert.ok(await right.evaluate(`location.href === location.origin + "/" &&
+    document.querySelectorAll("input, textarea, select").length === 1 &&
+    document.querySelector('input#qr-secret[type="password"]')?.checkVisibility() &&
+    document.documentElement.scrollWidth <= innerWidth`), "Expected one local password and a clean address");
+  await right.denied();
+  await observe(right);
+  if (audit && cancel === "interrupted") {
+    // The phone can cancel while the desktop is unsure whether its offer arrived.
+    await left.evaluate(`window.fetch = (send => async (url, options) => {
+      const reply = await send(url, options);
+      if (reply.ok && url.endsWith("/qr") && JSON.parse(options.body).kind === "offer") {
+        window.fetch = send;
+        throw Error("Lost offer reply");
+      }
+      return reply;
+    })(fetch); void 0`);
+  }
+  await right.fill("qr-secret", passphrase);
+  await right.enter("qr-join");
+  const label = await right.text("qr-label");
+  if (audit && cancel === "interrupted") {
+    await left.wait("retry-qr");
+    await right.enter("cancel-qr");
+    await right.wait("unlock");
+    await left.enter("retry-qr");
+    await left.expect("pair-error", "Pairing stopped on the phone");
+    await left.enter("stop-qr");
+    await selectAccount(left, user);
+    await right.denied();
+    assert.equal(audit.approvals(user.account), 0);
+    return pairByScan(left, right, user, passphrase, audit, false, "phone");
+  }
+  assert.ok(label.trim() && label === await left.text("qr-label"), "Expected matching phone and desktop labels");
+  const exposure = await left.text("exposure");
+  assert.ok(exposure.includes(day) && exposure.includes("settings"), "Missing scope of phone access");
+  await left.accessible("textbox", "Local password for Mood Observer on this desktop");
+  if (audit) {
+    const pending = await snapshot();
+    await rejectQr(right, "scan", code, 400, digest);
+    assert.ok(pending === await snapshot(), "A second scan changed the phone awaiting approval");
+    if (cancel) {
+      if (cancel === "desktop") {
+        // A prepared approval that never reached the service must not
+        // block a confirmed decline or the next scan on these profiles.
+        await left.evaluate(`window.fetch = (send => (url, options) => {
+          if (url.endsWith("/pairing") && JSON.parse(options.body).fields[2] === "pair-approve") {
+            window.fetch = send;
+            return Promise.reject(Error("Interrupted before approval"));
+          }
+          return send(url, options);
+        })(fetch); document.getElementById("qr-match").click()`);
+        await left.fill("approve-secret", user.passphrase);
+        await left.enter("approve");
+        await left.wait("pair-error");
+        await right.denied();
+        await left.enter("cancel-qr");
+        await right.wait("pair-error");
+      } else if (cancel === "phone") {
+        await right.enter("cancel-qr");
+        await left.expect("pair-error", "Pairing stopped on the phone");
+        await left.enter("stop-qr");
+      } else {
+        // The issuing tab lost its session before learning that this
+        // request was retired. Its original local deadline is still ahead.
+        await left.page("Page.reload");
+        await left.wait("unlock");
+        await right.enter("cancel-qr");
+        await right.wait("unlock");
+      }
+      await selectAccount(left, user);
+      await right.denied();
+      assert.equal(audit.approvals(user.account), 0);
+      return pairByScan(left, right, user, passphrase, audit, false, cancel === "phone" ? "closed" : null);
+    }
+  }
+  await right.denied();
+  assert.ok(!await right.visible("qr-secret") && await right.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+  await left.fill("approve-secret", passphrase);
+  await left.wait("qr-match");
+  await left.wait("approve");
+  assert.ok(await left.evaluate(`document.querySelector('#qr-match[type="checkbox"]')?.checked === false &&
+    document.getElementById("approve").disabled`), "Approval requires an explicit comparison");
+  await left.evaluate('document.getElementById("qr-match").focus()');
+  for (const type of ["keyDown", "keyUp"])
+    await left.page("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " });
+  await left.enter("approve");
+  await left.expect("pair-error", "Approval unconfirmed. Check the local password for Mood Observer on this desktop.");
+  await left.accessible("alert");
+  await right.denied();
+  if (audit) assert.equal(audit.approvals(user.account), 0, "Incorrect password approved a phone");
+  assert.ok(await left.evaluate('document.getElementById("qr-match").checked'));
+  await left.fill("approve-secret", user.passphrase);
+  if (audit) await right.evaluate(`window.fetch = (send => async (url, options) => {
+    const reply = await send(url, options);
+    if (reply.ok && url.endsWith("/qr") && JSON.parse(options.body).kind === "finish") {
+      window.fetch = send;
+      throw Error("Lost activation reply");
+    }
+    return reply;
+  })(fetch); void 0`);
+  await left.enter("approve");
+  const resume = !!audit?.expireApprovedPairing;
+  if (audit) {
+    await right.wait("retry-qr");
+    await right.denied();
+    assert.equal(audit.approvals(user.account), 1);
+    if (resume) {
+      // The QR deadline can precede the signed phone request's expiry.
+      // Lose the in-memory scan after approval and resume from the vault.
+      assert.equal(audit.logins(), logins, "Phone logged in during QR pairing");
+      audit.expireApprovedPairing(user.account);
+      await right.page("Page.reload");
+      await selectAccount(right, user);
+      await observe(right);
+      await right.login({ ...user, passphrase }, "pair-local");
+      await until(async () => await right.visible("configure") || await right.visible("pair-error"),
+        "Missing authenticated resumption");
+      assert.ok(await right.visible("configure"), "Expired QR blocked an already approved phone");
+      await right.denied();
+      await right.enter("configure");
+    } else {
+      // The response must include this approval in the membership evidence.
+      // Keep the signed approval and configuration themselves intact.
+      await right.evaluate(`window.fetch = (send => async (url, options) => {
+        const reply = await send(url, options);
+        if (reply.ok && url.endsWith("/qr") && JSON.parse(options.body).kind === "finish") {
+          window.fetch = send;
+          const body = await reply.json();
+          window.removedGrant = body.value.state.grants.length === 1;
+          body.value.state.grants = [];
+          return Response.json(body);
+        }
+        return reply;
+      })(fetch); void 0`);
+      await right.enter("retry-qr");
+      await until(() => right.evaluate('window.removedGrant && !!document.querySelector("#retry-qr")'),
+        "Missing membership evidence did not block activation");
+      await right.denied();
+      await right.enter("retry-qr");
+    }
+  }
+  await right.expect("access", "Limited from " + day);
+  if (!resume) await right.expect("save-result", "Phone paired");
+  await left.expect("save-result", "Phone approved");
+  await right.expect("count", "0 pending");
+  await right.wait("history-gap");
+  const configuration = await right.text("configuration");
+  assert.ok(configuration.includes("Short break") && configuration.includes("Europe/Berlin"));
+  await right.wait("save");
+  assert.ok(!await right.visible("entries"));
+  if (resume) await right.wait("sync");
+  else {
+    await right.expect("pair-local", "Sign in to sync");
+    assert.ok(!await right.visible("sync"));
+  }
+  assert.deepEqual(await right.evaluate("results.logins"), resume ? [200] : [], "Unexpected phone sign-in");
+  if (audit) {
+    assert.equal(audit.approvals(user.account), 1, "Expected exactly one approval");
+    assert.equal(audit.logins(), logins + Number(resume), "Unexpected account login after issuing the scan link");
+  }
+  console.log(resume ? "QR approval resumed after expiry with one explicit phone sign-in." :
+    "QR link pairing passed. One local password, desktop approval and limited access without phone login.");
+}
+
 export async function homeSync({ desktop, phone, quit, invitation, expire, committed, audit }, offline) {
   async function account(name) {
     return { username: name + (offline ? "Away" : "Online"), code: await invitation(),
@@ -107,7 +375,23 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
     await right.enter("lock");
     await enroll(left, user, audit);
     applicant.account = user.account;
-    await approvePhone(left, right, user, applicant, berlin.format(Date.now()));
+    if (audit && offline) {
+      const root = await right.evaluate("location.origin + '/'");
+      const invitation = await invitePhone(left, user, root, audit);
+      await expire(user.account);
+      await rejectQr(right, "scan", invitation.code, 401, invitation.digest);
+      await left.page("Page.reload");
+      await selectAccount(left, user);
+      await isolated(right);
+    }
+    await pairByScan(left, right, user, applicant.passphrase, audit, offline);
+    // Cover a first sign-in directly after the scan as well as deferring it
+    // until after a cold offline restart in the other network variant.
+    if (offline) {
+      await signIn(right, applicant);
+      await right.wait("sync");
+      await right.expect("count", "0 pending");
+    }
     await left.expect("count", "0 pending");
     assert.ok(!await left.visible("entries"));
     await isolated(right);
@@ -150,20 +434,23 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
     });
     await observe(ui, true, offline);
     await ui.accessible("button", "Sign in to sync");
+    await ui.enter("pair-local");
     for (const [invalid, status] of [[{ ...applicant, password: random() }, 401], [other, 200]]) {
-      await ui.login(invalid, "pair-local");
+      await signIn(ui, invalid, null);
       await ui.wait("pair-error");
       await ui.accessible("alert");
-      await ui.denied();
+      await ui.expect("access", "History hidden");
+      assert.ok(await ui.evaluate('!document.querySelector("#save, #count, #entries, #configuration, #sync")'));
+      assert.ok(await ui.evaluate(`!document.getElementById("pair-password").value &&
+        !/local password/i.test(document.getElementById("pair-error").innerText)`));
       assert.equal(await ui.evaluate("results.logins.at(-1)"), status);
       assert.equal(await committed(user.account), 0);
       assert.ok(JSON.stringify(await rows(ui, user.account)) === JSON.stringify(pending), "Rejected login changed draft");
       await isolated(ui);
-      await ui.enter("cancel-pair");
-      await unlock(ui, applicant);
-      await list(ui, saved, true);
     }
-    await ui.login(applicant, "pair-local");
+    await signIn(ui, applicant, null);
+    await ui.wait("sync");
+    await list(ui, saved, true);
     await ui.enter("sync");
     if (offline) {
       await until(() => ui.evaluate("results.uploads === 1"), "Upload did not commit");
@@ -175,7 +462,7 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
         "Check current reachability and release local unlock after interruption");
       await unlock(ui, applicant);
       await list(ui, saved, true);
-      await ui.login(applicant, "pair-local");
+      await signIn(ui, applicant);
       await ui.wait("sync");
     } else {
       await ui.expect("setup-error", "Sync unconfirmed");
@@ -199,7 +486,47 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
     await ui.expect("count", "0 pending");
     assert.ok(!await ui.visible("entries"));
     await observe(ui);
-    await ui.login(user, "pair-local");
+    await signIn(ui, user);
+    await ui.wait("sync");
+    await expire(user.account);
+    if (audit) {
+      // Even a valid login must match the history in this unlocked browser.
+      await ui.evaluate(`window.fetch = (send => (url, options) => {
+        if (url.endsWith("/pairing-root")) {
+          window.fetch = send;
+          return Promise.resolve(Response.json({ fingerprint: "0".repeat(64) }));
+        }
+        return send(url, options);
+      })(fetch); void 0`);
+      await signIn(ui, user, "reconnect");
+      await ui.wait("pair-error");
+      assert.ok(!await ui.visible("sync") && !await ui.visible("entries"));
+      await ui.enter("cancel-pair");
+      await ui.wait("unlock");
+      await ui.denied();
+
+      // The final sign-in response must not restore access after an idle lock.
+      await unlock(ui, user);
+      await ui.evaluate(`window.fetch = (send => async (url, options) => {
+        const response = await send(url, options);
+        if (url.endsWith("/pairing-root") && response.ok) {
+          window.fetch = send;
+          window.beforeIdle = Date.now;
+          Date.now = () => beforeIdle() + 301000;
+        }
+        return response;
+      })(fetch); void 0`);
+      await signIn(ui, user);
+      await ui.wait("unlock");
+      await ui.denied();
+      assert.ok(await ui.evaluate('!!window.beforeIdle && !document.querySelector("#sync, #pair-password")'));
+      await ui.evaluate("Date.now = beforeIdle; delete window.beforeIdle; void 0");
+      await unlock(ui, user);
+      await signIn(ui, user);
+      await ui.wait("sync");
+      await expire(user.account);
+    }
+    await signIn(ui, user, "reconnect");
     await ui.wait("sync");
     await syncTwice(ui, user, saved);
     assert.equal(await ui.evaluate("results.uploads"), 0);
