@@ -26,6 +26,7 @@ Quality assurance (QA) checks the owner's example. Continuous integration
 | --- | --- | --- |
 | Product validation | Try the [interactive prototype](#first-product-check) on phone and desktop. Confirm the flow and which choices remain open. | Revise the journey and repeat the affected interaction before building it. CI can proceed. |
 | Engineering validation | Review each change against its acceptance example, QA findings and [checks](#checks-before-and-after-merge). The owner decides whether to merge. | Fix the failing case, preserve a regression test and repeat the review on the corrected revision. |
+| [Integrated check after B4](#integrated-owner-check-after-b4) | Try setup, offline recording and home sync together. Explain what is pending and what reached the desktop. | Record the gap in B4. Repeat the affected path before relying on it in later work. |
 | Customer validation | As the user, repeat the same tasks on the integrated app with synthetic data. Judge whether recording, pending changes and the explanation are understandable. | Distinguish a defect from an unsuitable interaction. Revisit the test or the product decision accordingly. |
 | Operations and personal use | Review the [home rehearsal and remaining evidence](#home-operation-and-personal-use). Decide separately on operation, personal data and publication. | Keep unverified uses on hold. Continue safe rehearsals and record the missing evidence. |
 | Pilot review | After use, decide what to keep or change in the product and in the workflow. | If evidence is inconclusive, name the next example to try. Keep private details out of the report. |
@@ -99,7 +100,7 @@ the interactions affected by an open decision need to wait for it.
 | [B1 #71](https://github.com/happticde/mood-observer/issues/71) First enrollment | A2, A3, A4 | Review setup separately with the owner. Use a synthetic invitation and recovery document. Verify parts of both secrets locally. Incomplete verification blocks the first save, even offline. |
 | [B2 #72](https://github.com/happticde/mood-observer/issues/72) Offline unlock | B1 | Restart locked without the service. Only a successful local unlock reveals the encrypted records. Failed unlocks preserve both accounts' queues. |
 | [B3 #73](https://github.com/happticde/mood-observer/issues/73) Phone pairing | B2 | Pair the authorized phone. Check the configuration and history boundary. An unapproved device sees no records. |
-| [B4 #74](https://github.com/happticde/mood-observer/issues/74) Home sync | B3 | Record a preconfigured break offline. Restart, sign in at home and retry after a lost reply with the desktop closed. Its ordinary list later shows the break once. |
+| [B4 #74](https://github.com/happticde/mood-observer/issues/74) Home sync | B3 | Record a preconfigured break offline. Restart, sign in at home and retry after a lost reply with the desktop closed. Its ordinary list later shows the break once. Then run the [integrated owner check](#integrated-owner-check-after-b4). |
 | [C1 #75](https://github.com/happticde/mood-observer/issues/75) Indicators (F-001) | B4 | Change a repeatable green break's color and mode on desktop while the phone is away. Sync the new settings without changing earlier records. |
 | [C2 #76](https://github.com/happticde/mood-observer/issues/76) Capture and undo (F-002) | C1 | Time capture on both devices. Seven taps, one targeted undo and repeated sync leave six events. A daily selection toggles. A failed save shows no success. |
 | [C3 #77](https://github.com/happticde/mood-observer/issues/77) Day correction (F-002) | C2 | Keep the day assigned offline. Only a device with access to both days can [move the record](../product/user-journeys.md#record-offline-during-a-time-zone-change). |
@@ -116,6 +117,41 @@ in one flow. Check [local unlock without a server session](security-architecture
 After rejected sign-in, edits stay protected and pending until verified sync.
 Name all simulations, including any test encryption provider. Separate
 fixture runs cannot establish this journey.
+
+### Integrated owner check after B4
+
+After verifying the [B4 merge](https://github.com/happticde/mood-observer/issues/74),
+offer the owner the same integrated build on a desktop browser and an
+authorized physical Android phone. Use disposable profiles, synthetic
+accounts and an isolated service. Prepare a repeatable “Short break”
+indicator. Let the owner try the task without step-by-step coaching.
+
+1. Follow [first setup](../product/user-journeys.md#set-up-the-first-browser)
+   through activation on desktop. Stop before saving a break.
+   Pair the phone, confirm both lists are empty and close the desktop browser.
+2. Record a break on the phone away from home. Fully close the app and
+   restart offline. Confirm that it starts locked. Unlock locally and
+   identify the pending break.
+3. Sign in and sync at home with the desktop still closed. Close the
+   phone app. Reopen the desktop browser, unlock and sync. Find exactly
+   one break on the correct day in the ordinary list. Ask the owner how
+   they distinguished a local save, pending sync and confirmed delivery.
+
+Link the technical evidence for recording without a network and with
+internet but no route home. Include rejected sign-in, a lost reply and
+retries, device access and account isolation. Keep fault injection in
+the test fixture. A connection check alone cannot prove delivery.
+
+In **#74**, record the merged revision, devices, simulations and observed
+result. Ask the owner what worked, what was unclear and whether to keep
+or change the flow. Record their verdict separately from technical checks.
+If the owner requests a change, revise the journey or fix the defect with
+a regression and repeat the affected steps. If the check or verdict is
+pending, name the blocker and next action. Only dependent work waits.
+Link this record from [R1 #67](https://github.com/happticde/mood-observer/issues/67).
+The [full owner validation](#owner-validation-on-the-integrated-app)
+still covers both journeys on the release candidate, including corrections,
+the daily signal and the optional self-check.
 
 ### Acceptance and follow-up
 
@@ -135,8 +171,8 @@ evidence with the first accepted example.
 Apply *Checks by Design* to each change. QA derives a visible result and
 an unchanged state before implementation. A separate reviewer checks the
 diff against the original journey. Run the [affected checks](../agents/dev-env.md#choosing-checks)
-locally. Run repeatable checks in a read-only GitHub Actions workflow for
-pull requests to `main` and pushes to `main`. Keep personal systems outside CI.
+locally. [Match every local check to GitHub Actions](../agents/dev-env.md#matching-local-checks-to-github-actions)
+in the issue, including checks added during review. Keep CI checks read-only.
 
 | When | Evidence to require |
 | --- | --- |
@@ -146,11 +182,9 @@ pull requests to `main` and pushes to `main`. Keep personal systems outside CI.
 | Integrated interface | Automate a browser journey through restart and delivery. Assert the reader's visible list. An empty queue missed [a delivery defect](https://github.com/happticde/mood-observer/issues/45). Check accessibility automatically and verify keyboard, screen reader and color-independent use manually. |
 
 Before recommending merge, require passing applicable checks, resolved
-blocking findings and an independent review of product changes. Until an
-automated check exists, identify its local evidence and the missing
-automation explicitly. A local pass cannot replace a required hosted run.
-For the first CI change, check the pull request run before merge and the
-`main` run only afterwards. Verify the merged tree, run uncovered checks
+blocking findings and an independent review of product changes. Resolve
+automation gaps or document why a check must stay local. Keep every
+required hosted check in force. Verify the merged tree, run uncovered checks
 and test related fixes together before marking work Done. Report which
 requirements GitHub actually enforces. Keep branch settings separate.
 
@@ -241,15 +275,32 @@ entries alone prove neither. Accept an inconclusive outcome.
 
 ### Development process
 
-Start collecting evidence when the owner accepts a feature example.
-The Product agent uses existing issue, review and run records.
+For each task, the Product agent starts a short record in the issue's
+**Handoff**. Link the accepted example and **Verification**. Update the
+record when a correction or defect arises, at review and after merge.
+Use `pending` for a future event, `unknown` for missing evidence and
+`not applicable` for a measure outside the task. Record zero only when
+the evidence supports it.
+Keep the same example across tasks until the owner can try it.
 
 | Question | How to answer it |
 | --- | --- |
-| How long until a usable feature? | Compare the accepted example with the first integrated version the owner can use. Report elapsed time and the main delay. Mark missing dates unknown. |
-| Where did the owner have to intervene? | Count tasks needing an avoidable correction against tasks reviewed. Exclude planned decisions, approvals and merges. Give one example. |
-| Where did defects surface? | Group distinct defects by first detection in automation, independent review or owner use. Link a synthetic regression for each escaped defect. |
+| How long until a usable feature? | Link the dated acceptance of the example and the first integrated revision available for the owner to try. Record both dates, elapsed time and the main delay once per example. A merge alone cannot establish usability. |
+| Where did the owner have to intervene? | Record whether the task needed an avoidable owner correction and why. Count each affected task once against all reviewed tasks. Exclude planned decisions, approvals and merges. |
+| Where did defects surface? | Count each distinct defect once at first detection. Record the stage (automation, independent review, owner use or other), the finding and a link to the synthetic regression. Keep the original stage after a fix. |
 | Which artifacts helped? | Identify one document or check that changed a decision and a step to keep, simplify or drop. Explain the evidence. |
+
+For example, [B1](https://github.com/happticde/mood-observer/issues/71#issuecomment-8167823166)
+needed one owner intervention to include two local checks in
+[GitHub Actions](https://github.com/happticde/mood-observer/commit/881abab4a5dfa06d991c49453fafc65647ffbea1).
+Count one affected task. The four defects found in independent review
+stay in that category after their regression tests pass.
+
+At the [B4 check](#integrated-owner-check-after-b4), identify which
+examples the owner can now try. Keep the [A2 correction example](#decisions-to-test-before-implementation)
+pending until the owner can also undo the middle break. At [P2 #86](https://github.com/happticde/mood-observer/issues/86),
+summarize the linked records, report unknowns explicitly and evaluate
+the process separately from the [product outcomes](#product-outcomes).
 
 ### Pilot completion
 

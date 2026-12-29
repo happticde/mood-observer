@@ -66,7 +66,10 @@ and the existing [task form](.github/ISSUE_TEMPLATE/task.yml). In **Acceptance
 criteria**, connect the feature and decision to a visible outcome and what
 must stay unchanged. In **Verification**, link the revision, commands,
 results and independent findings. In **Handoff**, state the decision still
-needed, who acts next and any [pilot evidence](docs/architecture/implementation-plan-v0.2.0.md#learning-from-the-pilot).
+needed and who acts next. For each task, update the
+[process measures](docs/architecture/implementation-plan-v0.2.0.md#development-process)
+as evidence arrives, at review and after merge. Track avoidable owner
+corrections, where defects first surfaced and time to a usable feature.
 Keep one source for each result. A missing decision holds only dependent work.
 
 If the owner rejects the interaction, revise the journey and repeat the
@@ -85,8 +88,11 @@ coverage, accessibility and dependency checks proactively. For each change,
 select the [checks that cover the risk](docs/agents/dev-env.md#choosing-checks)
 before coding. Run the same versioned commands locally and in
 [continuous integration (CI)](https://docs.github.com/en/actions/get-started/continuous-integration).
-Plan automatic runs for pull requests to `main` and pushes to `main`.
-Add automation within scope or propose a specific follow-up.
+For every task, [match local checks to GitHub Actions](docs/agents/dev-env.md#matching-local-checks-to-github-actions)
+before coding and again before handoff. Include checks added during review.
+Automate repeatable checks in the same change for pull requests to `main`
+and pushes to `main`. In **Verification**, account for each local-only
+check with a concrete reason, evidence and next step.
 
 - **Before recommending merge**, verify the current pull request revision,
   applicable [quality checks](docs/architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge)
@@ -173,7 +179,8 @@ publication to the user.
    `origin/main`. Create `codex/<issue>-<short-name>` from that base or
    resume the existing task branch. Preserve unrelated work. Set the
    project item to `In Progress` when starting and record the branch
-   and planned checks in the issue.
+   and planned checks in the issue. Link the accepted example and its
+   decision date when available.
 4. **Implement and review.** Reproduce each defect with a failing test.
    Include the automated regression test with the fix and verify it passes.
    For new behavior, establish the acceptance test first. Implement the
@@ -185,8 +192,9 @@ publication to the user.
 5. **Deliver for review.** Stage only intended files, check the staged
    diff and commit in English. Push only the task branch. Open or update
    one PR against `main` linking the issue. Verify the remote head, base
-   and CI results. Report missing, skipped, pending and failed checks
-   separately from passes. Local results and a manual release run cannot
+   and CI results. Match each local check and variant to its actual job
+   and step or document the exception. Report missing, skipped, pending
+   and failed checks separately from passes. Local results and a manual release run cannot
    establish that pull request checks ran. Never report blocked work as complete.
 6. **Hand off.** Update the issue using the [task form](.github/ISSUE_TEMPLATE/task.yml).
    Include the PR, checked commit, results and skips, remaining work,
@@ -199,9 +207,12 @@ publication to the user.
    the merge commit with the reviewed change. Verify CI on that commit
    and run the affected integration or documentation checks it leaves
    uncovered. Record the results even if GitHub closed the issue
-   automatically. Mark implementation work `Done`
-   only after its criteria pass. If verification fails or is blocked, track
-   the unresolved work and next step in the issue.
+   automatically. Update the same verification record and process measures.
+   After the verified B4 merge, run the
+   [integrated owner check](docs/architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
+   and record the owner's verdict in #74 before proceeding with dependent work.
+   Mark implementation work `Done` only after its criteria pass. If verification
+   fails or is blocked, track the unresolved work and next step in the issue.
 
 ## Keeping context small
 

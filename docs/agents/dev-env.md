@@ -33,6 +33,30 @@ commands, expected and actual outcomes, failures, skips and remaining
 risks in the issue. Distinguish a missing required check from a check
 outside the scope of this change.
 
+### Matching local checks to GitHub Actions
+
+Keep one entry per check in the task's **Verification** section. Use the
+same record for planning, pull request review and merge verification.
+
+1. List the command, variant, environment and expected outcome before coding.
+   Compare them with the [workflow](../../.github/workflows/fast-checks.yml)
+   and the scripts it calls. Add any checks introduced while debugging or
+   reviewing. Include manual and device checks.
+2. For each repeatable check, use the same versioned command in GitHub
+   Actions. Add missing coverage in the change. Verify the actual job,
+   step and result on the current pull request and again on the merged
+   commit. Link both runs and record the local result. Check flags and
+   expected scenarios even when the job is green.
+3. For each local-only check, explain why it stays local. Record what
+   it covers, the tested revision, result or blocker, remaining risk
+   and who repeats it when. For example, `--emulator` covers the paired
+   connection in CI. Only `--android` exercises the physical test phone.
+   Record a specific follow-up for any removable gap.
+
+Report missing, skipped, pending and failed runs separately. An explanation
+for a local run cannot waive a required hosted check. Keep personal systems
+and data outside CI.
+
 ### Fast checks for continuous integration
 
 Run the [same script](../../tests/ci/check-fast.sh) as the
