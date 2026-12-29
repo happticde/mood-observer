@@ -9,6 +9,22 @@ import host
 
 
 class HostTests(unittest.TestCase):
+    def test_delivery_checks_target_only_the_paired_fixture_account(self):
+        account = "00000000-0000-4000-8000-000000000001"
+        with patch.object(host, "docker", return_value="1") as docker:
+            for name in ("expire", "committed"):
+                with self.assertRaises(RuntimeError):
+                    host.delivery("db", name, "wrong account")
+            docker.assert_not_called()
+            host.delivery("db", "expire", account)
+            self.assertEqual(host.delivery("db", "committed", account), 1)
+            for call in docker.call_args_list:
+                self.assertEqual(call.args[-4:-1], ("-d", "first", "-c"))
+                self.assertIn(f"WHERE account_id = '{account}'", call.args[-1])
+            docker.return_value = ""
+            with self.assertRaisesRegex(RuntimeError, "live session"):
+                host.delivery("db", "expire", account)
+
     def test_driver_loss_reports_unverified_android_cleanup_and_stops_service(self):
         device, driver = Mock(), Mock()
         errors = StringIO()

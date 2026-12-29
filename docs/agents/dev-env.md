@@ -97,6 +97,7 @@ The runner checks the license and bundle digests before starting enrollment.
 sh tests/postgres/check-isolation.sh 18 --registration
 node tests/offline/run.mjs "$package"
 node tests/postgres/parallel-enrollment.mjs --focused "$package" core
+node tests/postgres/parallel-enrollment.mjs --focused "$package" sync
 ```
 
 The first step checks [invitation registration](#invitation-registration).
@@ -104,8 +105,9 @@ The second runs the [offline browser check](#offline-recording-and-restart)
 with simulated enrollment before the real core group. The focused runner
 calls `check-isolation.sh 18 --enrollment-group "$package" core`
 and requires all 27 [scenario results](../../tests/postgres/enrollment-results.mjs)
-in order and a clean exit. Keep the [full matrix](#parallel-enrollment)
-for final acceptance.
+in order and a clean exit. The same step runs the eight
+[alternating writer and import checks](#alternating-writers-and-confirmed-import).
+Keep the [full matrix](#parallel-enrollment) for final acceptance.
 
 ### Home test instance
 
@@ -133,7 +135,9 @@ hash for the [offline worker](../../client/shell.js).
 The [desktop runner](../../tests/home/run.mjs) pins a short-lived test
 certificate on two HTTPS loopback origins. The [test host](../../tests/home/service/Program.cs)
 allows the probe, registration, session lookup, sign-in, activation and
-the routes needed for comparison, membership checks and limited delivery.
+the routes needed for comparison, membership checks and delivery.
+Sync reads the authenticated device list to skip blocked recipients.
+The test host rejects unauthenticated reads and exposes no device changes.
 The test host uses the [same service sources](../../tests/postgres/SessionService.props)
 as the session fixture. The [build](../../tests/home/build.sh) checks the
 [pinned Argon2id bundle and license](../../tests/devices/argon.mjs) in
@@ -198,8 +202,8 @@ first browser check verifies the file download.
    Send eligible history from the desktop and check for it on the phone.
    Repeat. After a cold offline restart, unlock locally. Only the midnight
    break and the pending phone break appear. The phone never uploads in
-   this check. [B4](https://github.com/happticde/mood-observer/issues/74)
-   covers the return trip.
+   this check. The [home sync check](#home-sync-with-the-desktop-closed)
+   starts with a fresh pairing.
 
 The [temporary comparison service](../../tests/home/service/Comparison.cs)
 routes public messages by account. Entries expire after ten minutes.
@@ -217,6 +221,39 @@ new comparison. Lose the approval reply after commit and resume from
 the local account. Check the pending count after interrupted delivery.
 Verify a single limited approval and the unchanged
 encrypted queue of another account after restart.
+
+### Home sync with the desktop closed
+
+The [same journey](../../tests/home/home-sync.mjs) runs with two desktop
+Chrome profiles in `--home` and with [Android](#desktop-and-android-together).
+Use fresh synthetic accounts for each network condition. Keep a pending
+break for a different account in the phone profile throughout the test.
+
+1. Enroll the desktop and approve a limited phone using the comparison
+   on both screens. Check two empty lists. Close both browsers and
+   expire this account's server sessions.
+2. Open the phone without a network. In the second run, leave the browser
+   online and block only the home service. Unlock locally. Save one short
+   break at simulated Berlin midnight. Close Chrome fully, restart offline
+   and check that the locked screen hides the list and count. Unlock
+   locally to see one **Pending sync** entry on the original day.
+3. Restore the route. Choose **Sign in to sync**. Reject a wrong password
+   and a valid login to the other account. Both edits stay protected.
+   Sign in to the correct account and choose **Sync now**. Withhold the
+   first successful upload reply. In one run lock during the wait and
+   reopen locally. In the other, lose the reply immediately. Verify one
+   committed revision and one pending edit before retrying twice.
+4. Expect **On home server** and zero pending. Quit the phone before
+   reopening the desktop. Unlock, sign in and use **Sync now** twice.
+   Check one row with the original operation, time and Berlin day. The
+   server confirmation alone cannot establish what the desktop received.
+   A fresh profile with valid account credentials still has no history.
+
+The browser simulates time, connectivity and reply loss. The real
+[foreground sync](../../client/sync.ts) uses the test encryption provider
+and disposable service. Record manual accessibility and the
+[owner's integrated trial](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
+separately after verifying the merge.
 
 ### Desktop and Android together
 

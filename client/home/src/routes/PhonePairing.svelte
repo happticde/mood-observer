@@ -4,9 +4,10 @@
   import type { Comparison } from "../../phone";
 
   type Browser = ReturnType<typeof firstBrowser>;
-  let { browser, selected, checkIdle, remember, finish }: {
+  let { browser, selected, forSync, checkIdle, remember, finish }: {
     browser: Browser;
     selected: string;
+    forSync: boolean;
     checkIdle: () => void;
     remember: (account: string) => void;
     finish: () => Promise<void>;
@@ -44,7 +45,7 @@
   }
 
   async function login() {
-    const result = await browser.connectPhone(name.trim(), password, secret, selected, code.trim().toLowerCase());
+    const result = await browser.connectPhone(name.trim(), password, secret, selected, code.trim().toLowerCase(), forSync);
     if (result) remember(result.account);
     return result?.view;
   }
@@ -87,8 +88,11 @@
       <p>Choose 15 to 1024 characters, different from your password. For a retry, use the same local passphrase.
         A new invitation replaces an expired, unapproved request.</p>
     {/if}
-    <button id="pair-login" disabled={busy} onclick={() => run(login,
-      "Could not connect. Check the account, passphrase and invitation. Use local pairing to resume a request.")}>Sign in to pair</button>
+    <button id="pair-login" disabled={busy} onclick={() => run(login, forSync
+      ? "Could not sign in. Check your home connection, account and passphrase. Pending edits stay on this device."
+      : "Could not connect. Check the account, passphrase and invitation. Use local pairing to resume a request.")}>
+      {forSync ? "Sign in to sync" : "Sign in to pair"}
+    </button>
   {:else if view.step === "invite"}
     <p>Choose Join on this phone on the other screen. Enter this invitation within ten minutes.</p>
     <p class="code" id="invite-code">{view.code}</p>

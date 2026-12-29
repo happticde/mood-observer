@@ -60,7 +60,7 @@ static bool EnrollmentRoute(HttpRequest request) => request.Path.Value switch
     "/session" => request.Method is "GET" or "OPTIONS",
     "/registration-scope" or "/register" or "/login" or "/enrollment" or "/comparison" or
     "/pairing-root" or "/pairing" or "/revision-challenge" or "/revocations" or
-    "/relay" or "/sync" or "/revisions" =>
+    "/relay" or "/sync" or "/revisions" or "/devices" =>
         request.Method is "POST" or "OPTIONS",
     _ => false
 };

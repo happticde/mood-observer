@@ -11,7 +11,7 @@ const interrupted = "Code replacement unconfirmed. Keep the old document. " +
   "Sign in with the new password and request another code if the reset succeeded.";
 
 // One instance per open page and selected service. The bearer never leaves this closure.
-export function createSession(origin: string, checkCurrent?: () => void) {
+export function createSession(origin: string, checkCurrent?: () => void, requestSignal?: () => AbortSignal) {
   const service = new URL(origin);
   if (service.protocol !== "https:" || service.origin !== origin)
     throw new Error("Select an HTTPS origin without credentials, path, query or fragment");
@@ -47,6 +47,7 @@ export function createSession(origin: string, checkCurrent?: () => void) {
       if (payload) headers.set("Content-Type", "application/json");
       const response = await fetch(service.origin + path, {
         method: path === "/session" ? "GET" : "POST", headers, body: JSON.stringify(payload),
+        signal: requestSignal?.(),
         credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
       });
       checkCurrent?.();

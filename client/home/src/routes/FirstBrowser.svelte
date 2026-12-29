@@ -6,7 +6,7 @@
   import type { Instance } from "../../probe";
   import { argon, hpke } from "../../providers";
 
-  let { home }: { home: Instance } = $props();
+  let { home, checkHome }: { home: Instance; checkHome: () => Promise<boolean> } = $props();
   type Browser = ReturnType<typeof firstBrowser>;
   type Step = "opening" | "invite" | "document" | "check" | "finish" | "active" | "locked" | "pair";
   const steps = ["invite", "document", "check", "finish"];
@@ -18,6 +18,7 @@
   let accounts = $state<string[]>([]);
   let account = $state("");
   let selected = $state("");
+  let forSync = $state(false);
   let history = $state<Awaited<ReturnType<Browser["history"]>>>();
   let generation = 0;
   let invitation = $state("");
@@ -61,7 +62,7 @@
   // account switch. close() also clears the form and the previous view.
   function restart() {
     browser.close();
-    browser = firstBrowser(home, argon, hpke, locked, checkIdle);
+    browser = firstBrowser(home, argon, hpke, locked, checkIdle, checkHome);
   }
 
   function checkIdle() {
@@ -81,7 +82,7 @@
   }
 
   onMount(() => {
-    browser = firstBrowser(home, argon, hpke, locked, checkIdle);
+    browser = firstBrowser(home, argon, hpke, locked, checkIdle, checkHome);
     void localAccounts(home.origin).then(ids => {
       accounts = ids;
       if (step !== "opening") return;
@@ -248,11 +249,12 @@
     } finally { busy = false; }
   }
 
-  function pair(id = "") {
+  function pair(id = "", sync = false) {
     checkIdle();
     if (busy) return;
     restart();
     selected = id;
+    forSync = sync;
     startDeadline();
     void go("pair");
   }
@@ -269,10 +271,11 @@
     await go("active");
   }
 
-  function transfer() {
+  function transfer(action: "sync" | "history") {
     return run(async () => {
       try {
-        await browser.transfer();
+        if (action === "sync") await browser.sync();
+        else await browser.transfer();
       } finally {
         // A later delivery failure cannot undo an earlier commit.
         if (!isLocked()) {
@@ -288,9 +291,16 @@
           }
         }
       }
-      if (!isLocked()) result = history?.access === "limited"
-        ? "History checked. Local edits stay pending." : "History sent within the phone's access.";
-    }, "Delivery unconfirmed. Reconnect at home and retry.");
+      if (isLocked()) return;
+      if (action === "sync") {
+        result = history?.pending ? "Some edits are still pending. Try syncing again."
+          : "Home server confirmed. Other devices can sync when they connect.";
+      } else {
+        result = history?.access === "limited"
+          ? "History checked. Local edits stay pending." : "History sent within the phone's access.";
+      }
+    }, action === "sync" ? "Sync unconfirmed. Check your home connection and retry. If your session expired, sign in again."
+      : "Delivery unconfirmed. Reconnect at home and retry.");
   }
 </script>
 
@@ -311,7 +321,7 @@
     {:else if step === "check"}Check your saved copy
     {:else if step === "finish"}{resuming ? "Continue setup at home" : "Both parts checked locally"}
     {:else if step === "locked"}Browser locked
-    {:else if step === "pair"}Pair a phone
+    {:else if step === "pair"}{forSync ? "Sync at home" : "Pair a phone"}
     {:else if history?.access === "limited"}Short breaks
     {:else}{history?.entries.length ? "Short breaks" : "Your first browser is ready"}{/if}
   </h1>
@@ -329,7 +339,7 @@
       {/if}
     </div>
   {:else if step === "pair"}
-    <PhonePairing {browser} {selected} {checkIdle} {remember} finish={paired} />
+    <PhonePairing {browser} {selected} {forSync} {checkIdle} {remember} finish={paired} />
   {:else if step === "document"}
     <p>Keep this file somewhere safe outside this browser. Anyone with the file has both secrets.</p>
     <dl>
@@ -368,15 +378,23 @@
     </div>
     <LocalHistory {history} />
     {#if history.connected}
+      <div class="actions">
+        <button id="sync" disabled={busy} onclick={() => transfer("sync")}>Sync now</button>
+        <button id="reconnect" class="secondary" disabled={busy}
+          onclick={() => pair(history?.account, true)}>Sign in again</button>
+      </div>
       {#if history.access === "limited"}
-        <button id="receive-history" class="secondary" disabled={busy} onclick={transfer}>Check for history</button>
+        <button id="receive-history" class="secondary" disabled={busy}
+          onclick={() => transfer("history")}>Check for history</button>
       {:else}
         <p>Upload pending desktop breaks and send only eligible history to the approved phone.</p>
-        <button id="send-history" disabled={busy} onclick={transfer}>Send eligible history</button>
+        <button id="send-history" class="secondary" disabled={busy}
+          onclick={() => transfer("history")}>Send eligible history</button>
       {/if}
     {:else}
-      <button id="pair-local" class="secondary" disabled={busy} onclick={() => pair(history?.account)}>
-        {history.access === "limited" ? "Connect for history" : "Pair a phone or resume delivery"}
+      <button id="pair-local" class={{ secondary: !history.paired }} disabled={busy}
+        onclick={() => pair(history?.account, history?.paired)}>
+        {history.paired ? "Sign in to sync" : "Pair a phone or resume delivery"}
       </button>
     {/if}
   {:else if step === "locked"}

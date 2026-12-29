@@ -13,7 +13,7 @@ export class BrowserStartupTimeout extends Error {
   }
 }
 
-export async function inBrowser(profile, origin, offline, test, { requireWorker = true, pin, observe, readySelector } = {}) {
+export async function inBrowser(profile, origin, offline, test, { requireWorker = true, pin, observe, readySelector, blocked } = {}) {
   const child = spawn(chrome, [
     "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`,
     "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
@@ -81,6 +81,7 @@ export async function inBrowser(profile, origin, offline, test, { requireWorker 
     }
     await page("Network.setCookieControls", { enableThirdPartyCookieRestriction: true });
     await setOffline(offline);
+    if (blocked?.length) await page("Network.setBlockedURLs", { urls: blocked });
     const navigation = await page("Page.navigate", { url: origin + "/" });
     if (navigation.errorText) throw Error(navigation.errorText);
     const ready = readySelector ? `document.querySelector(${JSON.stringify(readySelector)})` : "window.fixture";

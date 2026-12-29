@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { observer, rehearse } from "./together.mjs";
-import { waitForPage } from "./android.mjs";
+import { deliveries, observer, rehearse } from "./together.mjs";
+import { navigateHome, waitForPage } from "./android.mjs";
 
 function rehearsal(fault) {
   const steps = [];
@@ -60,6 +60,53 @@ test("a skipped visit, failed phase or interrupted restart never passes", async 
     assert.ok(steps.includes("phone close") && steps.includes("desktop close"));
     if (["interrupt", "pair", "missing"].includes(fault)) assert.ok(!steps.includes("desktop reopen"));
     if (fault === "lost") assert.ok(!steps.includes("replace"));
+  }
+});
+
+test("delivery requires closed browsers and both network variants", async () => {
+  const variants = [];
+  const noop = () => {};
+  const run = fault => deliveries({
+    signal: new AbortController().signal,
+    async sync({ desktop, phone, quit }, offline) {
+      variants.push(offline);
+      await desktop(async () => {
+        await phone("first", noop);
+        if (fault === "overlap") await quit();
+      });
+      await quit();
+      await phone("capture", noop);
+      if (fault !== "warm") await quit();
+      await phone("restart", noop);
+      await quit();
+      await desktop(noop);
+      await phone("unapproved", noop);
+      if (fault !== "incomplete") await quit();
+    },
+  }, check => check(), (phase, check) => {
+    if (fault !== "skip" || phase !== "capture") return check();
+  }, noop);
+  await run();
+  assert.deepEqual(variants, [true, false]);
+  for (const fault of ["overlap", "warm", "skip", "incomplete"]) await assert.rejects(run(fault));
+});
+
+test("Android loses connectivity before loading the app and always restarts offline", async () => {
+  const url = "http://127.0.0.1:81/";
+  for (const offline of [true, false]) {
+    for (const phase of ["capture", "restart"]) {
+      const commands = [];
+      await navigateHome((method, params) => {
+        commands.push([method, params]);
+        return {};
+      }, url, phase, offline);
+      assert.equal(commands[0][0], "Network.enable");
+      if (offline || phase === "restart") {
+        assert.equal(commands[1][0], "Network.emulateNetworkConditions");
+        assert.equal(commands[1][1].offline, true);
+      } else assert.deepEqual(commands[1], ["Network.setBlockedURLs", { urls: [url + "api/*"] }]);
+      assert.deepEqual(commands[2], ["Page.navigate", { url }]);
+    }
   }
 });
 

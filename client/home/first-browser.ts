@@ -3,7 +3,7 @@ import { createSession } from "../session.js";
 import { transaction } from "../storage.js";
 import { hasVault, type Argon2id } from "../vault.js";
 import type { Hpke } from "../revision.js";
-import { probe, type Instance } from "./probe.js";
+import type { Instance } from "./probe.js";
 import { invitation, phonePairing, settings } from "./phone.js";
 
 type Preparation = Awaited<ReturnType<ReturnType<typeof createEnrollment>["prepare"]>>;
@@ -33,7 +33,8 @@ export function recoveryFile(document: Preparation["document"]) {
   }, null, 2)], { type: "application/json" });
 }
 
-export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock: () => void, checkIdle: () => void) {
+export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock: () => void, checkIdle: () => void,
+    checkHome: () => Promise<boolean>) {
   let target: string | undefined;
   let interrupted = false;
   let switching = false;
@@ -59,7 +60,11 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
   }
 
   function connect() {
-    const session = createSession(home.origin, check);
+    // A missing reply must leave a retryable edit. Locking also ends
+    // the wait so the account can be unlocked locally straight away.
+    const requests = new AbortController();
+    const session = createSession(home.origin, check,
+      () => AbortSignal.any([requests.signal, AbortSignal.timeout(30000)]));
     let reserved: string | undefined;
     const device = createEnrollment({
       ...session,
@@ -91,6 +96,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     }, argon, hpke, () => {
       if (switching) return;
       interrupted = true;
+      requests.abort();
       target = undefined;
       pairing = undefined;
       onLock();
@@ -100,7 +106,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
   let connection = connect();
 
   async function atHome() {
-    if (await probe(home) !== "Instance reachable") throw Error("Check home connection");
+    if (!await checkHome()) throw Error("Check home connection");
     check();
   }
 
@@ -121,6 +127,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     const { active, pending, provisional } = await device.localBreaks(account);
     check();
     return { account, pending, provisional, access: grant.access, firstDay: grant.firstDay, configuration,
+      paired: !!progress.active,
       connected: !!pairing && !!progress.active, entries: active.map(({ at, day, zone, pending }) =>
       ({ at, day, zone, pending })) };
   }
@@ -128,7 +135,8 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
   return {
     close: () => connection.device.close(),
     lock: () => connection.device.lock(),
-    async connectPhone(username: string, password: string, passphrase: string, selected: string, code: string) {
+    async connectPhone(username: string, password: string, passphrase: string, selected: string, code: string,
+        forSync: boolean) {
       if (!username || !password || !passphrase || password === passphrase || (!selected && !code))
         throw Error("Separate credentials required");
       await atHome();
@@ -144,6 +152,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
         await change(() => device.unlock(account, passphrase, existing ? invite : undefined));
         const progress = device.pairing(account).progress();
         if (progress.instance !== home.instance || (code && !progress.applicant)) throw Error("Unexpected device");
+        if (forSync && !progress.active) throw Error("Pairing incomplete");
         // A local grant can still be read offline after the account starts
         // a new history. Never present it as connected to that history.
         if (!invite && progress.rootDigest) await session.checkInvitation(account, progress.rootDigest);
@@ -171,6 +180,13 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       await atHome();
       if (!pairing) throw Error("Sign in first");
       await pairing.transfer();
+    },
+    async sync() {
+      await atHome();
+      const { device } = connection;
+      if (!target || !pairing || !device.pairing(target).progress().active) throw Error("Sign in first");
+      await device.syncBreaks(target);
+      check();
     },
     async prepare(code: string) {
       await atHome();

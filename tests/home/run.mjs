@@ -60,7 +60,7 @@ const site = manual ? createServer() : secureServer(tls);
 let probes = 0;
 const gateway = manual ? null : secureServer(tls);
 const paths = ["/registration-scope", "/register", "/login", "/session", "/enrollment", "/comparison",
-  "/pairing-root", "/pairing", "/revision-challenge", "/revocations", "/relay", "/sync", "/revisions"];
+  "/pairing-root", "/pairing", "/revision-challenge", "/revocations", "/relay", "/sync", "/revisions", "/devices"];
 
 function observe(origin, api) {
   const host = new URL(api).host;
@@ -160,6 +160,7 @@ try {
         fixture.stop();
       },
       async restore() {
+        if (container) audit.inspect();
         await fixture.restore();
         if (!site.listening) await listen(site, Number(new URL(origin).port));
       },

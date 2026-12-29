@@ -22,7 +22,7 @@ export async function boundaries(service, origin) {
   const post = { Origin: origin, "Content-Type": "application/json" };
   const enrollment = origin.startsWith("https:");
   const protectedPosts = ["/comparison", "/pairing-root", "/pairing", "/revision-challenge",
-    "/revocations", "/relay", "/sync", "/revisions"];
+    "/revocations", "/relay", "/sync", "/revisions", "/devices"];
   for (const [status, headers, path = "/instance", method = "GET"] of [
     [403, {}], [403, { Origin: "https://other.invalid" }],
     [400, { Origin: origin, "X-Account-Id": "synthetic" }], [400, { Origin: origin }, "/instance?test"],
@@ -31,7 +31,7 @@ export async function boundaries(service, origin) {
     [enrollment ? 400 : 404, post, "/registration-scope", "POST"],
     [403, { ...post, Origin: "https://other.invalid" }, "/register", "POST"],
     [400, { ...post, Cookie: "synthetic=1" }, "/enrollment", "POST"],
-    [404, post, "/logout", "POST"], [404, post, "/devices", "POST"], [404, post, "/reset-code", "POST"],
+    [404, post, "/logout", "POST"], [404, post, "/device-access", "POST"], [404, post, "/reset-code", "POST"],
     ...protectedPosts.map(path => [enrollment ? 401 : 404, post, path, "POST"]),
     [404, { Origin: origin }, "/comparison"],
     [403, { ...post, Origin: "https://other.invalid" }, "/comparison", "POST"],

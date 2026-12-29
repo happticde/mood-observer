@@ -54,3 +54,27 @@ export function controls(evaluate, page) {
   }
   return { visible, wait, expect, fill, enter, accessible, blocked, credentials };
 }
+
+// Run in the disposable browser. Never open a missing database just to inspect it.
+export async function storage() {
+  const names = await indexedDB.databases();
+  if (localStorage.length || sessionStorage.length || document.cookie ||
+      names.some(entry => entry.name !== "mood-observer")) throw Error("Unexpected storage");
+  const result = { vaults: [], records: [], attempts: [] };
+  if (!names.length) return result;
+  const open = indexedDB.open("mood-observer");
+  const db = await new Promise((resolve, reject) => {
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = reject;
+  });
+  const tx = db.transaction(db.objectStoreNames);
+  db.close();
+  const requests = Array.from(tx.objectStoreNames, name => {
+    const store = tx.objectStore(name);
+    return { name, keys: store.getAllKeys(), rows: store.getAll() };
+  });
+  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+  for (const { name, keys, rows } of requests)
+    result[name] = rows.result.map((value, i) => ({ key: keys.result[i], value }));
+  return result;
+}

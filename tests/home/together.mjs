@@ -42,6 +42,37 @@ export async function rehearse({ pair, stop, replace, restore, signal }, desktop
   assert.equal(completed, 5, "Incomplete two-device check");
 }
 
+// Verify the order at the browser boundary. A skipped callback or a tab
+// closing without a confirmed process exit cannot count as a cold restart.
+export async function deliveries({ signal, sync }, desktop, visit, quit) {
+  for (const offline of [true, false]) {
+    const expected = ["desktop", "first", "exit", "quit", "capture", "quit",
+      "restart", "quit", "desktop", "exit", "unapproved", "quit"];
+    function step(name) {
+      signal.throwIfAborted();
+      assert.equal(name, expected.shift(), "Unexpected home sync visit");
+    }
+    await sync({
+      async desktop(run) {
+        await desktop(tab => {
+          step("desktop");
+          return run(tab);
+        });
+        step("exit");
+      },
+      phone: (phase, run) => visit(phase, tab => {
+        step(phase);
+        return run(tab);
+      }, offline),
+      async quit() {
+        await quit();
+        step("quit");
+      },
+    }, offline);
+    assert.equal(expected.length, 0, "Incomplete home sync");
+  }
+}
+
 export function observer({ origin, api, instance, signal }, name, evaluate) {
   let count = 0;
   return async (status, retry) => {
@@ -89,7 +120,7 @@ export function observer({ origin, api, instance, signal }, name, evaluate) {
 }
 
 export async function together(fixture, mode, host) {
-  async function desktop(_, run) {
+  async function desktop(run) {
     await host.call("desktop-launch");
     await host.tunnel("desktop", async debug => {
       const response = await fetch(debug + "/json/new?about:blank", {
@@ -104,7 +135,7 @@ export async function together(fixture, mode, host) {
           const navigation = await page("Page.navigate", { url });
           assert.ok(!navigation.errorText, "Desktop navigation failed");
           await waitForPage(evaluate, url);
-          await run(observer(fixture, "Desktop", evaluate), { evaluate, page });
+          await run({ evaluate, page });
         } finally {
           await page("Browser.close");
         }
@@ -112,9 +143,11 @@ export async function together(fixture, mode, host) {
     });
     await host.call("desktop-exit");
   }
-  await withPhone(fixture, host, (visit, quit) => {
+  await withPhone(fixture, host, async (visit, quit) => {
     const label = mode === "emulator" ? "Android emulator" : "Physical Android";
-    const phone = (cold, run) => visit(cold, client => run(observer(fixture, label, client.evaluate), client));
-    return rehearse(fixture, desktop, phone, quit);
+    const watch = (name, run) => client => run(observer(fixture, name, client.evaluate), client);
+    await rehearse(fixture, (_, run) => desktop(watch("Desktop", run)),
+      (cold, run) => visit(cold ? "reopen" : "first", watch(label, run)), quit);
+    await deliveries(fixture, desktop, visit, quit);
   });
 }
