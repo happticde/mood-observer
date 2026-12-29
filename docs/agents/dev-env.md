@@ -321,6 +321,51 @@ Desktop Chrome also drives a pointer hold and swipe. The two-device
 driver activates the controls through their click handlers. The Android
 emulator cannot establish physical touch behavior or the C2 speed target.
 
+### Quick capture and undo
+
+Run `node tests/devices/check_quick_capture.mjs` in the fast suite.
+The [paired example](../../tests/home/quick-capture.mjs) runs after the
+[indicator example](#personal-indicators) in both home checks. Use disposable
+profiles and synthetic data only.
+
+1. Configure a repeatable green event. Under **Personal preferences**,
+   change **How to record** to **Tap or click once**. Pair the phone.
+   Change back to **Hold for ½ s and release** on the phone and sync.
+   A hold adds one event. A short press adds none and clears the old
+   confirmation. Enable single tap on desktop and sync both devices.
+2. Measure one click or touch with the app open, online and offline.
+   A monotonic timer includes input dispatch and polling until a new
+   row and local confirmation appear. Each must take under five seconds.
+   Check for one new stored operation. Undo the timing samples.
+3. Record three breaks offline. Reopen offline and sync twice at home
+   with the desktop closed. Undo the middle break on desktop with the
+   phone closed. Both lists must converge to the first and third breaks.
+   Clear these examples before the next series.
+4. Record seven offline breaks. Give two the same capture instant.
+   Simulate a full store on capture and abort an undo. Check that neither
+   leaves a partial edit or success message. Select two daily attributes.
+   Undo one specific event from the pair. Check both daily toggles.
+5. After a cold offline restart, expect six breaks and twelve pending
+   edits (seven events, one undo and four daily changes). Lose a committed
+   reply and sync twice. Compare the six original identifiers, times and
+   confirmation labels on both ordinary lists. The other account's pending
+   draft must stay unchanged.
+
+The desktop fixture dispatches mouse and touch input in two Chrome profiles.
+It uses a 320-pixel phone layout, checks a rejected preference change and
+undoes the fourth event. Android undoes the third at the same timestamp.
+The [two-device check](#desktop-and-android-together) runs the touch sequence
+on Android. Report emulator and physical timings separately. The driver
+controls the network and the capture clock. It does not time human gestures.
+
+For the [manual baseline](../architecture/overview.md#one-recording-flow),
+use an authorized physical test profile with one-tap recording configured.
+Close the app. Start on the unlocked phone's home screen. Open the prepared
+test site, unlock locally and record once. Stop at local confirmation.
+Record elapsed time, taps and unlock prompts separately online and offline.
+Exclude this baseline from the open-app threshold. Repeat the open-app
+check with the unanswered prompt when C7 integrates it.
+
 ### Desktop and Android together
 
 Run from the repository root with Docker running, Python 3.9 or later

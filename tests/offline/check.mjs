@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { inBrowser } from "../interop/chrome.mjs";
+import { interrupt } from "./interrupt.mjs";
 
 const json = JSON.stringify;
 
@@ -27,32 +28,6 @@ export async function snapshot() {
   await new Promise(resolve => { tx.oncomplete = resolve; });
   return Object.fromEntries(stores.map(([name, keys, values]) =>
     [name, keys.result.map((key, i) => [key, values.result[i]])]));
-}
-
-// Simulate a lock, quota failure or rollback. Even a successful request is not a commit.
-export async function interrupt(reason, selector = "#record") {
-  const store = IDBObjectStore.prototype, add = store.add;
-  try {
-    return await new Promise(resolve => {
-      let staged;
-      store.add = function (...args) {
-        if (reason === "quota" && this.name === "attempts" && this.transaction === staged)
-          throw new DOMException("Test quota", "QuotaExceededError");
-        const request = add.apply(this, args);
-        if (this.name === "records") {
-          staged = this.transaction;
-          staged.addEventListener("abort", () => resolve(true));
-          staged.addEventListener("complete", () => resolve(false));
-          if (reason === "abort") request.addEventListener("success", () => staged.abort());
-          if (reason === "lock") document.querySelector("#lock").click();
-        }
-        return request;
-      };
-      document.querySelector(selector).click();
-    });
-  } finally {
-    store.add = add;
-  }
 }
 
 // Start an offline capture and a zone change on the same unlocked device.

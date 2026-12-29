@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { interrupt } from "../offline/check.mjs";
+import { interrupt } from "../offline/interrupt.mjs";
 
 const json = JSON.stringify;
 

@@ -1,8 +1,8 @@
 import type { Coverage, Evidence } from "./conflicts.js";
 import { serialize } from "./conflicts.js";
 import { activeBreaks, captureBreak, moveBreak, undoBreak } from "./offline.js";
-import { catalog, define, recordChoice, star } from "./indicators.js";
-import type { Choice, Indicator } from "./indicators.js";
+import { activation, catalog, define, recordChoice, setActivation, star } from "./indicators.js";
+import type { Choice, Indicator, RecordingMode } from "./indicators.js";
 import { createIdentity } from "./identity.js";
 import { recoveryAuthorization } from "./revision.js";
 import type { Hpke, RecoveryDocument } from "./revision.js";
@@ -20,6 +20,7 @@ import type { Configuration } from "./delivery.js";
 
 type Unlocked = Extract<Awaited<ReturnType<typeof unlockVault>>, { status: "active" }>;
 type IndicatorAction = { type: "define"; indicator: Indicator; versions: string[] } |
+  { type: "activation"; mode: RecordingMode } |
   { type: "favorite"; key: string; favorite: boolean } | { type: "capture"; choice: Choice };
 
 type Draft = Pick<Awaited<ReturnType<typeof createIdentity>>, "identity" | "approvalKey"> &
@@ -308,13 +309,14 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
         const writer = device.writer(), state = await writer.records(device.check);
         const view = await breakList(device, state);
         const progress = device.controller.progress();
-        const seed = progress.applicant ? progress.active?.configuration.indicators : undefined;
-        const items = catalog(view.settings, seed, view.active, day);
+        const seed = progress.applicant ? progress.active?.configuration : undefined;
+        const items = catalog(view.settings, seed?.indicators, view.active, day);
         let value: ReturnType<typeof captureBreak>, removed = false;
         if (action.type === "capture") {
           ({ value, removed } = recordChoice(items, action.choice, time, zone));
         } else {
           const change = action.type === "define" ? define(items, action.indicator, action.versions, time.getTime())
+            : action.type === "activation" ? setActivation(activation(view.settings, seed?.settings), action.mode, time.getTime())
             : star(items, action.key, action.favorite, time.getTime());
           value = { day, calendar: reference, observation: JSON.stringify({ kind: "setting", change }) };
         }
