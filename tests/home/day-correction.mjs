@@ -107,6 +107,85 @@ async function retry(ui, user, committed, count) {
   assert.equal(await committed(user.account), count + 1, "Duplicate correction after retry");
 }
 
+// Change only the account clock in this open tab. Leave the session clock alone.
+async function clock(ui, day, hour = 12) {
+  const at = Date.parse(day) + hour * 3600000;
+  await ui.evaluate(`window.RealDate ??= Date; window.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [${at}])); }
+  }; document.dispatchEvent(new Event("visibilitychange"))`);
+}
+
+async function correctedSignals(left, right, first, next) {
+  const red = "Overload";
+  async function expect(ui, day, color, name) {
+    await ui.expect("signal-day", day);
+    await ui.accessible("heading", color);
+    const text = await ui.text("signal");
+    assert.ok(text.includes(name) && !text.includes(name === red ? event : red),
+      "Signal names the wrong determining indicator after a move");
+  }
+  await network(left, true);
+  await clock(left, next, 1);
+  await change(left, red, "red", "event");
+  const selected = await added(left, async () => {
+    await left.evaluate(`document.querySelector('.indicator[data-name="${red}"] .record-indicator').click()`);
+    await left.expect("save-result", red + " saved locally.");
+  });
+  assert.equal(selected.day, next);
+  await left.enter("skip-today");
+  await expect(left, next, "Red", red);
+  const tomorrow = new Date(Date.parse(next) + 86400000).toISOString().slice(0, 10);
+  await clock(left, tomorrow);
+  await left.wait("skip-today");
+  await left.expect("save-result", "Check-in skipped for " + next + ".");
+  await clock(left, next, 1);
+  await expect(left, next, "Red", red);
+
+  // The account day changed without a reload. The same instant now falls on the first day.
+  await zone(left, west);
+  await left.wait("skip-today");
+  assert.equal(await left.evaluate('document.getElementById("signal").textContent.trim()'), "");
+  await left.enter("skip-today");
+  await expect(left, first, "Green", event);
+  const changed = await move(left, selected, first);
+  await expect(left, first, "Red", red);
+  await clock(left, next);
+  await expect(left, next, "Green", event);
+
+  await network(left, false);
+  await sync(left);
+  await sync(right);
+  for (const ui of [left, right]) {
+    await clock(ui, first);
+    await expect(ui, first, "Red", red);
+    await clock(ui, next);
+    await expect(ui, next, "Green", event);
+  }
+  await zone(left, berlin);
+  await move(left, changed, next);
+  await sync(left);
+  await sync(right);
+  await sync(right);
+  for (const ui of [left, right]) {
+    await expect(ui, next, "Red", red);
+    await clock(ui, first);
+    await expect(ui, first, "Green", event);
+    await clock(ui, tomorrow);
+    await ui.wait("skip-today");
+    assert.equal(await ui.evaluate('document.getElementById("signal").textContent.trim()'), "");
+    // The clock advances after rendering the button, before the writer checks the day.
+    const before = await ui.text("count");
+    await ui.evaluate(`window.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [${Date.parse(tomorrow) + 36 * 3600000}])); }
+    }; document.getElementById("skip-today").click()`);
+    await ui.expect("setup-error", "The day or check-in has changed");
+    assert.equal(await ui.text("count"), before);
+    await clock(ui, tomorrow);
+    await ui.wait("skip-today");
+  }
+  console.log("Both daily signals passed after offline correction, delivery, reversal and replay.");
+}
+
 export async function dayCorrection({ desktop, phone: visit, quit, invitation, committed, audit }) {
   const phone = (phase, check) => visit(phase, async tab => {
     if (audit) {
@@ -269,6 +348,8 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     }
     assert.ok(!(await list(right)).find(row => row.id === arrival.id).move, "Arrival exposes hidden history");
     assert.equal(await committed(user.account), baseline + 4);
+    await correctedSignals(left, right, first, next);
+    await isolated(right);
   }), true);
   await quit();
   console.log("Day correction passed. Fixed grant, both directions, offline restarts, limited views and isolated retries.");

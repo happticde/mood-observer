@@ -403,6 +403,42 @@ See the [model checks](../../tests/devices/check_offline.mjs) for both
 denied directions and [calendar delivery](#calendar-and-delayed-delivery)
 for stale edits, missing copies and rotation.
 
+### Explain the daily signal
+
+Run `node tests/devices/check_daily_signal.mjs` in the fast suite.
+The [daily example](../../tests/home/daily-signal.mjs) and the
+[two-day correction](../../tests/home/day-correction.mjs) run in
+`sh tests/postgres/check-isolation.sh 18 --home` and the
+[two-device check](#desktop-and-android-together). Use synthetic data only.
+
+1. Record a red event before pairing. Record a green break on the
+   disconnected phone. Close both browsers. Reopen the phone offline. Interrupt
+   **Skip for today**. Check the encrypted queue, visible text and
+   accessible announcements. The result must stay hidden.
+2. Undo the break and skip successfully. Expect **? Unknown** with a
+   provisional label. Record seven green breaks. Expect **● Green**.
+   Select a yellow daily attribute. Expect **▲ Yellow**. Cross midnight
+   in the open tab. Both the choice to reveal the result and the daily
+   selection reset. Return to the original day and check both again.
+3. Add a red event and a red daily attribute. Expect **◆ Red** naming
+   both. Deselect and undo back to yellow, then deselect back to green.
+   Reopen offline. Empty the phone queue before the desktop returns.
+   Green stays provisional until the missing red arrives. Sync twice.
+   Both devices must explain red, with eight active entries. Lock and
+   check the second account's unchanged pending draft and hidden result.
+4. In the correction example, skip on each of two permitted days.
+   Move the only red event offline. Verify green on the source day and
+   red on the destination. Sync, move back and repeat delivery. Compare
+   each day on both devices. A stale skip crossing midnight must fail.
+
+The browser checks inspect Chrome's accessibility tree and live regions.
+They do not measure spoken output. [D-049](../product/product-decisions.md#when-to-show-the-daily-signal)
+applies to provisional and unknown results too. The explicit skip is
+an encrypted edit for the account day. It adds no observation or impression.
+The [model](../../tests/devices/check_daily_signal.mjs) also covers a
+withdrawal, an empty source day, concurrent meanings and recovery. A
+recovered skip cannot reveal the result if its author's grant is unverifiable.
+
 ### Desktop and Android together
 
 Run from the repository root with Docker running, Python 3.9 or later

@@ -129,12 +129,14 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     const configuration = progress.applicant ? progress.active?.configuration : settings;
     if (!configuration || (grant.access === "limited" && (!grant.firstDay || grant.firstDay !== progress.active?.firstDay)))
       throw Error("Missing verified configuration");
-    const { active, pending, provisional, conflicts, settings: changes, calendar } = await device.localBreaks(account);
+    const { active, pending, provisional, conflicts, settings: changes, calendar, skipped } = await device.localBreaks(account);
     check();
     const day = assignedDay(new Date(), calendar ?? configuration);
-    const indicators = catalog(changes, configuration.indicators, active, day);
+    const choices = (date: string) => catalog(changes, configuration.indicators, active, date);
+    const indicators = choices(day);
     const names = indicators.length ? indicators.map(item => item.name) : [preset.name];
-    return { account, pending, provisional, access: grant.access, firstDay: grant.firstDay, indicators,
+    return { account, pending, provisional, skipped, access: grant.access, firstDay: grant.firstDay,
+      indicatorsFor: (date: string) => date === day ? indicators : choices(date),
       activation: activation(changes, configuration.settings).mode, conflict: conflicts.length > 0,
       configuration: { ...configuration, zone: calendar?.zone ?? configuration.zone,
         calendar: calendar?.calendar ?? configuration.calendar, indicators: names },
@@ -287,6 +289,12 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       }
     },
     history,
+    async skipToday(day: string) {
+      check();
+      if (!target) throw Error("History locked");
+      await connection.device.skipToday(target, day, settings);
+      check();
+    },
     async configure(indicator: Indicator, versions: string[]) {
       check();
       if (!target || (!indicator.id && versions.length) || (indicator.id && !versions.length))

@@ -1,6 +1,8 @@
 """Exercise setup and shutdown without Docker or real devices."""
 from contextlib import contextmanager, nullcontext, redirect_stderr
 from io import StringIO
+from pathlib import Path
+import re
 import signal
 import unittest
 from unittest.mock import Mock, patch
@@ -9,6 +11,15 @@ import host
 
 
 class HostTests(unittest.TestCase):
+    def test_driver_includes_the_paired_scenarios_read_only(self):
+        with patch.object(host.subprocess, "Popen") as start:
+            host.start_driver("--network=none", "sample.html")
+        command = start.call_args.args[0]
+        driver = Path("tests/home/together.mjs")
+        for module in re.findall(r'from "(\./[^"]+\.mjs)"', driver.read_text()):
+            source = driver.parent / module
+            self.assertIn(f"{Path.cwd() / source}:/repo/{source}:ro", command)
+
     def test_delivery_checks_target_only_the_paired_fixture_account(self):
         account = "00000000-0000-4000-8000-000000000001"
         with patch.object(host, "docker", return_value="1") as docker:

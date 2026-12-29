@@ -6,7 +6,7 @@ export type RecoveredEdit = Edit & { generation: string; limited: boolean };
 type LocalRecords = { records: Edit[]; pending: number; pendingIds?: string[] };
 export type Calendar = { zone: string; calendar: string };
 type Action = Edit & {
-  day: string; calendar: string; kind: "break" | "arrival" | "move" | "undo" | "withdraw" | "setting" | "deselect";
+  day: string; calendar: string; kind: "break" | "arrival" | "move" | "undo" | "withdraw" | "setting" | "deselect" | "skip";
   indicator?: Indicator; change?: Change;
   key?: string; selections?: string[]; otherMeanings?: Indicator[];
   at?: string; zone?: string; target?: string; from?: string; recovered?: boolean;
@@ -60,6 +60,7 @@ export function readIntent(intent: string): Omit<Action, "operation"> {
         JSON.stringify({ day, calendar, observation }) === intent) {
       const { kind, at, zone, target, from, indicator, change, key, selections } = JSON.parse(observation);
       const base = { intent, day, calendar };
+      if (kind === "skip" && JSON.stringify({ kind }) === observation) return { ...base, kind };
       if (kind === "break" && typeof at === "string" && typeof zone === "string" &&
           JSON.stringify(captureBreak(new Date(at), { zone, calendar }, indicator)) === intent)
         return { ...base, kind, at, zone, indicator };
@@ -172,16 +173,18 @@ const newestFirst = (a: Action, b: Action) =>
 function recoveredBreaks(records: RecoveredEdit[], live: Set<string>) {
   const roots: RecoveredEdit[] = [], active: Action[] = [];
   const settings: Action[] = [], deselections: Action[] = [];
+  const skipped: string[] = [];
   const children = new Map<string, RecoveredEdit[]>();
   let provisional = false;
   for (const edit of records) {
     if (live.has(edit.operation)) continue;
     let action;
     try { action = readEdit(edit); } catch { continue; } // Earlier experiments saved opaque observations too.
-    if (action.kind === "setting" || action.kind === "deselect") {
+    if (action.kind === "setting" || action.kind === "deselect" || action.kind === "skip") {
       // The surviving archive cannot establish a limited author's grant day.
       if (edit.limited) provisional = true;
       else if (action.kind === "setting") settings.push(action);
+      else if (action.kind === "skip") skipped.push(action.day);
       else deselections.push(action);
     } else if (action.kind === "break") roots.push(edit);
     else if (action.kind === "move" || action.kind === "undo") {
@@ -206,7 +209,7 @@ function recoveredBreaks(records: RecoveredEdit[], live: Set<string>) {
       for (const entry of mergeEdits([], chain).active) active.push({ ...entry, recovered: true });
     } catch { provisional = true; }
   }
-  return { active, settings, deselections, provisional: provisional || children.size > 0 };
+  return { active, settings, skipped, deselections, provisional: provisional || children.size > 0 };
 }
 
 // Two offline selections of the same attribute express the same state.
@@ -242,15 +245,17 @@ export function activeBreaks({ records, pending, pendingIds }: LocalRecords,
     archive?: { records: RecoveredEdit[]; provisional: boolean }) {
   const { active, conflicts, ordered } = mergeEdits([], records, pendingIds);
   const settings = ordered.filter(row => row.kind === "setting");
+  const skipped = new Set(ordered.filter(row => row.kind === "skip").map(row => row.day));
   const deselections = ordered.filter(row => row.kind === "deselect");
   const history = archive && recoveredBreaks(archive.records, new Set(records.map(edit => edit.operation)));
   if (history) {
+    for (const day of history.skipped) skipped.add(day);
     settings.push(...history.settings);
     deselections.push(...history.deselections);
     for (const entry of history.active) active.push(entry);
     active.sort(newestFirst);
   }
-  return { active: dailyView(active, deselections), settings, pending, conflicts,
+  return { active: dailyView(active, deselections), settings, skipped: [...skipped], pending, conflicts,
     provisional: !!archive?.provisional || !!history?.provisional };
 }
 
