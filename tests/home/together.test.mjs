@@ -13,13 +13,21 @@ function rehearsal(fault) {
       await run(async (status, retry) => {
         steps.push(name + (retry ? " retry " : " ") + status);
         if (fault === "timeout" && name === "phone" && retry) throw Error("timeout");
-      });
+      }, name + (cold ? " cold" : " warm"));
     } finally {
       steps.push(name + " close");
     }
   };
   const controller = new AbortController();
   const run = () => rehearse({
+    async pair(desktop, phone) {
+      steps.push("pair " + desktop + " and " + phone);
+      if (fault === "pair") throw Error("No matching comparison");
+      if (fault !== "missing") return async reopened => {
+        steps.push("verify " + reopened);
+        if (fault === "lost") throw Error("Missing authorized break");
+      };
+    },
     stop: () => steps.push("stop"),
     replace: () => steps.push("replace"),
     restore: () => steps.push("restore"),
@@ -36,8 +44,8 @@ test("both tabs confirm each phase before either advances", async () => {
   await run();
   assert.deepEqual(steps, [
     "desktop open", "phone open", "desktop Instance reachable", "phone Instance reachable",
-    "stop", "phone close", "desktop close", "quit", "desktop reopen", "phone reopen",
-    "desktop Service unavailable", "phone Service unavailable", "replace",
+    "pair desktop warm and phone warm", "stop", "phone close", "desktop close", "quit", "desktop reopen", "phone reopen",
+    "desktop Service unavailable", "phone Service unavailable", "verify phone cold", "replace",
     "desktop retry Unexpected instance", "phone retry Unexpected instance", "restore",
     "desktop retry Instance reachable", "phone retry Instance reachable",
     "desktop retry Instance reachable", "phone retry Instance reachable", "phone close", "desktop close",
@@ -45,12 +53,13 @@ test("both tabs confirm each phase before either advances", async () => {
 });
 
 test("a skipped visit, failed phase or interrupted restart never passes", async () => {
-  for (const fault of ["skip", "timeout", "interrupt"]) {
+  for (const fault of ["skip", "timeout", "interrupt", "pair", "missing", "lost"]) {
     const { run, steps } = rehearsal(fault);
     await assert.rejects(run);
     assert.ok(!steps.includes("restore"));
     assert.ok(steps.includes("phone close") && steps.includes("desktop close"));
-    if (fault === "interrupt") assert.ok(!steps.includes("desktop reopen"));
+    if (["interrupt", "pair", "missing"].includes(fault)) assert.ok(!steps.includes("desktop reopen"));
+    if (fault === "lost") assert.ok(!steps.includes("replace"));
   }
 });
 

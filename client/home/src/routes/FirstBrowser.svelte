@@ -2,20 +2,22 @@
   import { onMount, tick } from "svelte";
   import { firstBrowser, localAccounts, recoveryFile } from "../../first-browser";
   import LocalHistory from "./LocalHistory.svelte";
+  import PhonePairing from "./PhonePairing.svelte";
   import type { Instance } from "../../probe";
   import { argon, hpke } from "../../providers";
 
   let { home }: { home: Instance } = $props();
   type Browser = ReturnType<typeof firstBrowser>;
-  type Step = "opening" | "invite" | "document" | "check" | "finish" | "active" | "locked";
+  type Step = "opening" | "invite" | "document" | "check" | "finish" | "active" | "locked" | "pair";
   const steps = ["invite", "document", "check", "finish"];
-  let browser: Browser;
+  let browser = $state.raw<Browser>()!;
   let step = $state<Step>("opening");
   let busy = $state(false);
   let failure = $state("");
   let result = $state("");
   let accounts = $state<string[]>([]);
   let account = $state("");
+  let selected = $state("");
   let history = $state<Awaited<ReturnType<Browser["history"]>>>();
   let generation = 0;
   let invitation = $state("");
@@ -59,7 +61,7 @@
   // account switch. close() also clears the form and the previous view.
   function restart() {
     browser.close();
-    browser = firstBrowser(home, argon, hpke, locked);
+    browser = firstBrowser(home, argon, hpke, locked, checkIdle);
   }
 
   function checkIdle() {
@@ -79,7 +81,7 @@
   }
 
   onMount(() => {
-    browser = firstBrowser(home, argon, hpke, locked);
+    browser = firstBrowser(home, argon, hpke, locked, checkIdle);
     void localAccounts(home.origin).then(ids => {
       accounts = ids;
       if (step !== "opening") return;
@@ -245,6 +247,51 @@
       }
     } finally { busy = false; }
   }
+
+  function pair(id = "") {
+    checkIdle();
+    if (busy) return;
+    restart();
+    selected = id;
+    startDeadline();
+    void go("pair");
+  }
+
+  function remember(id: string) {
+    if (step === "pair" && !accounts.includes(id)) accounts.push(id);
+  }
+
+  async function paired() {
+    const view = await browser.history();
+    checkIdle();
+    if (step !== "pair") return;
+    history = view;
+    await go("active");
+  }
+
+  function transfer() {
+    return run(async () => {
+      try {
+        await browser.transfer();
+      } finally {
+        // A later delivery failure cannot undo an earlier commit.
+        if (!isLocked()) {
+          try {
+            const view = await browser.history();
+            checkIdle();
+            if (!isLocked()) history = view;
+          } catch {
+            if (!isLocked()) {
+              browser.lock();
+              failure = "Delivery interrupted. Unlock locally to check your list.";
+            }
+          }
+        }
+      }
+      if (!isLocked()) result = history?.access === "limited"
+        ? "History checked. Local edits stay pending." : "History sent within the phone's access.";
+    }, "Delivery unconfirmed. Reconnect at home and retry.");
+  }
 </script>
 
 <article aria-labelledby="setup-title">
@@ -264,6 +311,8 @@
     {:else if step === "check"}Check your saved copy
     {:else if step === "finish"}{resuming ? "Continue setup at home" : "Both parts checked locally"}
     {:else if step === "locked"}Browser locked
+    {:else if step === "pair"}Pair a phone
+    {:else if history?.access === "limited"}Short breaks
     {:else}{history?.entries.length ? "Short breaks" : "Your first browser is ready"}{/if}
   </h1>
   {#if step === "invite"}
@@ -272,12 +321,15 @@
     <input id="invitation" type="password" autocomplete="off" disabled={busy} bind:value={invitation} />
     <div class="actions">
       <button id="begin" disabled={busy} onclick={begin}>Check invitation</button>
+      <button id="join-phone" class="secondary" disabled={busy} onclick={() => pair()}>Join on this phone</button>
       <button id="continue" class="secondary" disabled={busy}
         onclick={() => { resuming = true; void go("finish"); }}>Continue verified setup</button>
       {#if accounts.length}
         <button class="secondary" disabled={busy} onclick={() => browser.lock()}>Back to local unlock</button>
       {/if}
     </div>
+  {:else if step === "pair"}
+    <PhonePairing {browser} {selected} {checkIdle} {remember} finish={paired} />
   {:else if step === "document"}
     <p>Keep this file somewhere safe outside this browser. Anyone with the file has both secrets.</p>
     <dl>
@@ -315,6 +367,18 @@
       <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
     </div>
     <LocalHistory {history} />
+    {#if history.connected}
+      {#if history.access === "limited"}
+        <button id="receive-history" class="secondary" disabled={busy} onclick={transfer}>Check for history</button>
+      {:else}
+        <p>Upload pending desktop breaks and send only eligible history to the approved phone.</p>
+        <button id="send-history" disabled={busy} onclick={transfer}>Send eligible history</button>
+      {/if}
+    {:else}
+      <button id="pair-local" class="secondary" disabled={busy} onclick={() => pair(history?.account)}>
+        {history.access === "limited" ? "Connect for history" : "Pair a phone or resume delivery"}
+      </button>
+    {/if}
   {:else if step === "locked"}
     {#if accounts.length}
       <p>Use your local passphrase, even when the home server is offline.</p>
@@ -329,8 +393,10 @@
       <input id="passphrase" type="password" autocomplete="off" disabled={busy} bind:value={passphrase}
         onkeydown={event => { if (event.key === "Enter") void unlock(); }} />
       <button id="unlock" disabled={busy || !account || !passphrase} onclick={unlock}>Unlock locally</button>
+      <button id="pair-local" class="secondary" disabled={busy || !account} onclick={() => pair(account)}>Resume pairing at home</button>
     {/if}
     <div class="actions">
+      <button id="join-phone" class="secondary" disabled={busy} onclick={() => pair()}>Join on this phone</button>
       <button id="setup" class="secondary" disabled={busy} onclick={() => { restart(); void go("invite"); }}>
         Start or continue setup
       </button>
@@ -353,14 +419,15 @@
   {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
   <footer>
     <div>
-      <strong id="access">{step === "active" ? "Full history" : "History locked"}</strong>
+      <strong id="access">{!history ? "History locked" : history.access === "limited"
+        ? "Limited from " + history.firstDay : "Full history"}</strong>
       {#if history}
         <div id="count">{history.pending} pending sync</div>
       {:else if steps.includes(step)}
         <div id="count">0 pending for this setup</div>
       {/if}
     </div>
-    {#if step !== "locked" && step !== "opening"}
+    {#if step !== "locked" && step !== "opening" && step !== "pair"}
       <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={save}>Save short break</button>
     {/if}
   </footer>

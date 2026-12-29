@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+
+const json = JSON.stringify;
+
+export async function until(test, message) {
+  for (let i = 0; i < 150; ++i) {
+    if (await test()) return;
+    await delay(100);
+  }
+  throw Error(message);
+}
+
+export function controls(evaluate, page) {
+  const element = id => 'document.getElementById(' + json(id) + ')';
+  const visible = id => evaluate(element(id) + '?.checkVisibility()');
+  const wait = id => until(() => visible(id), "Missing visible #" + id);
+  const expect = (id, value) => until(() => evaluate(element(id) + '?.checkVisibility() && ' +
+    element(id) + '.innerText.startsWith(' + json(value) + ')'), "Unexpected #" + id);
+  async function fill(id, value) {
+    await wait(id);
+    await evaluate(element(id) + '.focus(); ' + element(id) + '.select()');
+    if (value) await page("Input.insertText", { text: value });
+    else for (const type of ["keyDown", "keyUp"])
+      await page("Input.dispatchKeyEvent", { type, key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+    assert.ok(await evaluate(element(id) + ".value.length === " + value.length), "Incomplete test input #" + id);
+  }
+  async function enter(id) {
+    await wait(id);
+    await until(() => evaluate('!' + element(id) + '.disabled'), "Still disabled #" + id);
+    await evaluate(element(id) + ".focus()");
+    assert.ok(await evaluate("document.activeElement === " + element(id)), "Focus missing on #" + id);
+    for (const type of ["keyDown", "keyUp"])
+      await page("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  }
+  async function accessible(role, name) {
+    const { nodes } = await page("Accessibility.getFullAXTree");
+    assert.ok(nodes.some(node => !node.ignored && node.role.value === role &&
+      (!name || node.name?.value.includes(name))), "Missing accessible " + role);
+  }
+  async function blocked() {
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "Setup overflows");
+    await enter("save");
+    await expect("save-result", "Nothing saved or queued.");
+    await expect("count", "0 pending");
+    await expect("access", "History locked");
+  }
+  async function credentials(user, action) {
+    if (action === "finish" && await visible("invitation")) await fill("invitation", user.code);
+    await fill("username", user.username);
+    await fill("password", user.password);
+    await fill("passphrase", user.passphrase);
+    await enter(action);
+  }
+  return { visible, wait, expect, fill, enter, accessible, blocked, credentials };
+}

@@ -5,11 +5,11 @@ import { waitForPage, withPhone } from "./android.mjs";
 
 // Each visit owns its tab until both browsers finish. Leaving the first
 // desktop visit waits for Chrome's actual exit before either can reopen.
-export async function rehearse({ stop, replace, restore, signal }, desktop, phone, quit) {
-  let completed = 0;
+export async function rehearse({ pair, stop, replace, restore, signal }, desktop, phone, quit) {
+  let completed = 0, verify;
   async function both(cold, steps) {
     signal.throwIfAborted();
-    await desktop(cold, left => phone(cold, async right => {
+    await desktop(cold, (left, desktopTab) => phone(cold, async (right, phoneTab) => {
       await steps(async (status, retry = false) => {
         for (const check of [left, right]) {
           signal.throwIfAborted();
@@ -17,17 +17,22 @@ export async function rehearse({ stop, replace, restore, signal }, desktop, phon
         }
         ++completed;
         signal.throwIfAborted();
-      });
+      }, desktopTab, phoneTab);
     }));
   }
-  await both(false, async check => {
+  await both(false, async (check, desktopTab, phoneTab) => {
     await check("Instance reachable");
+    verify = await pair(desktopTab, phoneTab);
+    assert.equal(typeof verify, "function", "Missing phone restart check");
+    signal.throwIfAborted();
     await stop();
   });
   assert.equal(completed, 1, "Missing preparation");
   await quit();
-  await both(true, async check => {
+  await both(true, async (check, _, phoneTab) => {
     await check("Service unavailable");
+    await verify(phoneTab);
+    signal.throwIfAborted();
     await replace();
     await check("Unexpected instance", true);
     await restore();
@@ -44,7 +49,7 @@ export function observer({ origin, api, instance, signal }, name, evaluate) {
     // A previous success or a second tab's request cannot satisfy a retry.
     const started = retry ? await evaluate(`(() => {
       if (!window.homeCheck ||
-          performance.getEntriesByName("${api}/instance", "resource").length !== ${count}) return;
+          performance.getEntriesByName("${origin}/api/instance", "resource").length !== ${count}) return;
       const start = performance.now();
       document.querySelector("#retry").click();
       return start;
@@ -57,7 +62,7 @@ export function observer({ origin, api, instance, signal }, name, evaluate) {
         const element = id => document.getElementById(id);
         if (!element("preparation")?.hasAttribute("data-ready") ||
             element("status").innerText === "Checking…") return;
-        const probes = performance.getEntriesByName("${api}/instance", "resource");
+        const probes = performance.getEntriesByName("${origin}/api/instance", "resource");
         return {
           requests: probes.length,
           fresh: probes.at(-1)?.initiatorType === "fetch" && probes.at(-1).startTime >= ${started},
@@ -99,7 +104,7 @@ export async function together(fixture, mode, host) {
           const navigation = await page("Page.navigate", { url });
           assert.ok(!navigation.errorText, "Desktop navigation failed");
           await waitForPage(evaluate, url);
-          await run(observer(fixture, "Desktop", evaluate));
+          await run(observer(fixture, "Desktop", evaluate), { evaluate, page });
         } finally {
           await page("Browser.close");
         }
@@ -109,7 +114,7 @@ export async function together(fixture, mode, host) {
   }
   await withPhone(fixture, host, (visit, quit) => {
     const label = mode === "emulator" ? "Android emulator" : "Physical Android";
-    const phone = (cold, run) => visit(cold, evaluate => run(observer(fixture, label, evaluate)));
+    const phone = (cold, run) => visit(cold, client => run(observer(fixture, label, client.evaluate), client));
     return rehearse(fixture, desktop, phone, quit);
   });
 }

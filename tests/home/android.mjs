@@ -66,7 +66,7 @@ export async function withPhone({ origin, signal }, host, run) {
             if (result.errorText) throw Error("Android navigation failed");
           }
           await waitForPage(evaluate, root);
-          await check(evaluate);
+          await check(client);
           keepForRestart = !cold;
         } finally {
           if (ownsData && !keepForRestart) await clear(client);

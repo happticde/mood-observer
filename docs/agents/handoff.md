@@ -21,16 +21,15 @@ for regression checks. [PR #89](https://github.com/happticde/mood-observer/pull/
 merged and passed its [push run](https://github.com/happticde/mood-observer/actions/runs/52312818851).
 Repeat both journeys for a separate [owner verdict on the integrated app](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
 
-**Offline unlock · [B2 #72](https://github.com/happticde/mood-observer/issues/72).**
-[B1 passed after merge](https://github.com/happticde/mood-observer/issues/71#issuecomment-8167823166)
-on [8e1a371](https://github.com/happticde/mood-observer/commit/8e1a371fc5d9b540b99d76d295997162138d5b17).
-For B2, start with a synthetic break and a cold offline restart. Expect
-a locked browser. Failed unlocks must preserve both accounts' pending edits.
-Use the existing issue to [match local checks to Actions](dev-env.md#matching-local-checks-to-github-actions)
-and [track process measures](../architecture/implementation-plan-v0.2.0.md#development-process)
-from the start. After B4, run the [integrated owner check](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4).
-The [two-device rehearsal](dev-env.md#desktop-and-android-together)
-checks connectivity only.
+**Phone pairing · [B3 #73](https://github.com/happticde/mood-observer/issues/73#issuecomment-8179150927).**
+[B2 passed after merge](https://github.com/happticde/mood-observer/issues/72#issuecomment-8178536281)
+on [50abf4d](https://github.com/happticde/mood-observer/commit/50abf4ddc43ef9540c3a0b00e319b5cda366a368).
+Recheck the [limited phone journey](dev-env.md#home-phone-pairing)
+on the B3 merge. Record desktop, emulator and authorized physical Android
+results separately. The phone's own break stays pending through restart.
+[B4 #74](https://github.com/happticde/mood-observer/issues/74) follows
+verified B3 integration. Check that the closed desktop later receives
+that break once. After B4, run the [integrated owner check](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4).
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)
