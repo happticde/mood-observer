@@ -95,11 +95,14 @@ The runner checks the license and bundle digests before starting enrollment.
 
 ```sh
 sh tests/postgres/check-isolation.sh 18 --registration
+node tests/offline/run.mjs "$package"
 node tests/postgres/parallel-enrollment.mjs --focused "$package" core
 ```
 
 The first step checks [invitation registration](#invitation-registration).
-The second runs `check-isolation.sh 18 --enrollment-group "$package" core`
+The second runs the [offline browser check](#offline-recording-and-restart)
+with simulated enrollment before the real core group. The focused runner
+calls `check-isolation.sh 18 --enrollment-group "$package" core`
 and requires all 27 [scenario results](../../tests/postgres/enrollment-results.mjs)
 in order and a clean exit. Keep the [full matrix](#parallel-enrollment)
 for final acceptance.
@@ -147,12 +150,29 @@ unchanged queue of another account. Check keyboard activation, accessible
 names and alerts. Inspect answers, storage, requests and logs in memory.
 The runner removes the profiles and downloaded documents on exit.
 
+The [reopening check](../../tests/home/reopen.mjs) continues with the same
+two accounts. Expire the server session before saving and exit Chrome.
+Restart once with the network disabled and once with the network available
+but both hosts stopped. Expect a locked screen without records or counts.
+Select the local account and use its separate passphrase. Check the original
+day, capture time and pending status against the protected record. Reject
+a wrong passphrase and a substituted record. Switch accounts, then try
+an incorrect account password through setup. Compare both encrypted queues
+after each attempt.
+
+Simulate a refused persistence request, a transaction abort, a full store,
+a lock during a write and suspension during unlock. Only a completed
+write can add a break. Interrupt the following list read, unlock again
+and find that break once. Keep the warning that clearing site data can
+erase pending edits.
+The [offline driver](#offline-recording-and-restart) also covers a worker,
+multiple tabs and eviction with simulated enrollment.
+
 The [connection check](../../tests/home/browser.mjs) uses a separate
 profile. Expect a cold restart, rejection of the second database's
 identity and two successful retries after restoring the original service.
 The separate isolation check covers the shared database fixture.
-Offline unlock of a completed enrollment, sync and manual screen reader
-validation remain separate checks.
+Phone pairing, delivery and manual accessibility checks remain separate.
 
 ### Desktop and Android together
 

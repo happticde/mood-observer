@@ -1,19 +1,23 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { firstBrowser, recoveryFile } from "../../first-browser";
+  import { firstBrowser, localAccounts, recoveryFile } from "../../first-browser";
+  import LocalHistory from "./LocalHistory.svelte";
   import type { Instance } from "../../probe";
   import { argon, hpke } from "../../providers";
 
   let { home }: { home: Instance } = $props();
   type Browser = ReturnType<typeof firstBrowser>;
-  type Step = "invite" | "document" | "check" | "finish" | "active" | "locked";
+  type Step = "opening" | "invite" | "document" | "check" | "finish" | "active" | "locked";
   const steps = ["invite", "document", "check", "finish"];
   let browser: Browser;
-  let step = $state<Step>("invite");
+  let step = $state<Step>("opening");
   let busy = $state(false);
   let failure = $state("");
   let result = $state("");
-  let pending = $state(0);
+  let accounts = $state<string[]>([]);
+  let account = $state("");
+  let history = $state<Awaited<ReturnType<Browser["history"]>>>();
+  let generation = 0;
   let invitation = $state("");
   let username = $state("");
   let password = $state("");
@@ -35,28 +39,56 @@
   }
 
   function locked() {
+    generation++;
     window.clearTimeout(timer);
     deadline = 0;
     clearSecrets();
     username = result = failure = "";
-    pending = 0;
+    history = undefined;
+    account = accounts.length === 1 ? accounts[0] : "";
+    resuming = false;
     step = "locked";
+  }
+
+  function accountLabel(id: string) {
+    const short = id.slice(0, 8);
+    return accounts.some(other => other !== id && other.startsWith(short)) ? id : short;
+  }
+
+  // Start without any online session, even after a failed sign-in or an
+  // account switch. close() also clears the form and the previous view.
+  function restart() {
+    browser.close();
+    browser = firstBrowser(home, argon, hpke, locked);
   }
 
   function checkIdle() {
     if (deadline && Date.now() >= deadline) browser.lock();
   }
 
-  function activity() {
-    checkIdle();
-    if (step === "locked" || (step === "invite" && !invitation)) return;
+  function startDeadline() {
     window.clearTimeout(timer);
     deadline = Date.now() + 300000;
     timer = window.setTimeout(() => browser.lock(), 300000);
   }
 
+  function activity() {
+    checkIdle();
+    if (step === "opening" || (step === "locked" && !passphrase) || (step === "invite" && !invitation)) return;
+    startDeadline();
+  }
+
   onMount(() => {
     browser = firstBrowser(home, argon, hpke, locked);
+    void localAccounts(home.origin).then(ids => {
+      accounts = ids;
+      if (step !== "opening") return;
+      if (ids.length) locked();
+      else step = "invite";
+    }).catch(() => {
+      locked();
+      failure = "Could not read local accounts. Check browser storage and reopen.";
+    });
     const hide = () => browser.close();
     window.addEventListener("pagehide", hide);
     document.addEventListener("visibilitychange", checkIdle);
@@ -149,33 +181,74 @@
     return run(async () => {
       const promise = browser.finish(username.trim(), password, passphrase, register ? invitation.trim() : undefined);
       clearSecrets();
-      await promise;
-      if (!isLocked()) await go("active");
+      const view = await promise;
+      checkIdle();
+      if (isLocked()) return;
+      if (!accounts.includes(view.account)) accounts.push(view.account);
+      history = view;
+      username = "";
+      await go("active");
     }, "Setup not confirmed. At home, try signing in to finish. If the account was not created, retry with the same invitation.");
+  }
+
+  async function unlock() {
+    checkIdle();
+    if (busy || !account || !passphrase) return;
+    const id = account, secret = passphrase;
+    restart();
+    startDeadline();
+    account = id;
+    const start = generation;
+    busy = true;
+    try {
+      const view = await browser.unlock(id, secret);
+      checkIdle();
+      if (start !== generation) return;
+      history = view;
+      await go("active");
+    } catch {
+      checkIdle();
+      if (start === generation)
+        failure = "Unlock failed. Check the account and local passphrase. Unfinished setup needs the home server.";
+    } finally { busy = false; }
   }
 
   async function save() {
     checkIdle();
     if (busy) return;
-    if (step !== "active") {
+    if (step !== "active" || !history) {
+      if (isLocked()) return;
       result = "Nothing saved or queued. Finish setup and unlock this browser first.";
       return;
     }
-    result = "";
+    result = failure = "";
     busy = true;
+    let committed = false;
     try {
-      const count = await browser.save();
+      await browser.save();
+      committed = true;
+      const view = await browser.history();
+      checkIdle();
       if (isLocked()) return;
-      pending = count;
-      result = "Short break saved locally.";
-    } catch {
-      if (!isLocked()) result = "Save unconfirmed. Check local storage before trying again.";
+      history = view;
+      result = "Short break saved locally. Pending sync.";
+    } catch (error) {
+      checkIdle();
+      if (isLocked()) return;
+      if (committed) {
+        browser.lock();
+        failure = "Saved locally, but the list could not be refreshed. Unlock to check before recording again.";
+      } else {
+        failure = error instanceof DOMException && error.name === "QuotaExceededError"
+          ? "Storage full. Break not saved. Free space without clearing this site's data."
+          : "Save failed. Check browser storage and try again.";
+      }
     } finally { busy = false; }
   }
 </script>
 
 <article aria-labelledby="setup-title">
-  {#if step !== "active" && step !== "locked" && !resuming}
+  {#if steps.includes(step) && !resuming}
     <ol aria-label="First browser setup">
       {#each ["Invitation", "Save", "Check", "Access"] as label, i}
         <li aria-current={steps[i] === step ? "step" : undefined}>
@@ -185,12 +258,13 @@
     </ol>
   {/if}
   <h1 id="setup-title" bind:this={title} tabindex="-1">
-    {#if step === "invite"}Set up your first browser
+    {#if step === "opening"}Opening local storage…
+    {:else if step === "invite"}Set up your first browser
     {:else if step === "document"}Save your recovery document
     {:else if step === "check"}Check your saved copy
     {:else if step === "finish"}{resuming ? "Continue setup at home" : "Both parts checked locally"}
     {:else if step === "locked"}Browser locked
-    {:else}{pending ? "Short breaks" : "Your first browser is ready"}{/if}
+    {:else}{history?.entries.length ? "Short breaks" : "Your first browser is ready"}{/if}
   </h1>
   {#if step === "invite"}
     <p>Use a test invitation and synthetic data only. To start over after an interrupted check, discard the unverified copy and save a new one.</p>
@@ -200,6 +274,9 @@
       <button id="begin" disabled={busy} onclick={begin}>Check invitation</button>
       <button id="continue" class="secondary" disabled={busy}
         onclick={() => { resuming = true; void go("finish"); }}>Continue verified setup</button>
+      {#if accounts.length}
+        <button class="secondary" disabled={busy} onclick={() => browser.lock()}>Back to local unlock</button>
+      {/if}
     </div>
   {:else if step === "document"}
     <p>Keep this file somewhere safe outside this browser. Anyone with the file has both secrets.</p>
@@ -232,15 +309,32 @@
     <small>For registration, use at least six characters with upper and lower case, a number and a symbol.</small>
     <label for="invitation">Same invitation · only for registration</label>
     <input id="invitation" type="password" autocomplete="off" disabled={busy} bind:value={invitation} />
-  {:else if step === "active"}
-    {#if !pending}
-      <p>This browser has full access to your history. This does not give you administrator rights.</p>
+  {:else if step === "active" && history}
+    <div class="actions">
+      <span>Local account {accountLabel(history.account)}</span>
+      <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
+    </div>
+    <LocalHistory {history} />
+  {:else if step === "locked"}
+    {#if accounts.length}
+      <p>Use your local passphrase, even when the home server is offline.</p>
+      <label for="account">Local account</label>
+      <select id="account" bind:value={account} disabled={busy} onchange={() => { passphrase = failure = ""; }}>
+        {#if accounts.length > 1}<option value="">Choose an account</option>{/if}
+        {#each accounts as id}
+          <option value={id}>{accountLabel(id)}</option>
+        {/each}
+      </select>
+      <label for="passphrase">Local passphrase</label>
+      <input id="passphrase" type="password" autocomplete="off" disabled={busy} bind:value={passphrase}
+        onkeydown={event => { if (event.key === "Enter") void unlock(); }} />
+      <button id="unlock" disabled={busy || !account || !passphrase} onclick={unlock}>Unlock locally</button>
     {/if}
-    <p>Test encryption only. Unsynced breaks can be lost if the browser clears site data.</p>
-    <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
-  {:else}
-    <p>Reopen to start or continue setup. Unlocking a completed account is outside this setup test.</p>
-    <button onclick={() => location.reload()}>Reopen</button>
+    <div class="actions">
+      <button id="setup" class="secondary" disabled={busy} onclick={() => { restart(); void go("invite"); }}>
+        Start or continue setup
+      </button>
+    </div>
   {/if}
   {#if step === "check" || step === "finish"}
     <label for="passphrase">{step === "check" ? "Choose a local passphrase" : "Local passphrase"}</label>
@@ -260,9 +354,15 @@
   <footer>
     <div>
       <strong id="access">{step === "active" ? "Full history" : "History locked"}</strong>
-      {#if step !== "locked"}<div id="count">{pending} pending{step === "active" ? "" : " for this setup"}</div>{/if}
+      {#if history}
+        <div id="count">{history.pending} pending sync</div>
+      {:else if steps.includes(step)}
+        <div id="count">0 pending for this setup</div>
+      {/if}
     </div>
-    <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={save}>Save short break</button>
+    {#if step !== "locked" && step !== "opening"}
+      <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={save}>Save short break</button>
+    {/if}
   </footer>
   <p id="save-result" role="status">{result}</p>
 </article>
@@ -277,7 +377,9 @@
   dt:first-child { margin: 0; }
   dd { font: inherit; }
   label { display: block; font-weight: 600; margin-top: .75rem; }
-  input { box-sizing: border-box; width: 100%; padding: .65rem; margin: .25rem 0; font: inherit; border: 1px solid var(--accent); border-radius: .5rem; }
+  input, select { box-sizing: border-box; width: 100%; padding: .65rem; margin: .25rem 0; font: inherit; border: 1px solid var(--accent); border-radius: .5rem; }
+  #unlock { margin-top: .75rem; }
+  .actions span { overflow-wrap: anywhere; }
   .actions, footer { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.25rem; align-items: center; }
   footer { justify-content: space-between; padding-top: 1rem; border-top: 1px solid var(--line); }
   button { padding: .65rem .9rem; font-size: .93rem; min-height: 44px; }

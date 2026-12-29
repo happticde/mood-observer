@@ -61,13 +61,16 @@ jobs:
       - *images
       - name: Check invitation registration on PostgreSQL 18
         run: sh tests/postgres/check-isolation.sh 18 --registration
-      - name: Check core enrollment in Chrome on PostgreSQL 18
+      - name: Check offline restarts and PostgreSQL 18 core enrollment in Chrome
         run: |
           bundle=$(mktemp -d)
           trap 'rm -rf "$bundle"' EXIT
           curl --fail --silent --show-error --retry 3 -o "$bundle/bundle.tgz" \
             https://registry.npmjs.org/hash-wasm/-/hash-wasm-4.13.0.tgz
           tar -xzf "$bundle/bundle.tgz" -C "$bundle" package/LICENSE package/dist/argon2.umd.min.js
+          echo "Checking offline restarts in Chrome"
+          node tests/offline/run.mjs "$bundle/package"
+          echo "Checking core enrollment in Chrome on PostgreSQL 18"
           node tests/postgres/parallel-enrollment.mjs --focused "$bundle/package" core
 
   desktop-and-android:

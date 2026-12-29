@@ -30,7 +30,7 @@ export async function snapshot() {
 }
 
 // Simulate a lock, quota failure or rollback. Even a successful request is not a commit.
-async function interrupt(reason) {
+export async function interrupt(reason, selector = "#record") {
   const store = IDBObjectStore.prototype, add = store.add;
   try {
     return await new Promise(resolve => {
@@ -48,7 +48,7 @@ async function interrupt(reason) {
         }
         return request;
       };
-      document.querySelector("#record").click();
+      document.querySelector(selector).click();
     });
   } finally {
     store.add = add;

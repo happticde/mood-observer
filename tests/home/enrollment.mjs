@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { inBrowser } from "../interop/chrome.mjs";
+import { checkReopening } from "./reopen.mjs";
 
 const json = JSON.stringify;
 const same = (left, right) => json(left) === json(right);
@@ -77,6 +78,7 @@ function inspect(rows, { passphrase, root }, api, status, saved, secrets) {
   const { revision } = decode(open(key, "attempt", attempt.value, attempt.key));
   assert.ok(decode(edit.observation).kind === "break" && revision.record[9] === record.key.at(-1) &&
     same(revision.record.slice(3, 8), root.slice(3, 8)), "Expected a break from the first browser");
+  return { day: edit.day, at: decode(edit.observation).at };
 }
 
 function controls(evaluate, page) {
@@ -146,15 +148,22 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
       JOIN mood.local_accounts a USING (account_id) WHERE a.username = '${username}'`);
     assert.ok(result === json(root), "Unexpected first browser in the service");
   }
-  const visit = (offline, run, directory = profile) => inBrowser(directory, origin, offline,
+  const visit = (offline, run, { directory = profile, reopen = false } = {}) => inBrowser(directory, origin, offline,
     async (evaluate, network, page) => {
       const ui = controls(evaluate, page);
-      assert.ok(await ui.visible("begin"), "The home page must offer first setup");
       if (otherRows) await page("Emulation.setDeviceMetricsOverride",
         { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
-      await ui.accessible("button", "Check invitation");
-      await ui.accessible("button", "Save short break");
-      await ui.blocked();
+      if (reopen) {
+        await ui.wait("unlock");
+        await ui.expect("access", "History locked");
+        assert.ok(!await ui.visible("count") && !await ui.visible("entries"));
+      } else {
+        if (otherRows && directory === profile) await ui.enter("setup");
+        await ui.wait("begin");
+        await ui.accessible("button", "Check invitation");
+        await ui.accessible("button", "Save short break");
+        await ui.blocked();
+      }
       async function rows(vaults, edits) {
         const data = await evaluate(`(${storage})()`);
         const serialized = json(data);
@@ -236,7 +245,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         inspect(data, user, api, "active", true, secrets);
         return data;
       }
-      await run({ ...ui, network, challenge, verify, save, rows, evaluate });
+      await run({ ...ui, network, challenge, verify, save, rows, evaluate, until });
       assert.ok(secrets.every(value => !diagnostics.includes(value)), "Setup secret in browser diagnostics");
       assert.equal((await page("Network.getCookies", { urls: [origin, api] })).cookies.length, 0);
     }, { pin, readySelector: "#preparation[data-ready]", observe: data => { diagnostics += data; } });
@@ -334,14 +343,30 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
     });
     counts(2, 2);
     committed(user);
+    let before;
     await visit(true, async ui => {
       await ui.network(false);
       await ui.enter("retry");
       await ui.expect("status", "Instance reachable");
       await ui.enter("continue");
       await ui.credentials(user, "resume");
-      await ui.save(user, 2);
+      await ui.expect("access", "Full history");
+      const expired = sql(`UPDATE mood.sessions SET expires_at = clock_timestamp()
+        WHERE account_id = '${user.root[4]}' AND expires_at > clock_timestamp() RETURNING 1`);
+      assert.match(expired, /^1(?:\n1)*$/, "Expected a live session before expiry");
+      before = await ui.save(user, 2);
+      await ui.enter("lock");
+      await ui.expect("access", "History locked");
+      assert.ok(!await ui.visible("count") && !await ui.visible("entries"));
+      assert.ok(same(before, await ui.rows(2, 2)), "Lock changed local data");
     });
+    await checkReopening({
+      visit: (offline, run) => visit(offline, run, { reopen: true }),
+      stop, restore, user, other, before, attempts,
+      saved: inspect(before, user, api, "active", true, secrets),
+      control: inspect(before, other, api, "active", true, secrets),
+    });
+    assert.equal(sql("SELECT count(*) FROM mood.revisions"), "0");
     await visit(false, async ui => {
       await ui.fill("invitation", user.code);
       await ui.enter("begin");
@@ -350,7 +375,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
       assert.ok(!await ui.visible("download"));
       await ui.blocked();
       await ui.rows(0, 0);
-    }, join(temp, "replay"));
+    }, { directory: join(temp, "replay") });
     assert.deepEqual(attempts("/enrollment").map(call => call.status), [200, 200, 200]);
     assert.equal(attempts("/register").length, 2);
     counts(2, 2);

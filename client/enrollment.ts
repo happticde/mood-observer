@@ -277,9 +277,12 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     },
     async localBreaks(accountId: string) {
       const device = authorized(accountId);
-      const view = await breakList(device, await device.writer().records(device.check));
+      const state = await device.writer().records(device.check);
+      const pending = new Set(state.pendingIds);
+      const view = await breakList(device, state);
       const calendar = device.transfer.calendar(), rights = device.grant();
-      const active = view.active.map(entry => {
+      const active = view.active.map(row => {
+        const entry = { ...row, pending: !row.recovered && pending.has(row.operation) };
         if (entry.recovered || !calendar || !entry.at || entry.calendar === calendar.calendar)
           return { ...entry, correction: undefined, restricted: false };
         const proposed = captureBreak(new Date(entry.at), calendar).day;
