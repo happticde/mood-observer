@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pair a phone · Mood Observer</title>
+  <link rel="stylesheet" href="/pair.css">
+  <script defer src="/pair.js"></script>
+</head>
+<body>
+  <header><strong>Mood Observer</strong><span>Pairing preview</span></header>
+  <main>
+    <div class="lake" aria-hidden="true"></div>
+    <article>
+      <p id="device"></p>
+      <div id="view"></div>
+      <p role="alert" id="notice"></p>
+      <button id="retry" hidden>Try again</button>
+    </article>
+  </main>
+  <footer>Test data only. This preview simulates access and discards passwords.</footer>
+
+  <template data-stage="start">
+    <h1>Pair a phone</h1>
+    <p>Connect your phone to your test account at home. You decide which phone gets access.</p>
+    <button id="invite">Show QR code</button>
+  </template>
+  <template data-stage="invited">
+    <h1>Scan with your phone</h1>
+    <p>Use your camera to open the link. Keep this window open.</p>
+    <img id="qr" hidden alt="One-time pairing QR code for the test phone">
+    <p class="note">One scan · Expires at <time></time></p>
+    <a id="preview" target="_blank" rel="noopener noreferrer">Simulate a scan in a new tab</a>
+  </template>
+  <template data-stage="scanned">
+    <h1>Code scanned</h1>
+    <p>Waiting for the phone to finish setting up its local password. It has no access yet.</p>
+  </template>
+  <template data-stage="password">
+    <h1>Create a local password</h1>
+    <p>You’ll use it to unlock Mood Observer on this phone, even offline.</p>
+    <form novalidate autocomplete="off">
+      <label for="pass">Local password</label>
+      <input id="pass" type="password" minlength="15" maxlength="1024" autocomplete="off"
+        aria-describedby="hint error" required>
+      <p class="note" id="hint">Use at least 15 characters. Pick a made-up password for this test.</p>
+      <p role="alert" id="error"></p>
+      <button id="request">Set local password</button>
+    </form>
+  </template>
+  <template data-stage="waiting">
+    <h1 id="waiting">Waiting for approval</h1>
+    <p>Keep this screen open. Your desktop should show the same label.</p>
+    <strong id="match"></strong>
+    <p class="note">You’ll see the result here automatically.</p>
+  </template>
+  <template data-stage="review">
+    <h1>Is this your phone?</h1>
+    <p>Approve only if this label matches the one on your phone.</p>
+    <strong id="match"></strong>
+    <p id="scope">The phone gets your current indicators, scoring rules, recommendations and settings,
+      plus entries from midnight on <time></time> (Europe/Berlin). Earlier days stay private.</p>
+    <p class="note">This preview simulates your local desktop authentication.</p>
+    <button id="approve">Labels match · Approve phone</button>
+    <button class="secondary" id="decline">Decline</button>
+  </template>
+  <template data-stage="sending">
+    <h1>Phone approved</h1>
+    <p>Waiting for the phone to receive its settings.</p>
+  </template>
+  <template data-stage="paired">
+    <div id="paired">
+      <h1>Phone paired</h1>
+      <p>Current settings received. Short break is ready.</p>
+      <p class="note">History from <time></time> (Europe/Berlin) may still be arriving.</p>
+    </div>
+  </template>
+  <template data-stage="stopped">
+    <h1 id="stopped">Pairing stopped</h1>
+    <p>This request is closed or the code is no longer valid. Start again on the desktop with a new code.</p>
+  </template>
+</body>
+</html>
