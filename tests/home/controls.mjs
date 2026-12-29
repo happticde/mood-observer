@@ -56,9 +56,27 @@ export function controls(evaluate, page) {
 }
 
 // Run in the disposable browser. Never open a missing database just to inspect it.
-export async function storage() {
+export async function storage(navigated = false) {
   const names = await indexedDB.databases();
-  if (localStorage.length || sessionStorage.length || document.cookie ||
+  // SvelteKit saves scroll positions when a scan replaces a document.
+  // No application values, snapshots, credentials or URLs may be stored.
+  const unexpected = Object.entries(sessionStorage).some(([key, value]) => {
+    if (!navigated || !["sveltekit:snapshot", "sveltekit:navigation-snapshot", "sveltekit:history-info"].includes(key))
+      return true;
+    const data = JSON.parse(value);
+    if (typeof data !== "object" || !data || Array.isArray(data)) return true;
+    for (const [id, entry] of Object.entries(data)) {
+      if (!/^\d{1,16}$/.test(id) || !entry || typeof entry !== "object" || Array.isArray(entry)) return true;
+      for (const [field, item] of Object.entries(entry)) {
+        if (key !== "sveltekit:history-info") return true;
+        if (field === "resetIndex" && Number.isSafeInteger(item)) continue;
+        if (field !== "scroll" || !item || typeof item !== "object" || Array.isArray(item)) return true;
+        if (Object.entries(item).some(([axis, n]) => !["x", "y"].includes(axis) || !Number.isFinite(n))) return true;
+      }
+    }
+    return false;
+  });
+  if (localStorage.length || unexpected || document.cookie ||
       names.some(entry => entry.name !== "mood-observer")) throw Error("Unexpected storage");
   const result = { vaults: [], records: [], attempts: [] };
   if (!names.length) return result;

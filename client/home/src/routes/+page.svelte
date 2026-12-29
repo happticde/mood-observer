@@ -5,6 +5,7 @@
   import "../../home.css";
 
   let setup = $state<Instance>();
+  let scan = $state("");
   let status = $state("Checking…");
   let latest = 0;
   let ready = $state(false);
@@ -33,6 +34,12 @@
   }
 
   onMount(() => {
+    function readLink() {
+      if (!location.hash.startsWith("#pair=")) return;
+      scan = location.hash;
+      window.history.replaceState(window.history.state, "", "/");
+    }
+    readLink();
     const { instance, service } = document.documentElement.dataset;
     if (!instance || !service) return;
     setup = { instance, origin: service };
@@ -40,7 +47,11 @@
     const incomplete = () => { preparation = "Offline setup incomplete. Reopen with the publisher running."; };
     const timer = setTimeout(incomplete, 15000);
     prepare().catch(incomplete).finally(() => clearTimeout(timer));
-    return () => clearTimeout(timer);
+    window.addEventListener("hashchange", readLink);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("hashchange", readLink);
+    };
   });
 </script>
 
@@ -51,7 +62,7 @@
 <main>
   <header>Mood Observer <span>Test instance</span></header>
   {#if setup?.origin.startsWith("https://") && ready}
-    <FirstBrowser home={setup} checkHome={check} />
+    <FirstBrowser home={setup} checkHome={check} bind:scan />
     <h2>Home connection</h2>
   {:else}
     <h1>Home connection</h1>

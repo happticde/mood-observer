@@ -42,7 +42,7 @@ export function phonePairing(session: Session, device: Device, account: string) 
       if (code) await exchange("pair-request", code, await pair.submit());
       return { step: "request", target, expired };
     }
-    if (!applicant && (!offered || (expired && await pair.retireExpiredOffer()))) {
+    if (!applicant && (!offered || await pair.retireExpiredOffer())) {
       const { root, signature, package: sealed, proof } = pair.invitation();
       const code = nonce(4);
       await exchange("first-full", code, [...root, signature, sealed, proof]);
@@ -50,7 +50,10 @@ export function phonePairing(session: Session, device: Device, account: string) 
     }
     const review = await pair.review();
     if (!applicant && !confirmed) await exchange("pair-offer", review.target, review.offer);
-    if (response && !expired) await exchange("pair-answer", review.target, response);
+    // The QR deadline can precede the signed request's expiry. A verified
+    // approval already covers this answer, even after a lost activation reply.
+    if (response && !expired && !await pair.hasApproval())
+      await exchange("pair-answer", review.target, response);
     return {
       step: confirmed ? (applicant ? "configure" : "approve") : "compare", applicant,
       target: review.target, firstDay: review.firstDay, exposure: review.exposure, fingerprint: review.fingerprint,

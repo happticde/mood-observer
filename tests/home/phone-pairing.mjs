@@ -15,6 +15,8 @@ export function screen({ evaluate, page }) {
     await ui.enter(action);
     if (code) await ui.fill("pair-code", code);
     await ui.fill("pair-name", user.username);
+    await ui.accessible("textbox", "Account password");
+    await ui.accessible("textbox", "Local password");
     await ui.fill("pair-password", user.password);
     await ui.fill("pair-secret", user.passphrase);
     await ui.enter("pair-login");
@@ -82,6 +84,7 @@ async function prepareBreaks(ui, day) {
 
 export async function approvePhone(left, right, user, applicant, day, audit) {
   await left.login(user, "pair-local");
+  await left.enter("manual-pair");
   let invitation = await left.text("invite-code");
   if (audit) {
     audit.local(applicant.passphrase);
@@ -134,8 +137,9 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
       // here must not look for a receipt under the retired phone identity.
       await left.enter("cancel-pair");
       await selectDesktop();
-      await until(async () => await left.visible("invite-code") || await left.visible("pair-error"), "Missing new invitation");
+      await until(async () => await left.visible("manual-pair") || await left.visible("pair-error"), "Missing new invitation");
       assert.ok(!await left.visible("pair-error"), "Expired attempt still blocking the replacement phone");
+      await left.enter("manual-pair");
       invitation = await left.text("invite-code");
       await right.enter("cancel-pair");
       await right.login(applicant, "join-phone", invitation);
@@ -175,6 +179,7 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
     assert.ok(!await left.visible("approve"));
     await compare(left, fromPhone, "confirm");
     await left.wait("approve");
+    await left.accessible("textbox", "Local password for Mood Observer on this desktop");
     return fingerprint;
   }
 
@@ -193,12 +198,13 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
     await left.evaluate("window.clock = Date.now; Date.now = () => clock() + 180000; void 0");
     await right.evaluate("Date.now = () => clock() + 180000; void 0");
     await selectDesktop();
+    await left.enter("manual-pair");
     invitation = await left.text("invite-code");
     assert.ok(first !== await exchange(false), "Renewal must replace the comparison");
     await right.evaluate("Date.now = clock; void 0");
     assert.equal(approvals(), "0");
     await approve(applicant.passphrase);
-    await left.wait("pair-error");
+    await left.expect("pair-error", "Approval unconfirmed. Check the local password for Mood Observer on this desktop.");
     assert.equal(approvals(), "0");
     // A suspended page can miss the lock timer. Inspecting the grant
     // must not lead to another dispatch after the local deadline.

@@ -70,3 +70,10 @@ iteration a concrete way to check that decision.
 - **Before optional external sign-in (F-022).** Define [account creation and linking](../architecture/decisions/004-account-sign-in.md#open-decisions).
 - **Before distribution.** Choose the open-source license and document supported
   self-hosting modes. Standalone delivery has no committed date.
+
+## Deferred work
+
+Schedule dedicated accessibility improvements and manual keyboard, screen
+reader and color-independent checks after the other planned project work.
+The owner assigned this work the lowest priority in
+[D-054](product-decisions.md#accessibility-priority). It has no target release.

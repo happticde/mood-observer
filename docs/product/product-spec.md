@@ -39,9 +39,13 @@ issues and tests. Evaluate the development process separately from user outcomes
 ## First daily use
 
 Set up personal indicators on the phone or in a desktop browser without
-installation. Authorize the phone at home. Away from home, record and
-correct events offline. When the home server is reachable again, sync even
-if the desktop is closed. The desktop receives changes when it next connects.
+installation. [Pair the phone at home](user-journeys.md#pair-a-phone-at-home)
+with one QR scan and one local password on the phone. Approve with the
+local password for Mood Observer on the desktop. Away from home, record and
+correct events offline. At home, sync even if the desktop is closed. Once
+the paired browser is locally unlocked, [sign in for sync](user-journeys.md#sign-in-for-sync-after-local-unlock)
+with just the account username and account password. The desktop receives
+changes when it next connects.
 
 Choose [one device](product-decisions.md#first-use-at-home-and-away) to
 offer a voluntary self-check after unlock on the first opening of the day.

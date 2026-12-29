@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import type { firstBrowser } from "../../first-browser";
   import type { Comparison } from "../../phone";
+  import QrPairing from "./QrPairing.svelte";
 
   type Browser = ReturnType<typeof firstBrowser>;
   let { browser, selected, forSync, checkIdle, remember, finish }: {
@@ -10,7 +11,7 @@
     forSync: boolean;
     checkIdle: () => void;
     remember: (account: string) => void;
-    finish: () => Promise<void>;
+    finish: (message?: string) => Promise<void>;
   } = $props();
 
   let name = $state("");
@@ -21,7 +22,9 @@
   let busy = $state(false);
   let error = $state("");
   let view = $state<Comparison>();
-  let heading: HTMLHeadingElement;
+  let qr = $state(false);
+  let manual = $state(false);
+  let heading = $state<HTMLHeadingElement>();
 
   async function run(action: () => Promise<Comparison | undefined>, message: string) {
     checkIdle();
@@ -45,7 +48,11 @@
   }
 
   async function login() {
-    const result = await browser.connectPhone(name.trim(), password, secret, selected, code.trim().toLowerCase(), forSync);
+    if (forSync) {
+      await browser.signInForSync(selected, name.trim(), password);
+      return { step: "ready" as const };
+    }
+    const result = await browser.connectPhone(name.trim(), password, secret, selected, code.trim().toLowerCase());
     if (result) remember(result.account);
     return result?.view;
   }
@@ -61,6 +68,9 @@
   }
 </script>
 
+{#if qr}
+  <QrPairing {browser} {checkIdle} {remember} {finish} />
+{:else}
 <div class="pairing">
   <h2 tabindex="-1" bind:this={heading}>
     {#if !view}Sign in at home
@@ -71,33 +81,44 @@
     {:else}Check for approval{/if}
   </h2>
   {#if !view}
-    {#if !selected}
+    {#if forSync}
+      <p>This browser is unlocked. Sign in with the account for {selected.slice(0, 8)} to sync.</p>
+    {:else if !selected}
       <p>On your enrolled desktop, choose Pair a phone. Enter the invitation shown there. It expires in ten minutes.</p>
       <label for="pair-code">Desktop invitation</label>
       <input id="pair-code" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} bind:value={code} />
     {:else}
-      <p>Continue with local account {selected.slice(0, 8)}. Your passphrase stays on this device.</p>
+      <p>Continue with local account {selected.slice(0, 8)}. Your local password stays on this device.</p>
     {/if}
     <label for="pair-name">Account username</label>
     <input id="pair-name" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} bind:value={name} />
     <label for="pair-password">Account password</label>
     <input id="pair-password" type="password" autocomplete="off" disabled={busy} bind:value={password} />
-    <label for="pair-secret">{selected ? "Local passphrase" : "Phone passphrase"}</label>
-    <input id="pair-secret" type="password" autocomplete="off" disabled={busy} bind:value={secret} />
+    {#if !forSync}
+      <label for="pair-secret">Local password</label>
+      <input id="pair-secret" type="password" autocomplete="off" disabled={busy} bind:value={secret} />
+    {/if}
     {#if !selected}
-      <p>Choose 15 to 1024 characters, different from your password. For a retry, use the same local passphrase.
+      <p>Choose a local password for this phone. Use 15 to 1024 characters and make it different from your account password.
+        For a retry, use the same local password.
         A new invitation replaces an expired, unapproved request.</p>
     {/if}
     <button id="pair-login" disabled={busy} onclick={() => run(login, forSync
-      ? "Could not sign in. Check your home connection, account and passphrase. Pending edits stay on this device."
-      : "Could not connect. Check the account, passphrase and invitation. Use local pairing to resume a request.")}>
+      ? "Could not sign in. Check your home connection, account username and account password. Pending edits stay on this device."
+      : "Could not connect. Check the account, local password and invitation. Use local pairing to resume a request.")}>
       {forSync ? "Sign in to sync" : "Sign in to pair"}
     </button>
   {:else if view.step === "invite"}
-    <p>Choose Join on this phone on the other screen. Enter this invitation within ten minutes.</p>
-    <p class="code" id="invite-code">{view.code}</p>
-    <button id="offer" disabled={busy} onclick={() => run(() => browser.pairing().offer(view!.code!),
-      "Could not find a matching phone. Check the request and retry.")}>Find phone request</button>
+    <p>Scan on your phone and choose one local password. Keep this window open to approve it.</p>
+    <button id="show-qr" disabled={busy} onclick={() => qr = true}>Show QR code</button>
+    <button class="cancel" id="manual-pair" aria-expanded={manual} disabled={busy}
+      onclick={() => manual = !manual}>Pair without a camera</button>
+    {#if manual}
+      <p>Choose Join on this phone on the other screen. Enter this invitation within ten minutes.</p>
+      <p class="code" id="invite-code">{view.code}</p>
+      <button id="offer" disabled={busy} onclick={() => run(() => browser.pairing().offer(view!.code!),
+        "Could not find a matching phone. Check the request and retry.")}>Find phone request</button>
+    {/if}
   {:else if view.step === "request"}
     <p>Choose Find phone request on your desktop, then check for the comparison here.
       If the desktop cannot find this request, stop and join again with its invitation.</p>
@@ -118,10 +139,10 @@
         onclick={() => run(() => browser.pairing().confirm(group.trim().toLowerCase()),
           "Comparison not confirmed. Check both screens and the phone response.")}>All groups match</button>
     {:else}
-      <label for="approve-secret">Confirm with your local passphrase</label>
+      <label for="approve-secret">Local password for Mood Observer on this desktop</label>
       <input id="approve-secret" type="password" autocomplete="off" disabled={busy} bind:value={secret} />
       <button id="approve" disabled={busy} onclick={() => run(approve,
-        "Approval unconfirmed. Retry at home with the same phone and local passphrase.")}>Approve limited access</button>
+        "Approval unconfirmed. Check the local password for Mood Observer on this desktop. Retry at home with the same phone.")}>Approve limited access</button>
     {/if}
   {:else}
     <p>Use the last group below to confirm on your desktop. Recording starts after this phone verifies its settings.</p>
@@ -134,6 +155,7 @@
   {#if busy}<p role="status">Working…</p>{/if}
   {#if error}<p role="alert" id="pair-error">{error}</p>{/if}
 </div>
+{/if}
 
 <style>
   h2 { font-size: 1.15rem; }

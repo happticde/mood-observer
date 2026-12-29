@@ -10,10 +10,10 @@ as described in [D-048](product-decisions.md#a2-feedback-on-ten-indicators).
 ## Set up the first browser
 
 1. At home, check a single-use invitation. Save one [recovery document](../architecture/decisions/006-local-account-recovery.md#one-recovery-document)
-   outside the browser. The account code resets the password. The content
+   outside the browser. The account code resets the account password. The content
    key restores encrypted content. Keep both private.
 2. Read one requested group from each part of the saved copy. Choose a
-   separate local passphrase. Both answers are checked on this browser,
+   separate **Local password** to unlock this browser. Both answers are checked here,
    even offline. An empty, partial or incorrect answer leaves history
    locked. A save attempt creates neither a record nor a queued change.
 3. Restart offline before verification. Discard the unfinished copy and
@@ -21,7 +21,7 @@ as described in [D-048](product-decisions.md#a2-feedback-on-ten-indicators).
    protected setup survives a restart. No observation can be saved yet.
 4. Finish registration and activation at home. If the registration reply
    was lost, try signing in first. Continue on this browser with the same
-   local passphrase. Reusing the invitation cannot create another account
+   local password. Reusing the invitation cannot create another account
    or grant. Another account's pending break remains unchanged.
 5. Only completed activation gives the first browser full history. It
    grants no administrator rights. Save a short break offline. Only that
@@ -30,6 +30,40 @@ as described in [D-048](product-decisions.md#a2-feedback-on-ten-indicators).
 
 This [owner decision](product-decisions.md#first-browser-setup) covers
 F-016 and F-017. Repeat with synthetic data during integrated validation.
+
+## Pair a phone at home
+
+1. A signed-in, authorized desktop offers a one-time QR code. Scan it
+   with the phone. Set one local password. The phone needs no invitation
+   to type, account name, account password or comparison to enter.
+2. The phone waits. On the desktop, check that this is the intended phone
+   and review what it will receive. Decline an unexpected request. A
+   cancelled, expired or reused code gives no new access. Existing devices
+   and their pending edits stay unchanged.
+3. Confirm with **Local password for Mood Observer on this desktop**.
+   This is the password used to unlock the app in the desktop browser.
+   The phone finishes automatically after verifying the current settings.
+   It can record “Short break” even while
+   eligible history is arriving. Earlier days remain private.
+
+Use the [same terminology](product-decisions.md#pairing-a-phone-at-home)
+for [QR approval](../agents/dev-env.md#qr-pairing) and
+[pairing without a camera](../agents/dev-env.md#home-phone-pairing).
+Continue with the
+[integrated offline journey](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4).
+
+## Sign in for sync after local unlock
+
+1. Save a short break on the paired phone. Restart offline and enter
+   **Local password** to see the pending break.
+2. At home, keep the desktop closed. While the phone stays unlocked,
+   **Sign in to sync** shows only **Account username** and **Account password**.
+   After signing in, **Sign in again** shows the same two fields.
+3. Reject a different account or a different history for the same account.
+   Leave both accounts' pending edits unchanged. After a manual lock or
+   inactivity lock, require **Local password** again before showing records.
+
+Repeat on the paired desktop under [D-053](product-decisions.md#signing-in-after-local-unlock).
 
 ## Take more breaks without waiting for a warning
 
@@ -40,10 +74,11 @@ F-016 and F-017. Repeat with synthetic data during integrated validation.
    internet but cannot reach the home server. They open the app, unlock
    locally and see the self-check.
    One tap records the break without answering, skipping or seeing a signal.
-3. They close and reopen offline. The break is visible as pending. They take
-   and record two further breaks. Back at home, they reopen the app while
-   the desktop is closed. They sign in again to sync. Until then all three
-   breaks stay pending. Sync twice, then close the phone app.
+3. They reopen offline and unlock locally. The break is visible as pending.
+   They take and record two further breaks. At home, with the desktop closed,
+   they reopen the app, unlock and [sign in for sync](#sign-in-for-sync-after-local-unlock).
+   All three breaks stay pending until confirmed. Sync twice, then close
+   the phone app.
 4. The desktop later shows exactly three breaks. Undo the middle break and
    sync with the phone offline. Next time the phone connects it shows only
    the first and third breaks. Another account's pending edit stays intact.

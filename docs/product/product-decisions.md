@@ -140,3 +140,46 @@ Label the saved result “Result at check-in” and keep its
 [original explanation and provisional status](domain-model.md#daily-signal)
 with each comparison. Apply [D-049](#when-to-show-the-daily-signal) before
 showing the list.
+
+### Pairing a phone at home
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-052 | To [pair a phone](user-journeys.md#pair-a-phone-at-home), scan a QR code from an authorized desktop and set one local password on the phone. Keep explicit approval on the desktop. | In the [B4 trial](https://github.com/happticde/mood-observer/issues/74) the owner rejected entering an invitation, account name, account password and local password on the phone. |
+
+This changes the phone interaction for additional enrollment only. Keep
+[account sign-in and device approval](../architecture/decisions/007-device-revocation.md#who-can-change-device-access)
+distinct. On 2026-12-29 the owner accepted the
+[interaction example](../agents/dev-env.md#phone-pairing-prototype) and
+requested integration. The [integrated exchange](../architecture/security-architecture.md#qr-pairing-in-the-home-test-instance)
+uses the signed-in desktop to sponsor a single request. The phone receives
+no account session and [signs in separately for sync](#signing-in-after-local-unlock).
+First setup, recovery and the D-034 history boundary are unchanged.
+The integrated B4 verdict is separate.
+
+During the integrated trial the owner needed clarification about the
+approval password. Use **Local password** for the password that unlocks
+Mood Observer in a particular browser. Use **Account password** for
+account sign-in. Both pairing methods must explicitly identify the local
+password for Mood Observer on the desktop at approval and on retry.
+
+### Signing in after local unlock
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-053 | While the same paired browser remains locally unlocked, [sign in for sync](user-journeys.md#sign-in-for-sync-after-local-unlock) with just the account username and account password. | After the offline Android trial in [B4](https://github.com/happticde/mood-observer/issues/74), the owner wanted to avoid entering the local password twice. |
+
+Never save either password for reuse. After a restart, manual lock or inactivity
+lock, require **Local password** to unlock, even offline. Connect only to
+the same account and history. Keep existing checks for first setup,
+[pairing and explicit device approval](#pairing-a-phone-at-home).
+
+### Accessibility priority
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-054 | Put dedicated accessibility work and manual checks last in the [project backlog](roadmap.md#deferred-work). | During the B4 trial the owner found that repeated manual checks were delaying higher-priority work. |
+
+Keep the existing automated checks and the text and symbols that explain
+daily results. Further manual accessibility testing is outside B4 and
+[v0.2.0 acceptance](https://github.com/happticde/mood-observer/issues/67).

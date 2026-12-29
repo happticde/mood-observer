@@ -23,6 +23,15 @@ internal sealed class Comparison(Guid instance)
         return await Session.RunAsync(connection, http.Headers.Authorization.ToString(), async (account, session) =>
         {
             var (kind, code, submitted) = request;
+            // A phone can cancel while the desktop is closed. Match the
+            // entire saved request before retiring an offer on restart.
+            if (kind == "retired" && Hex(code, 32) && submitted is { Length: 18 } &&
+                submitted[2] == "pair-request" && submitted[3] == instance.ToString() &&
+                submitted[4] == account.ToString() && submitted[8] == code)
+            {
+                var retired = await Current(connection, account, session, submitted, cancellation, retired: true);
+                return Results.Ok(new { retired });
+            }
             if (kind is not ("first-full" or "pair-request" or "pair-offer" or "pair-answer") ||
                 !Hex(code, kind is "first-full" or "pair-request" ? 8 : 32)) return Results.BadRequest();
 
@@ -61,10 +70,10 @@ internal sealed class Comparison(Guid instance)
 
     // Match the current enrollment and submitted request inside the same
     // account transaction on every read and retry, including after a block.
-    private static async Task<bool> Current(DbConnection connection, Guid account, byte[] session, string[] fields,
-        CancellationToken cancellation)
+    internal static async Task<bool> Current(DbConnection connection, Guid account, byte[] session, string[] fields,
+        CancellationToken cancellation, bool exclusive = false, bool retired = false)
     {
-        if (!await DeviceAccess.Lock(connection, account, exclusive: false, cancellation)) return false;
+        if (!await DeviceAccess.Lock(connection, account, exclusive, cancellation)) return false;
         await using var read = connection.CreateCommand();
         read.CommandText = """
             SELECT root, receipt FROM mood.first_enrollments
@@ -89,7 +98,9 @@ internal sealed class Comparison(Guid instance)
 
         if (!Hex(fields[8], 32) || (await DeviceAccess.Check(connection, account, fields[8], cancellation)).Unavailable ||
             await Pairing.Load(connection, account, session, fields[8], cancellation)
-                is not { Abandoned: false, Expired: false } pairing) return false;
+                is not { Abandoned: false } pairing) return false;
+        if (retired) return pairing.Expired && pairing.Approval is null && fields.SequenceEqual(pairing.Request);
+        if (pairing.Expired) return false;
         if (fields[2] == "pair-request") return fields.SequenceEqual(pairing.Request);
         var offer = fields[2] == "pair-offer";
         return fields.AsSpan(3, 6).SequenceEqual(pairing.Request.AsSpan(3, 6)) &&

@@ -42,7 +42,7 @@ button.onclick = async () => {
   try {
     result.textContent = await job;
   } catch {
-    result.textContent = "Could not prepare the test account. Check storage and passphrase length.";
+    result.textContent = "Could not prepare the test account. Check storage and local password length.";
   }
   button.disabled = false;
 };

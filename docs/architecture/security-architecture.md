@@ -71,8 +71,15 @@ Keep server data protection keys persistent and separate from content.
 | State | What it permits | What survives a restart |
 | --- | --- | --- |
 | Online sign-in | Account operations within the session's permissions. Require the additional proofs in [ADR-007](decisions/007-device-revocation.md#who-can-change-device-access) for device changes. | A short-lived, revocable opaque session handle lives only in page memory. Sign in again to sync after closing the page. |
-| Local unlock | Use this enrollment's protected local data indefinitely offline. | An encrypted vault and cached application shell. Enter a separate local passphrase after restart. |
+| Local unlock | Use this enrollment's protected local data indefinitely offline. | An encrypted vault and cached application shell. Enter a separate local password after restart. |
 | Fresh local authentication | Confirm one sensitive action, including a device-based password reset. | No reusable authorization. Unlock a separately protected signing key for this action and discard the unlocked key afterwards. |
+
+For [sync sign-in after local unlock](../product/product-decisions.md#signing-in-after-local-unlock),
+retain the current unlock only for the paired account on this instance.
+Hide the history during sign-in. Enable sync only after the server account
+and history fingerprint match the unlocked enrollment. Allow a retry
+without retaining either password. A lock during sign-in invalidates the
+attempt, even if a successful response arrives later.
 
 Send the session handle only in the authorization header to the selected
 secure origin. Reject redirects. Allow explicit trusted client origins
@@ -84,8 +91,9 @@ Check them on every operation. Rotate on reauthentication. Invalidate on
 logout and invalidate all sessions and sign-in tokens on either reset path.
 Require a new sign-in and device check before resuming uploads.
 
-Protect a random local vault key with a passphrase independent of the
-account password. Benchmark [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html#section-4)
+Protect a random local vault key with the **Local password** chosen in this
+browser. Keep it independent of the **Account password** used to sign in.
+Benchmark [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html#section-4)
 with a random salt and versioned, bounded parameters on both targets.
 Use separate protection for the fresh proof key. A copied vault permits
 offline guessing, so a short code alone is inadequate. A device signature
@@ -94,13 +102,13 @@ A compromised client could bypass that prompt.
 
 Commit encrypted records and queue entries atomically in IndexedDB before
 confirming a tap. Cache only the versioned static shell. Keep plaintext,
-passphrases, usable keys and recovery secrets out of persistent browser
+local passwords, usable keys and recovery secrets out of persistent browser
 storage. Lock on explicit request, inactivity or account switch, clear
 in-memory access across tabs and stop sends without losing queued edits.
 Serialize writes and security transitions per scope across tabs. Workers
 may schedule retries but cannot unlock a vault. Resume while unlocked on
 the next launch. Explain [storage loss](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria)
-and failed saves. Losing the passphrase can lose unsynced work. Re-enroll
+and failed saves. Losing the local password can lose unsynced work. Re-enroll
 to recover synchronized data.
 
 For [optional OpenID Connect](decisions/004-account-sign-in.md), the service
@@ -166,7 +174,9 @@ do not establish those deployment guarantees.
    verify selected parts of both secrets locally and commit the first
    full grant. Make interrupted setup resumable for the same setup proof.
    An empty device list never restarts setup.
-3. **Pair.** The signed-in applicant generates fresh keys and a single-use
+3. **Pair.** Sign in on the applicant or authorize a
+   [QR request on the desktop](#qr-pairing-in-the-home-test-instance).
+   The applicant generates fresh keys and a single-use
    request proving possession. Bind scope, purpose, public keys, random
    challenge and expiry. Compare both ends of the exchange outside the
    relay using a scanned code or an accessible manual fingerprint check.
@@ -219,7 +229,7 @@ strings using compact JSON in UTF-8.
    from each secret locally. Until both match, the draft exists only in
    memory. An interruption here requires a new document.
 3. Before sending registration, persist the verified pending setup in the
-   [vault](../../client/vault.ts). A separate local passphrase protects a
+   [vault](../../client/vault.ts). A separate local password protects a
    random vault key. The test profile uses [Argon2id](protection-review.md#local-unlock)
    with 64 MiB, three passes and four lanes. The approval key uses a second
    random salt and separate encryption. Routine unlock leaves it sealed.
@@ -320,6 +330,44 @@ and wire format review remain open. [Revocation](#permanent-device-removal)
 advances the signed state for this writer. See [recovery after loss](#content-recovery-and-fresh-start)
 and [alternating writers](#alternating-writers-and-confirmed-import) for later changes.
 
+### QR pairing in the home test instance
+
+For [D-052](../product/product-decisions.md#pairing-a-phone-at-home), the
+account sign-in and device approval both happen on the authorized desktop.
+The [home service](../../tests/home/service/QrPairing.cs) exposes one
+short-lived exchange through `POST /qr`. The [client](../../client/home/qr.ts)
+uses the same signed grants as [manual pairing](#limited-pairing-and-a-separate-upgrade).
+
+- The writer signs a random invitation and its root digest. The QR carries
+  the publisher address and these two values in a fragment. The client
+  clears the fragment and checks the signed enrollment, instance and digest.
+  Keep the code private. It can start one request, never sign in or sync.
+- The service binds the invitation to the live desktop session verifier,
+  account and enrollment. It checks them on every operation. The first
+  matching scan binds an in-memory phone nonce. No login handle, vault key
+  or local password passes between devices. The service keeps one current slot
+  per account and at most 1,024 issued code digests per test process.
+- The phone protects fresh keys in the vault and signs its own request.
+  The desktop checks that exact request. The phone verifies the offer
+  under the scanned root and answers the encrypted challenge. Both screens
+  derive the same label from the full comparison. The desktop requires
+  explicit comparison and fresh local authentication with the local
+  password for Mood Observer on the desktop before limited approval.
+- Before approval the phone can access only its exchange. After approval a
+  new signed read returns the exact grant, sealed configuration and signed
+  membership evidence. The phone verifies these before enabling local saves.
+  Device confirmations, sync and history delivery require normal sign-in.
+- Invitations expire in ten minutes or at the earlier request deadline.
+  A two-minute delivery window only serves previously committed approvals.
+  A confirmed cancellation retires the unapproved request. A fresh scan
+  can replace a pending applicant after proof of the old keys and a check
+  for an absent or expired, unapproved request. Keep approved vaults intact.
+  A service restart discards the exchange. Use authenticated pairing to
+  resume a committed approval.
+
+This is the isolated home fixture. Review the short comparison, publisher
+trust, operating limits and interruption behavior before any home deployment.
+
 ### Limited pairing and a separate upgrade
 
 [B4](implementation-plan.md#b4) adds one reader to the first writer's
@@ -330,7 +378,7 @@ provider and the same compact array encoding as the writer.
 1. **Request.** Transfer the signed enrollment and sealed recovery package
    between screens. The signed-in applicant checks the account and compares
    the root digest with `POST /pairing-root` before storing anything. Use
-   a separate local passphrase. Generate four new key pairs and sign the
+   a separate local password. Generate four new key pairs and sign the
    ten-minute request with the service, record and approval keys, each
    under its own role. The request names the instance, account, history,
    generation, root digest and new enrollment. Persist private material
@@ -639,13 +687,13 @@ document for its content key and offers device review after sign-in.
 
 ### Fresh device approval
 
-The [client](../../client/enrollment.ts) requires the local passphrase
+The [client](../../client/enrollment.ts) requires the local password
 again, even on an unlocked device. It requests a one-minute challenge at
 `POST /reset-challenge` and opens the separately protected approval key
 for this action. The signature covers the reset purpose, instance,
 account, history, generation, root fingerprint, device, challenge and
 new password encoded as hexadecimal UTF-8 bytes. Keep the request and
-signature out of logs. Neither the passphrase nor the content key travels
+signature out of logs. Neither the local password nor the content key travels
 to the service.
 
 Only a configured, unblocked enrollment can hold a usable challenge.
@@ -688,7 +736,7 @@ alone. See [ADR-008](decisions/008-device-identity-and-recovery.md#loss-of-all-t
    password stays valid and the new account code replaces the old one.
 
 Before dispatch, the [vault](../../client/vault.ts) stores the fresh
-identity and signed transition separately under the new local passphrase.
+identity and signed transition separately under the new local password.
 The transition binds the action, account, previous history, generation,
 root, removal tip and grant digest to a random identifier, the new root
 and a digest of the verifier field. For same-history recovery the field
@@ -834,7 +882,7 @@ The setup page, service requests and responses never enter that cache.
 An update waits for the previous worker's tabs to close. As with all web
 updates, this still requires a [trusted publisher](#trust-and-deployment).
 
-Local unlock runs in the window. No worker receives passphrases or keys.
+Local unlock runs in the window. No worker receives local passwords or keys.
 Explicit lock and switching accounts invalidate open tabs. Leaving a page
 clears that page. The recording screen locks after five minutes of inactivity
 and rechecks the deadline when returning from suspension.

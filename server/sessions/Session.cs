@@ -78,9 +78,18 @@ internal static class Session
         RunAsync(connection, authorization, (account, _) => operation(account));
 
     public static Task<IResult> RunAsync(DbConnection connection, string authorization,
-        Func<Guid, byte[], Task<IResult>> operation, bool exclusive = false)
+        Func<Guid, byte[], Task<IResult>> operation, bool exclusive = false) =>
+        RunVerifiedAsync(connection, Verifier(authorization), null, operation, exclusive);
+
+    // Only for a server-held verifier. Recheck the issuing account and live
+    // session for each delegated operation without retaining its bearer handle.
+    internal static Task<IResult> RunAsync(DbConnection connection, Guid account, byte[] verifier,
+        Func<Guid, byte[], Task<IResult>> operation) =>
+        RunVerifiedAsync(connection, verifier, account, operation, false);
+
+    private static Task<IResult> RunVerifiedAsync(DbConnection connection, byte[]? verifier, Guid? expected,
+        Func<Guid, byte[], Task<IResult>> operation, bool exclusive)
     {
-        var verifier = Verifier(authorization);
         return AccountTransaction.RunAsync(connection, async transaction =>
         {
             if (verifier is null) return null;
@@ -88,7 +97,8 @@ internal static class Session
             query.Transaction = transaction;
             query.CommandText = exclusive ? "SELECT mood.retirement_account($1)" : "SELECT mood.session_account($1)";
             Bind(query, verifier);
-            return await query.ExecuteScalarAsync() as Guid?;
+            var account = await query.ExecuteScalarAsync() as Guid?;
+            return expected is null || expected == account ? account : null;
         }, id => id.HasValue && verifier is not null
             ? operation(id.Value, verifier) : Task.FromResult(Results.Unauthorized()));
     }

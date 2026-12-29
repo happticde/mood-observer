@@ -25,11 +25,25 @@ Repeat both journeys for a separate [owner verdict on the integrated app](../arc
 [B3 passed after merge](https://github.com/happticde/mood-observer/issues/73#issuecomment-8179150927)
 on [88fff8f](https://github.com/happticde/mood-observer/commit/88fff8fdb5187e713ac3946b82615e739bd698e3).
 The [paired phone](dev-env.md#home-phone-pairing) saw only eligible
-history and kept its own pending break after restart. Verify the
-[return trip](dev-env.md#home-sync-with-the-desktop-closed) on the B4
-merge. Record desktop, emulator and authorized physical Android results
-separately. Then prepare the [integrated owner check](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
-and record the separate verdict in #74 before dependent work.
+history and kept its own pending break after restart. The
+[B4 merge](https://github.com/happticde/mood-observer/pull/98) passed its
+[push run](https://github.com/happticde/mood-observer/actions/runs/52515970087).
+The owner paused the integrated trial at pairing and chose
+[one scan and one local password](../product/product-decisions.md#pairing-a-phone-at-home).
+The owner accepted the [example](dev-env.md#phone-pairing-prototype) and
+confirmed [QR pairing](dev-env.md#qr-pairing) on physical Android.
+The approval prompt needed clarification. Both pairing methods
+now identify the local password for Mood Observer on the desktop.
+After the offline trial, the owner tested
+[sync sign-in without repeating the local password](../product/product-decisions.md#signing-in-after-local-unlock)
+on physical Android. The owner confirmed successful sync and found the
+revised sign-in much easier. Verify the revised sign-in and approval
+wording on the reviewed build before closing B4.
+
+The owner assigned [dedicated accessibility work](../product/product-decisions.md#accessibility-priority)
+the lowest project priority. Skip further manual accessibility rounds during
+the pilot. Keep the [integrated owner check](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
+and existing automated checks.
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)

@@ -60,7 +60,7 @@ real timing, device access or recovery.
 
 The owner chose [when to show the daily signal](../product/product-decisions.md#when-to-show-the-daily-signal)
 in A2. Repeat that interaction on both layouts, including confirmations,
-screen reader announcements, reopening and a new account day. Never
+automated checks of announcement text, reopening and a new account day. Never
 prefill today's impression from yesterday.
 
 The owner chose [immediate activation with a notice](../product/product-decisions.md#switching-the-daily-prompt)
@@ -179,7 +179,11 @@ in the issue, including checks added during review. Keep CI checks read-only.
 | First workflow | Use [two distinct taps with one timestamp](../../tests/devices/check_offline.mjs). Both count. Undo the first and replay both. Only the second survives. In a disposable copy, make the two taps collapse into one. Show the failed check and the corrected green run. Keep the fault out of the merge. |
 | Every change once CI exists | Keep the fast suite and desktop checks. Run the [two-device check](../agents/dev-env.md#desktop-and-android-together) in a separate job. For documentation, check links, anchors, identifiers, dependencies, task form and whitespace. Record the revision and links to the runs. |
 | Client or service changes | Add builds and affected regression tests with the component. Report test coverage and untested behavior for changed paths. Check dependency changes for known advisories. Run [database isolation](../agents/dev-env.md#pooled-account-isolation) on disposable services for affected data paths. |
-| Integrated interface | Automate a browser journey through restart and delivery. Assert the reader's visible list. An empty queue missed [a delivery defect](https://github.com/happticde/mood-observer/issues/45). Check accessibility automatically and verify keyboard, screen reader and color-independent use manually. |
+| Integrated interface | Automate a browser journey through restart and delivery. Assert the reader's visible list. An empty queue missed [a delivery defect](https://github.com/happticde/mood-observer/issues/45). Keep existing automated accessibility checks. |
+
+Under [D-054](../product/product-decisions.md#accessibility-priority),
+manual accessibility checks are outside the merge and release requirements
+for v0.2.0. Keep the integrated owner trial and device checks in scope.
 
 Before recommending merge, require passing applicable checks, resolved
 blocking findings and an independent review of product changes. Resolve

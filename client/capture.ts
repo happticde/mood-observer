@@ -208,7 +208,7 @@ export function start(api: string, argon: Argon2id, hpke: Hpke, calendar: Pick<C
     } catch {
       if (start !== generation) return;
       setup.lock();
-      show("Unlock failed. Check your account and passphrase. If site data was removed, enroll again online.", true);
+      show("Unlock failed. Check your account and local password. If site data was removed, enroll again online.", true);
     }
   };
 
