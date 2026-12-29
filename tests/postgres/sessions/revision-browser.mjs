@@ -67,6 +67,7 @@ export async function checkBrowserRevision({ browser, account, bob, signIn, unlo
       assert.ok(id[2] === account && id.at(-1) === operation && /^[a-f0-9]+$/.test(encrypted));
       saved ??= encrypted;
       assert.ok(encrypted === saved && active[0].operation === operation && active[0].intent === intent);
+      assert.equal(active[0].pending, expected === 1, "The retained break must reflect its own pending attempt");
     }
     const pending = await evaluate(`(${retained})()`);
     rows.push(json(pending));

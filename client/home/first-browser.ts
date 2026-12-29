@@ -1,10 +1,21 @@
 import { createEnrollment } from "../enrollment.js";
 import { createSession } from "../session.js";
+import { transaction } from "../storage.js";
 import type { Argon2id } from "../vault.js";
 import type { Hpke } from "../revision.js";
 import { probe, type Instance } from "./probe.js";
 
 type Preparation = Awaited<ReturnType<ReturnType<typeof createEnrollment>["prepare"]>>;
+
+// Use the existing vault keys as hints only. Never persist usernames or
+// open a database on a browser that has only checked the connection.
+export async function localAccounts(origin: string) {
+  if (!(await indexedDB.databases()).some(db => db.name === "mood-observer")) return [];
+  const keys = await transaction(false, tx => tx.objectStore("vaults").getAllKeys(
+    IDBKeyRange.bound([origin], [origin, []])));
+  return keys.flatMap(key => Array.isArray(key) && key.length === 2 && key[0] === origin &&
+    typeof key[1] === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(key[1]) ? [key[1]] : []);
+}
 
 // Keep the machine-readable document intact. Number the groups for people
 // reading the downloaded copy alongside the browser.
@@ -89,6 +100,21 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     check();
   }
 
+  async function history() {
+    check();
+    if (!target) throw Error("History locked");
+    const account = target;
+    const { device } = connection;
+    device.save(account, grant => {
+      if (grant.instanceId !== home.instance || grant.accountId !== account || grant.access !== "full")
+        throw Error("First browser access required");
+    });
+    const { active, pending, provisional } = await device.localBreaks(account);
+    check();
+    return { account, pending, provisional, entries: active.map(({ at, day, zone, pending }) =>
+      ({ at, day, zone, pending })) };
+  }
+
   return {
     close: () => connection.device.close(),
     lock: () => connection.device.lock(),
@@ -111,12 +137,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
           await change(() => device.register(username, password, invitation, passphrase));
         await change(() => session.login(username, password));
         await change(() => device.activate(passphrase));
-        check();
-        if (!target) throw Error("Missing first account");
-        device.save(target, grant => {
-          if (grant.instanceId !== home.instance || grant.accountId !== target || grant.access !== "full")
-            throw Error("First browser access required");
-        });
+        return await history();
       } catch (error) {
         // A valid sign-in can still be for the wrong account. Discard its
         // session before retrying. Keep the checked account and pending vault.
@@ -127,6 +148,21 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
         throw error;
       }
     },
+    async unlock(account: string, passphrase: string) {
+      const { device } = connection;
+      try {
+        await change(() => device.unlock(account, passphrase));
+        check();
+        target = account;
+        return await history();
+      } catch (error) {
+        // A valid vault can still have a foreign or unreadable record.
+        if (!interrupted) change(device.lockPage);
+        target = undefined;
+        throw error;
+      }
+    },
+    history,
     async save() {
       check();
       if (!target) throw Error("History locked");
@@ -135,7 +171,6 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       // the Berlin test calendar until the account has a verified calendar.
       await device.recordBreak(target, { zone: "Europe/Berlin", calendar: "zone-1" });
       check();
-      return (await device.localBreaks(target)).pending;
     },
   };
 }

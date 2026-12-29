@@ -858,8 +858,24 @@ The static TypeScript screen exercises the offline boundary before the
 log on unlock and after a save. It does not sign in or sync in the
 background. Test authenticated retries separately with the
 [enrollment controller](../../client/enrollment.ts).
-The browser can decline persistence. Eviction or clearing site data
-can remove the shell, keys and unsynced work together.
+
+The [integrated home check](../agents/dev-env.md#home-test-instance)
+continues after first activation. The [SvelteKit client](../../client/home/first-browser.ts)
+offers local accounts by their existing vault keys for the configured
+service. These identifiers help select an account. They grant no access.
+After local unlock, verify the instance, selected account and full grant
+before showing the protected list. Pending setup cannot unlock history.
+Read each pending status from the same local transaction as the records.
+This first-browser check uses the [test encryption adapter](../../tests/interop/web/hpke.mjs)
+for Hybrid Public Key Encryption (HPKE), base mode with sequence zero
+only, and a fixed Berlin calendar. It does not establish production
+readiness, phone pairing or delivery.
+
+The browser can decline persistence while still accepting writes.
+Eviction or clearing site data can remove the shell, keys and unsynced
+work together. Distinguish an aborted save from a list read that failed
+after commit. In the latter case, lock and ask the user to reopen and
+check the list before recording again.
 
 ## Alternating writers and confirmed import
 
