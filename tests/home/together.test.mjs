@@ -3,6 +3,26 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { deliveries, observer, rehearse } from "./together.mjs";
 import { navigateHome, waitForPage } from "./android.mjs";
+import { checkNetwork } from "./home-sync.mjs";
+
+test("the network check distinguishes a blocked home route from offline despite a stale online flag", async () => {
+  for (const online of [true, false]) {
+    const ui = {
+      expect: (id, value) => assert.deepEqual([id, value], ["status", "Service unavailable"]),
+      evaluate: expression => runInNewContext(expression, {
+        navigator: { onLine: !online }, AbortSignal,
+        async fetch(path, options) {
+          assert.equal(path, "/shell.js");
+          assert.equal(options.cache, "no-store");
+          if (!online) throw new TypeError("Offline");
+          return new Response("worker");
+        },
+      }),
+    };
+    await checkNetwork(ui, online);
+    await assert.rejects(checkNetwork(ui, !online));
+  }
+});
 
 function rehearsal(fault) {
   const steps = [];

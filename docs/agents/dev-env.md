@@ -233,7 +233,9 @@ break for a different account in the phone profile throughout the test.
    on both screens. Check two empty lists. Close both browsers and
    expire this account's server sessions.
 2. Open the phone without a network. In the second run, leave the browser
-   online and block only the home service. Unlock locally. Save one short
+   online and block only the home service. An uncached request to the
+   local publisher must fail offline and succeed with just the service
+   blocked. Neither run contacts an external site. Unlock locally. Save one short
    break at simulated Berlin midnight. Close Chrome fully, restart offline
    and check that the locked screen hides the list and count. Unlock
    locally to see one **Pending sync** entry on the original day.

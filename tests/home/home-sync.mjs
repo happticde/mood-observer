@@ -6,6 +6,23 @@ import { approvePhone, enroll, screen } from "./phone-pairing.mjs";
 const random = () => randomBytes(24).toString("hex");
 const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" });
 
+export async function checkNetwork(ui, online) {
+  await ui.expect("status", "Service unavailable");
+  // The emulator can still report navigator.onLine during a network
+  // outage. The publisher serves this file outside the worker's cache
+  // and outside the blocked service route in both browser adapters.
+  const reachable = await ui.evaluate(`fetch("/shell.js", {
+    cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(5000)
+  }).then(response => {
+    if (!response.ok) throw Error("Unexpected publisher response");
+    return true;
+  }, error => {
+    if (error.name !== "TypeError") throw error;
+    return false;
+  })`);
+  assert.equal(reachable, online, "Unexpected publisher reachability while the home service is unavailable");
+}
+
 async function unlock(ui, user) {
   await ui.wait("unlock");
   await ui.denied();
@@ -100,8 +117,7 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
 
   await phone("capture", async tab => {
     const ui = screen(tab);
-    await ui.expect("status", "Service unavailable");
-    assert.equal(await ui.evaluate("navigator.onLine"), !offline);
+    await checkNetwork(ui, !offline);
     await unlock(ui, applicant);
     await ui.expect("count", "0 pending");
     // Pick the next Berlin midnight. UTC is still on the previous day.
@@ -126,8 +142,7 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
 
   await phone("restart", async tab => {
     const ui = screen(tab);
-    await ui.expect("status", "Service unavailable");
-    assert.equal(await ui.evaluate("navigator.onLine"), false);
+    await checkNetwork(ui, false);
     await unlock(ui, applicant);
     await list(ui, saved, true);
     await ui.page("Network.emulateNetworkConditions", {
