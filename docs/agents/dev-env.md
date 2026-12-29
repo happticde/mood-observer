@@ -132,7 +132,8 @@ in a temporary container. To check the client alone, run
 adds the expected instance and address before calculating the integrity
 hash for the [offline worker](../../client/shell.js).
 
-The [desktop runner](../../tests/home/run.mjs) pins a short-lived test
+The [desktop runner](../../tests/home/run.mjs) first checks that the HTTP
+connection rehearsal exposes only the probe. It then pins a short-lived test
 certificate on two HTTPS loopback origins. The [test host](../../tests/home/service/Program.cs)
 allows the probe, registration, session lookup, sign-in, activation and
 the routes needed for comparison, membership checks and delivery.
@@ -159,9 +160,9 @@ The [reopening check](../../tests/home/reopen.mjs) continues with the same
 two accounts. Expire the server session before saving and exit Chrome.
 Restart once with the network disabled and once with the network available
 but both hosts stopped. Expect a locked screen without records or counts.
-Select the local account and use its separate passphrase. Check the original
+Select the local account and use its local password. Check the original
 day, capture time and pending status against the protected record. Reject
-a wrong passphrase and a substituted record. Switch accounts, then try
+a wrong local password and a substituted record. Switch accounts, then try
 an incorrect account password through setup. Compare both encrypted queues
 after each attempt.
 
@@ -177,7 +178,37 @@ The [connection check](../../tests/home/browser.mjs) uses a separate
 profile. Expect a cold restart, rejection of the second database's
 identity and two successful retries after restoring the original service.
 The separate isolation check covers the shared database fixture.
-Manual accessibility checks remain separate.
+The owner [deferred manual accessibility checks](../product/product-decisions.md#accessibility-priority)
+beyond the pilot.
+
+### QR pairing
+
+The [home sync check](#home-sync-with-the-desktop-closed) exercises
+[D-052](../product/product-decisions.md#pairing-a-phone-at-home) with real
+local keys, [device approval](../architecture/security-architecture.md#qr-pairing-in-the-home-test-instance)
+and a disposable home service. Keep the desktop signed in and unlocked.
+
+1. Choose **Pair a phone or resume delivery**, sign in and choose **Show QR code**.
+   The [client](../../client/home/src/routes/QrPairing.svelte) renders the
+   link locally. Open it with the test phone's camera. The automated
+   check opens the same link directly. Test camera recognition separately.
+2. Set one local password on the phone. Expect **Waiting for approval**.
+   On the desktop compare the two labels, review the target, date and
+   settings, and decline any mismatch. Approve with **Local password for
+   Mood Observer on this desktop**.
+3. Expect the phone to verify its settings automatically. Confirm limited
+   access from today and the option to record a short break before signing
+   in for sync. A closed or expired invitation cannot approve a phone.
+   After a decline, open a fresh code and reuse the local password.
+   If approval may have committed, use **Resume pairing at home**.
+
+The desktop tests also cover invalid links, a different history digest,
+a second scan, an expired desktop session and cancellation after a lost
+offer reply. A missing grant in the membership evidence must block
+activation. After a lost activation reply, retry directly or reopen
+the phone and resume an approved pairing after the QR deadline.
+The desktop must reject the phone's distinct local password at
+approval. Keep the existing automated checks for keyboard input and accessible names.
 
 ### Home phone pairing
 
@@ -190,13 +221,14 @@ first browser check verifies the file download.
 
 1. Save one break just before Berlin midnight and another at midnight.
    Choose **Pair a phone or resume delivery**. Sign in to the same account
-   on both screens. On the phone choose **Join on this phone** and enter
-   the eight-character desktop invitation and a separate local passphrase.
+   on both screens. On the desktop choose **Pair without a camera**.
+   On the phone choose **Join on this phone** and enter
+   the eight-character desktop invitation and a separate local password.
 2. Choose **Find phone request** on the desktop and **Show comparison**
    on the phone. Check the target and all eight groups. Stop on any
    mismatch. Confirm first on the phone, then on the desktop. Review
-   the exposed settings and first day before approving with the desktop
-   passphrase. A prompt preference has no effect on access.
+   the exposed settings and first day. Confirm with **Local password for
+   Mood Observer on this desktop**. A prompt preference has no effect on access.
 3. Check for settings on the phone. Expect limited access from today,
    an empty list and a missing-history notice. Save one pending break.
    Send eligible history from the desktop and check for it on the phone.
@@ -213,8 +245,9 @@ loss of these messages. The test account uses a preconfigured short break
 and Berlin calendar until [C1](https://github.com/happticde/mood-observer/issues/75).
 
 The desktop variant also uses a different phone time zone. Reject a
-foreign sign-in, a different history for the same account, an incorrect
-approval passphrase and approval after five minutes of inactivity.
+foreign sign-in, a different history for the same account, the phone's
+distinct local password at desktop approval and approval after five
+minutes of inactivity.
 Interrupt the offer,
 answer and approval before dispatch. Replace an expired request with a
 new comparison. Lose the approval reply after commit and resume from
@@ -229,8 +262,8 @@ Chrome profiles in `--home` and with [Android](#desktop-and-android-together).
 Use fresh synthetic accounts for each network condition. Keep a pending
 break for a different account in the phone profile throughout the test.
 
-1. Enroll the desktop and approve a limited phone using the comparison
-   on both screens. Check two empty lists. Close both browsers and
+1. Enroll the desktop and [pair a limited phone by QR](#qr-pairing).
+   Check two empty lists. Close both browsers and
    expire this account's server sessions.
 2. Open the phone without a network. In the second run, leave the browser
    online and block only the home service. An uncached request to the
@@ -239,23 +272,30 @@ break for a different account in the phone profile throughout the test.
    break at simulated Berlin midnight. Close Chrome fully, restart offline
    and check that the locked screen hides the list and count. Unlock
    locally to see one **Pending sync** entry on the original day.
-3. Restore the route. Choose **Sign in to sync**. Reject a wrong password
-   and a valid login to the other account. Both edits stay protected.
+3. Restore the route. Choose **Sign in to sync**. Expect only **Account
+   username** and **Account password**. Reject a wrong password and a valid
+   login to the other account. Both edits stay protected. Retry without
+   entering **Local password** again.
    Sign in to the correct account and choose **Sync now**. Withhold the
    first successful upload reply. In one run lock during the wait and
    reopen locally. In the other, lose the reply immediately. Verify one
    committed revision and one pending edit before retrying twice.
 4. Expect **On home server** and zero pending. Quit the phone before
-   reopening the desktop. Unlock, sign in and use **Sync now** twice.
+   reopening the desktop. Unlock and sign in. Expire the online session.
+   **Sign in again** must show the same two fields. Use **Sync now** twice.
    Check one row with the original operation, time and Berlin day. The
    server confirmation alone cannot establish what the desktop received.
    A fresh profile with valid account credentials still has no history.
 
+The desktop run also rejects a different history for the same account.
+Check **Stop and lock** and simulate inactivity as the last sign-in response
+arrives. Both must require a fresh local unlock before showing history.
+
 The browser simulates time, connectivity and reply loss. The real
 [foreground sync](../../client/sync.ts) uses the test encryption provider
-and disposable service. Record manual accessibility and the
+and disposable service. Record the
 [owner's integrated trial](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
-separately after verifying the merge.
+after verifying the merge.
 
 ### Desktop and Android together
 
@@ -307,6 +347,38 @@ desktop profile and services. A missing or ambiguous target, denied
 authorization, skipped step, timeout, failed assertion or incomplete
 cleanup fails the check. Follow the [runbook](home-runbook.md#check-both-devices-together)
 to record separate results for desktop, emulator and physical Android.
+
+### Phone pairing prototype
+
+Try the [revised B4 journey](../product/user-journeys.md#pair-a-phone-at-home)
+with the [local example](../../prototype/pair.html). The
+[runner](../../tests/prototype/pair-server.mjs) listens on a random loopback
+port. Open the printed address in a disposable desktop profile.
+
+```sh
+node tests/prototype/pair-server.mjs
+```
+
+The link in the desktop view opens the phone view in a separate tab.
+On macOS with Swift, append `--qr` to render a real QR code with
+[Core Image](../../tests/prototype/qr.swift). For an authorized Android test
+profile, forward the printed port to the same loopback port using the
+[USB instructions](home-runbook.md#manual-rehearsal). Only one port is
+needed. Use the test phone's camera to open the link. Leave the service
+on loopback, use a made-up password and remove only this test's
+forwarding rule on exit. Stop the runner with Ctrl+C.
+
+The QR contains a local link to a synthetic example. Only a tab identifier,
+example identifier and action travel to the runner. The password is discarded
+on the phone. The matching label, signed-in desktop, local approval, settings
+and access are simulated. No actual accounts, device keys or observations
+are involved. The [integrated QR check](#qr-pairing) and the
+[manual alternative](#home-phone-pairing) exercise actual grants.
+
+The [fast suite](#fast-checks-for-continuous-integration) runs the model
+tests. Run `node tests/prototype/pair-browser.mjs` for the same two-profile
+check as the Chrome job. It follows the phone link without camera hardware.
+Verify mobile scanning separately on the Mac and authorized physical phone.
 
 ### Daily prototype
 
@@ -371,8 +443,7 @@ check the question and notice immediately after saving. Sync the desktop,
 phone and desktop in that order. The last sync confirms receipt and clears
 the notice on the desktop.
 
-The automated check covers announcement text for A2. The pilot plan
-assigns manual screen reader checks to the [integrated interface](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
+The automated check covers announcement text for A2.
 The example cannot establish real device access, storage durability, encryption, delivery,
 recovery or capture speed. Track the owner's feedback in
 [A2 #69](https://github.com/happticde/mood-observer/issues/69).
@@ -497,7 +568,7 @@ serve only the page directory over loopback with
 Use [Android port forwarding](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server)
 and visit `http://127.0.0.1:8080/unlock.html`.
 Keep the page in the foreground. Expect five unlocks after rejection
-of a wrong passphrase, a changed account and a foreign snapshot. Report
+of a wrong local password, a changed account and a foreign snapshot. Report
 only platform, browser version, algorithm, median and range or the failure.
 See [timing scope and limitations](../architecture/protection-review.md#local-unlock).
 
@@ -652,7 +723,7 @@ directly. The [password reset checks](#password-reset) exercise the real transit
 Use the [session setup](#browser-sessions) and the temporary unpacked
 `package` directory from [local unlock](#local-unlock). The test publisher
 checks the pinned files before serving Argon2id in the page. Retry workers
-receive neither the local passphrase nor derived keys.
+receive neither the local password nor derived keys.
 No browser dependency is installed in the project.
 
 For focused work, select the affected [groups](#parallel-enrollment) and
@@ -1151,7 +1222,7 @@ CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" node t
 - The [browser checks](../../tests/offline/check.mjs) upgrade an existing
   database, reject a mixed build and a worker unlock, then stop both
   servers before saving. Expect two full offline restarts, rejection of
-  the wrong passphrase and only the selected break undone. Compare cached
+  the wrong local password and only the selected break undone. Compare cached
   bytes, locked controls and both accounts' encrypted rows.
 - Abort after the first request succeeds. Simulate a quota error during
   the second write. Lock during a transaction, switch accounts from a
@@ -1166,16 +1237,16 @@ For Android, run `node tests/offline/run.mjs "$package" --manual`.
 Use [port forwarding](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server)
 with the printed publisher port on both ends. In a regular Chrome tab,
 open the printed `/prepare/` address. Prepare a synthetic account with
-a disposable passphrase. Keep its ID for the test. This setup simulates
+a disposable local password. Keep its ID for the test. This setup simulates
 activation locally without installing a certificate on the phone.
 Open the recording page and wait for “Ready to reopen offline.”
 
 Stop both servers with Ctrl+C and disconnect the forwarding rule.
 Unlock and record twice. Fully stop Chrome, reopen the same root address
-offline and verify the locked state. Try a wrong passphrase, unlock and
+offline and verify the locked state. Try a wrong local password, unlock and
 undo one break. Repeat the cold start. Expect one remaining break and three
 pending edits. For the failure cases, repeat the interruptions from the
-browser checks on this test page only. Keep the account, passphrase and
+browser checks on this test page only. Keep the account, local password and
 rows out of test reports. See [coverage and limitations](../architecture/security-architecture.md#offline-recording-and-restart).
 
 ## Alternating writers and confirmed import
@@ -1206,7 +1277,7 @@ and `node tests/devices/check_conflicts.mjs`. Use synthetic accounts only.
   invalid targets, competing successors and changes outside the grant.
 - Revoke the paired writer with one unacknowledged and one unsent break.
   Pair again with a fresh limited grant. Decline import, try a wrong
-  passphrase and another account, change a receipt and interrupt the
+  local password and another account, change a receipt and interrupt the
   local transaction. Confirm again after restart. Expect one new upload
   with its original ID, the old queue unchanged and no receipt lookup for
   the older day or an edit after a known removal. Check a separate
