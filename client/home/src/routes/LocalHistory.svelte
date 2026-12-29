@@ -27,13 +27,18 @@
   <p id="configuration">Verified settings · {history.configuration.indicators.join(", ")} · {history.configuration.zone}</p>
 {/if}
 {#if history.entries.length}
-  <ul id="entries" aria-label="Local short breaks">
-    {#each history.entries as entry}
-      <li>
-        <time datetime={entry.at ?? entry.day}>
-          {entry.day}{entry.at ? " · " + new Date(entry.at).toLocaleTimeString(undefined, { timeZone: entry.zone }) : ""}
+  <h2>History</h2>
+  <ul id="entries" aria-label="Local observations">
+    {#each history.entries as { indicator: item, otherMeanings, day, at, zone, pending }}
+      <li data-name={item.name} data-mode={item.mode} data-color={item.color}>
+        <b>{item.name} · {item.color} · {item.mode === "event" ? "event" : "daily attribute"}</b>
+        {#each otherMeanings ?? [] as other}
+          <b>Also selected as {other.name} · {other.color}</b>
+        {/each}
+        <time datetime={at ?? day}>
+          {day}{at ? " · " + new Date(at).toLocaleTimeString(undefined, { timeZone: zone }) : ""}
         </time>
-        {#if entry.pending}<strong>Pending sync</strong>{:else}<span>On home server</span>{/if}
+        {#if pending}<strong>Pending sync</strong>{:else}<span>On home server</span>{/if}
       </li>
     {/each}
   </ul>
@@ -48,11 +53,13 @@
 <small>Test encryption only. Use synthetic data.</small>
 
 <style>
-  ul { padding: 0; list-style: none; }
+  h2 { margin: 1.5rem 0 0; font-size: 1.05rem; }
+  ul { margin-top: .25rem; padding: 0; list-style: none; }
   li { border-bottom: 1px solid var(--line); padding: .65rem 0; display: flex; flex-wrap: wrap; gap: .25rem .75rem; justify-content: space-between; }
+  b { flex-basis: 100%; font-weight: 600; overflow-wrap: anywhere; }
   time { font-variant-numeric: tabular-nums; }
   strong { color: var(--accent); }
-  p { font-size: .95rem; }
+  p { font-size: .95rem; overflow-wrap: anywhere; }
   small { display: block; margin-top: .75rem; }
   button { background: transparent; color: var(--accent); border: 1px solid currentColor; font-size: .93rem; min-height: 44px; }
 </style>

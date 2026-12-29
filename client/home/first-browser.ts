@@ -6,6 +6,10 @@ import type { Hpke } from "../revision.js";
 import type { Instance } from "./probe.js";
 import { invitation, phonePairing, settings } from "./phone.js";
 import { desktopInvite, readScan, scannedApplicant } from "./qr.js";
+import { catalog, preset } from "../indicators.js";
+import type { Choice, Indicator } from "../indicators.js";
+import { captureBreak } from "../offline.js";
+import { nonce } from "../exchange.js";
 
 type Preparation = Awaited<ReturnType<ReturnType<typeof createEnrollment>["prepare"]>>;
 
@@ -125,12 +129,17 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     const configuration = progress.applicant ? progress.active?.configuration : settings;
     if (!configuration || (grant.access === "limited" && (!grant.firstDay || grant.firstDay !== progress.active?.firstDay)))
       throw Error("Missing verified configuration");
-    const { active, pending, provisional } = await device.localBreaks(account);
+    const { active, pending, provisional, settings: changes, calendar } = await device.localBreaks(account);
     check();
-    return { account, pending, provisional, access: grant.access, firstDay: grant.firstDay, configuration,
+    const { day } = captureBreak(new Date(), calendar ?? configuration);
+    const indicators = catalog(changes, configuration.indicators, active, day);
+    const names = indicators.length ? indicators.map(item => item.name) : [preset.name];
+    return { account, pending, provisional, access: grant.access, firstDay: grant.firstDay, indicators,
+      configuration: { ...configuration, zone: calendar?.zone ?? configuration.zone, indicators: names },
       paired: !!progress.active,
-      connected: !!pairing && !!progress.active, entries: active.map(({ at, day, zone, pending }) =>
-      ({ at, day, zone, pending })) };
+      connected: !!pairing && !!progress.active,
+      entries: active.map(({ at, day, zone, pending, indicator, otherMeanings }) =>
+        ({ at, day, zone, pending, indicator: indicator ?? preset, otherMeanings })) };
   }
 
   return {
@@ -139,7 +148,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     async invitePhone() {
       await atHome();
       if (!target || !pairing) throw Error("Sign in first");
-      return desktopInvite(connection.session, connection.device.pairing(target), target);
+      return desktopInvite(connection.session, connection.device, target);
     },
     async scan(fragment: string) {
       await atHome();
@@ -270,12 +279,29 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       }
     },
     history,
-    async save() {
+    async configure(indicator: Indicator, versions: string[]) {
+      check();
+      if (!target || (!indicator.id && versions.length) || (indicator.id && !versions.length))
+        throw Error("Invalid indicator edit");
+      await connection.device.changeIndicator(target, settings, { type: "define",
+        indicator: { ...indicator, id: indicator.id || nonce(16) }, versions: [...versions] });
+      check();
+    },
+    async favorite(key: string, favorite: boolean) {
+      check();
+      if (!target) throw Error("History locked");
+      await connection.device.changeIndicator(target, settings, { type: "favorite", key, favorite });
+      check();
+    },
+    async save(choice?: Choice) {
       check();
       if (!target) throw Error("History locked");
       const { device } = connection;
-      await device.recordBreak(target, settings);
+      let removed = false;
+      if (choice) ({ removed } = await device.changeIndicator(target, settings, { type: "capture", choice }));
+      else await device.recordBreak(target, settings);
       check();
+      return removed;
     },
   };
 }

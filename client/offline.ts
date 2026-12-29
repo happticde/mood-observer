@@ -1,9 +1,13 @@
+import type { Change, Indicator } from "./indicators.js";
+
 export type Edit = { operation: string; intent: string };
 export type RecoveredEdit = Edit & { generation: string; limited: boolean };
 type LocalRecords = { records: Edit[]; pending: number; pendingIds?: string[] };
 export type Calendar = { zone: string; calendar: string };
 type Action = Edit & {
-  day: string; calendar: string; kind: "break" | "arrival" | "move" | "undo" | "withdraw";
+  day: string; calendar: string; kind: "break" | "arrival" | "move" | "undo" | "withdraw" | "setting" | "deselect";
+  indicator?: Indicator; change?: Change;
+  key?: string; selections?: string[]; otherMeanings?: Indicator[];
   at?: string; zone?: string; target?: string; from?: string; recovered?: boolean;
 };
 
@@ -11,10 +15,33 @@ const id = (value: unknown): value is string => typeof value === "string" && /^[
 export const validDay = (day: unknown): day is string => typeof day === "string" &&
   /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day;
 
-export function captureBreak(time: Date, { zone, calendar }: Calendar) {
+export function checkedIndicator({ id: key, name, color, mode }: Indicator): Indicator {
+  if (!id(key) || typeof name !== "string" || !name || name !== name.trim().normalize() ||
+      name.length > 64 || /[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(name) ||
+      !["green", "yellow", "red"].includes(color) || !["event", "daily"].includes(mode))
+    throw Error("Invalid indicator");
+  return { id: key, name, color, mode };
+}
+
+export function checkedChange(change: Change): Change {
+  if (change.type === "define") {
+    const { indicator, versions, order } = change;
+    if (Number.isSafeInteger(order) && order > 0 && Array.isArray(versions) &&
+        versions.every(id) && new Set(versions).size === versions.length)
+      return { type: "define", indicator: checkedIndicator(indicator), versions, order };
+  } else if (change.type === "favorite") {
+    const { key, favorite, rank } = change;
+    if (id(key) && typeof favorite === "boolean" && Number.isSafeInteger(rank) && rank > 0)
+      return { type: "favorite", key, favorite, rank };
+  }
+  throw Error("Invalid indicator change");
+}
+
+export function captureBreak(time: Date, { zone, calendar }: Calendar, indicator?: Indicator) {
   if (!zone || !calendar || /^[+-]/.test(zone)) throw Error("Missing calendar");
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(time);
-  return { day, calendar, observation: JSON.stringify({ kind: "break", at: time.toISOString(), zone }) };
+  return { day, calendar, observation: JSON.stringify({ kind: "break", at: time.toISOString(), zone,
+    indicator: indicator === undefined ? undefined : checkedIndicator(indicator) }) };
 }
 
 export function readIntent(intent: string): Omit<Action, "operation"> {
@@ -22,12 +49,19 @@ export function readIntent(intent: string): Omit<Action, "operation"> {
     const { day, calendar, observation }: ReturnType<typeof captureBreak> = JSON.parse(intent);
     if (validDay(day) && typeof calendar === "string" && calendar &&
         JSON.stringify({ day, calendar, observation }) === intent) {
-      const { kind, at, zone, target, from }: Record<string, unknown> = JSON.parse(observation);
+      const { kind, at, zone, target, from, indicator, change, key, selections } = JSON.parse(observation);
       const base = { intent, day, calendar };
       if (kind === "break" && typeof at === "string" && typeof zone === "string" &&
-          JSON.stringify(captureBreak(new Date(at), { zone, calendar })) === intent)
-        return { ...base, kind, at, zone };
-      if (kind === "arrival" && JSON.stringify({ kind }) === observation) return { ...base, kind };
+          JSON.stringify(captureBreak(new Date(at), { zone, calendar }, indicator)) === intent)
+        return { ...base, kind, at, zone, indicator };
+      if (kind === "setting" && JSON.stringify({ kind, change: checkedChange(change) }) === observation)
+        return { ...base, kind, change };
+      if (kind === "deselect" && id(key) && Array.isArray(selections) && selections.length &&
+          selections.every(id) && new Set(selections).size === selections.length &&
+          JSON.stringify({ kind, key, selections }) === observation) return { ...base, kind, key, selections };
+      if (kind === "arrival" && JSON.stringify({ kind,
+          indicator: indicator === undefined ? undefined : checkedIndicator(indicator) }) === observation)
+        return { ...base, kind, indicator };
       if (id(target)) {
         if ((kind === "undo" || kind === "withdraw") && JSON.stringify({ kind, target }) === observation)
           return { ...base, kind, target };
@@ -46,7 +80,7 @@ export function readEdit({ operation, intent }: Edit): Action {
 }
 
 export function checkTarget(edit: Action, parent: Action | undefined): asserts parent is Action {
-  if (!parent || parent.kind === "undo" || parent.kind === "withdraw" ||
+  if (!parent || !["break", "move", "arrival"].includes(parent.kind) ||
       parent.day !== (edit.from ?? edit.day) || parent.calendar !== edit.calendar)
     throw Error("Missing or invalid target");
 }
@@ -81,6 +115,7 @@ export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = 
       const parent = known.get(edit.target);
       checkTarget(edit, parent);
       visit(parent);
+      if (edit.kind === "move") edit.indicator = parent.indicator;
       if (replaced.has(parent.operation) || conflicts.has(parent.operation)) {
         if (!queued.has(edit.operation)) throw Error("Revision conflict");
         conflicts.add(edit.operation);
@@ -92,7 +127,8 @@ export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = 
   }
   for (const edit of known.values()) if (!queued.has(edit.operation)) visit(edit);
   for (const edit of known.values()) visit(edit);
-  const active = ordered.filter(edit => !replaced.has(edit.operation) && edit.kind !== "undo" && edit.kind !== "withdraw");
+  const active = ordered.filter(edit => !replaced.has(edit.operation) &&
+    ["break", "move", "arrival"].includes(edit.kind));
   active.sort(newestFirst);
   return { active, added, ordered, conflicts: [...conflicts] };
 }
@@ -103,29 +139,36 @@ export function mergeEdits(local: Edit[], incoming: Edit[], pending: string[] = 
 export function visibleEdits(records: Edit[], firstDay?: string): Edit[] {
   const { ordered } = mergeEdits([], records);
   const result = [];
-  for (const { operation, intent, kind, target, day, calendar, from } of ordered) {
+  for (const { operation, intent, kind, target, day, calendar, from, indicator } of ordered) {
     const visible = !firstDay || day >= firstDay;
     if (kind === "move" && firstDay && (from! >= firstDay) !== visible) {
-      const observation = JSON.stringify(visible ? { kind: "arrival" } : { kind: "withdraw", target });
+      const observation = JSON.stringify(visible ? { kind: "arrival", indicator } : { kind: "withdraw", target });
       result.push({ operation, intent: JSON.stringify({ day: visible ? day : from, calendar, observation }) });
     } else if (visible) result.push({ operation, intent });
   }
   return result;
 }
 
-const newestFirst = (a: Action, b: Action) => (b.at ?? b.day).localeCompare(a.at ?? a.day);
+const newestFirst = (a: Action, b: Action) =>
+  (b.at ?? b.day).localeCompare(a.at ?? a.day) || a.operation.localeCompare(b.operation);
 
 // The archive cursor orders random IDs, not parent chains. Validate each
 // chain separately so an orphan or a fork cannot hide unrelated breaks.
 function recoveredBreaks(records: RecoveredEdit[], live: Set<string>) {
   const roots: RecoveredEdit[] = [], active: Action[] = [];
+  const settings: Action[] = [], deselections: Action[] = [];
   const children = new Map<string, RecoveredEdit[]>();
   let provisional = false;
   for (const edit of records) {
     if (live.has(edit.operation)) continue;
     let action;
     try { action = readEdit(edit); } catch { continue; } // Earlier experiments saved opaque observations too.
-    if (action.kind === "break") roots.push(edit);
+    if (action.kind === "setting" || action.kind === "deselect") {
+      // The surviving archive cannot establish a limited author's grant day.
+      if (edit.limited) provisional = true;
+      else if (action.kind === "setting") settings.push(action);
+      else deselections.push(action);
+    } else if (action.kind === "break") roots.push(edit);
     else if (action.kind === "move" || action.kind === "undo") {
       const target = action.target!;
       children.set(target, [...children.get(target) ?? [], edit]);
@@ -148,18 +191,52 @@ function recoveredBreaks(records: RecoveredEdit[], live: Set<string>) {
       for (const entry of mergeEdits([], chain).active) active.push({ ...entry, recovered: true });
     } catch { provisional = true; }
   }
-  return { active, provisional: provisional || children.size > 0 };
+  return { active, settings, deselections, provisional: provisional || children.size > 0 };
+}
+
+// Two offline selections of the same attribute express the same state.
+// Clear only the selections the user saw, even when a replay arrives later.
+function dailyView(active: Action[], deselections: Action[]) {
+  const cleared = new Set<string>(), daily = new Map<string, Action>();
+  for (const edit of deselections)
+    for (const key of edit.selections!) cleared.add(edit.day + edit.key + key);
+  const result: Action[] = [];
+  for (const row of active) {
+    if (row.indicator?.mode !== "daily") { result.push(row); continue; }
+    const key = row.day + row.indicator.id;
+    if (cleared.has(key + row.operation)) continue;
+    const previous = daily.get(key);
+    if (previous) {
+      previous.selections!.push(row.operation);
+      // The attribute can change while another device is offline. Keep
+      // each captured meaning visible without counting the day twice.
+      const { name, color } = row.indicator;
+      if (![previous.indicator!, ...previous.otherMeanings!].some(item => item.name === name && item.color === color))
+        previous.otherMeanings!.push(row.indicator);
+    } else {
+      const entry = { ...row, selections: [row.operation], otherMeanings: [] };
+      daily.set(key, entry);
+      result.push(entry);
+    }
+  }
+  for (const row of daily.values()) row.selections!.sort();
+  return result;
 }
 
 export function activeBreaks({ records, pending, pendingIds }: LocalRecords,
     archive?: { records: RecoveredEdit[]; provisional: boolean }) {
-  const { active, conflicts } = mergeEdits([], records, pendingIds);
+  const { active, conflicts, ordered } = mergeEdits([], records, pendingIds);
+  const settings = ordered.filter(row => row.kind === "setting");
+  const deselections = ordered.filter(row => row.kind === "deselect");
   const history = archive && recoveredBreaks(archive.records, new Set(records.map(edit => edit.operation)));
   if (history) {
+    settings.push(...history.settings);
+    deselections.push(...history.deselections);
     for (const entry of history.active) active.push(entry);
     active.sort(newestFirst);
   }
-  return { active, pending, conflicts, provisional: !!archive?.provisional || !!history?.provisional };
+  return { active: dailyView(active, deselections), settings, pending, conflicts,
+    provisional: !!archive?.provisional || !!history?.provisional };
 }
 
 function selected(state: LocalRecords, target: string) {

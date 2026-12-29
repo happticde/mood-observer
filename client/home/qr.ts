@@ -2,7 +2,7 @@ import { check, hash, nonce } from "../exchange.js";
 import { verifyEnrollment } from "../identity.js";
 import type { createEnrollment } from "../enrollment.js";
 import type { createSession } from "../session.js";
-import { settings } from "./phone.js";
+import { currentSettings } from "./phone.js";
 
 type Session = ReturnType<typeof createSession>;
 type Pair = ReturnType<ReturnType<typeof createEnrollment>["pairing"]>;
@@ -28,7 +28,8 @@ export async function readScan(session: Session, instance: string, fragment: str
 
 // Poll only the current step. Retain the exact signed attempts on either
 // side so a lost response does not create another request or approval.
-export async function desktopInvite(session: Session, pair: Pair, account: string) {
+export async function desktopInvite(session: Session, device: ReturnType<typeof createEnrollment>, account: string) {
+  const pair = device.pairing(account);
   const { root, signature, package: sealed, proof } = pair.invitation();
   const code = nonce();
   const send = (kind: Parameters<Session["invitePhone"]>[2], fields?: string[], signature?: string) =>
@@ -51,7 +52,7 @@ export async function desktopInvite(session: Session, pair: Pair, account: strin
         if (!request.length) return;
         if (request.length === 1 && request[0] === "declined") return declined();
         if (request.length === 1 && request[0] === "scanned") return "scanned" as const;
-        if (!pair.progress().offered) await pair.offer(request, settings);
+        if (!pair.progress().offered) await pair.offer(request, await currentSettings(device, account));
       }
       const review = await pair.review();
       if (!offered) {

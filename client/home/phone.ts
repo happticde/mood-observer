@@ -1,8 +1,9 @@
 import type { createEnrollment } from "../enrollment.js";
 import type { createSession } from "../session.js";
 import { nonce } from "../exchange.js";
+import { catalog, snapshot } from "../indicators.js";
 
-// The isolated home client has one preconfigured action until C1.
+// Retain the original quick action until a personal list exists.
 export const settings = {
   zone: "Europe/Berlin", calendar: "zone-1", indicators: ["Short break"],
   scoring: [], recommendations: [], settings: [],
@@ -10,6 +11,13 @@ export const settings = {
 
 type Session = ReturnType<typeof createSession>;
 type Device = ReturnType<typeof createEnrollment>;
+
+export async function currentSettings(device: Device, account: string) {
+  const { settings: changes } = await device.localBreaks(account);
+  const indicators = snapshot(catalog(changes));
+  return indicators.length ? { ...settings, indicators } : settings;
+}
+
 export type Comparison = {
   step: "invite" | "request" | "compare" | "approve" | "configure" | "ready";
   code?: string;
@@ -67,7 +75,7 @@ export function phonePairing(session: Session, device: Device, account: string) 
       const progress = pair.progress();
       if (!progress.offered || progress.expires <= Date.now()) {
         const request = await exchange("pair-request", code);
-        await pair.offer(request, settings);
+        await pair.offer(request, await currentSettings(device, account));
       }
       return resume();
     },

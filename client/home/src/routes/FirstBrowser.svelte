@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { firstBrowser, localAccounts, recoveryFile } from "../../first-browser";
+  import type { Choice } from "../../../indicators";
+  import Indicators from "./Indicators.svelte";
   import LocalHistory from "./LocalHistory.svelte";
   import PhonePairing from "./PhonePairing.svelte";
   import QrPairing from "./QrPairing.svelte";
@@ -23,7 +25,7 @@
   let selected = $state("");
   let forSync = $state(false);
   let fragment = $state("");
-  let history = $state<Awaited<ReturnType<Browser["history"]>>>();
+  let history = $state.raw<Awaited<ReturnType<Browser["history"]>>>();
   let generation = 0;
   let invitation = $state("");
   let username = $state("");
@@ -221,37 +223,43 @@
     } finally { busy = false; }
   }
 
-  async function save() {
+  async function write(action: () => Promise<boolean | void>, message: string, setting = false) {
     checkIdle();
-    if (busy) return;
+    if (busy || isLocked()) return false;
     if (step !== "active" || !history) {
-      if (isLocked()) return;
       result = "Nothing saved or queued. Finish setup and unlock this browser first.";
-      return;
+      return false;
     }
     result = failure = "";
     busy = true;
     let committed = false;
     try {
-      await browser.save();
+      const removed = await action();
       committed = true;
       const view = await browser.history();
       checkIdle();
-      if (isLocked()) return;
+      if (isLocked()) return false;
       history = view;
-      result = "Short break saved locally. Pending sync.";
+      result = (removed ? "Daily selection removed locally." : message) + " Pending sync.";
+      return true;
     } catch (error) {
       checkIdle();
-      if (isLocked()) return;
+      if (isLocked()) return false;
       if (committed) {
         browser.lock();
         failure = "Saved locally, but the list could not be refreshed. Unlock to check before recording again.";
       } else {
         failure = error instanceof DOMException && error.name === "QuotaExceededError"
-          ? "Storage full. Break not saved. Free space without clearing this site's data."
+          ? "Storage full. Free space without clearing this site's data."
+          : setting ? "Change not saved. Check the indicator and local storage. Sync to review newer edits."
           : "Save failed. Check browser storage and try again.";
       }
+      return false;
     } finally { busy = false; }
+  }
+
+  function save(choice?: Choice) {
+    return write(() => browser.save(choice), (choice?.name ?? "Short break") + " saved locally.");
   }
 
   function pair(id = "", sync = false) {
@@ -343,6 +351,7 @@
     {:else if step === "finish"}{resuming ? "Continue setup at home" : "Both parts checked locally"}
     {:else if step === "locked"}Browser locked
     {:else if step === "pair"}{fragment ? "Pair this phone" : forSync ? "Sync at home" : "Pair a phone"}
+    {:else if history?.indicators.length}Your indicators
     {:else if history?.access === "limited"}Short breaks
     {:else}{history?.entries.length ? "Short breaks" : "Your first browser is ready"}{/if}
   </h1>
@@ -401,6 +410,10 @@
       <span>Local account {accountLabel(history.account)}</span>
       <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
     </div>
+    {@render feedback()}
+    <Indicators items={history.indicators} {busy} record={save}
+      configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", true)}
+      favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", true)} />
     <LocalHistory {history} />
     {#if history.connected}
       <div class="actions">
@@ -412,7 +425,7 @@
         <button id="receive-history" class="secondary" disabled={busy}
           onclick={() => transfer("history")}>Check for history</button>
       {:else}
-        <p>Upload pending desktop breaks and send only eligible history to the approved phone.</p>
+        <p>Upload pending desktop changes and send only eligible history to the approved phone.</p>
         <button id="send-history" class="secondary" disabled={busy}
           onclick={() => transfer("history")}>Send eligible history</button>
       {/if}
@@ -461,8 +474,11 @@
       {/if}
     </div>
   {/if}
-  {#if busy}<p role="status">Working…</p>{/if}
-  {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
+  {#snippet feedback()}
+    {#if busy}<p role="status">Working…</p>{/if}
+    {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
+    <p id="save-result" role="status">{result}</p>
+  {/snippet}
   <footer>
     <div>
       <strong id="access">{step === "pair" && forSync ? "History hidden" : !history ? "History locked" : history.access === "limited"
@@ -473,11 +489,11 @@
         <div id="count">0 pending for this setup</div>
       {/if}
     </div>
-    {#if step !== "locked" && step !== "opening" && step !== "pair"}
-      <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={save}>Save short break</button>
+    {#if step !== "locked" && step !== "opening" && step !== "pair" && !history?.indicators.length}
+      <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={() => save()}>Save short break</button>
     {/if}
   </footer>
-  <p id="save-result" role="status">{result}</p>
+  {#if step !== "active"}{@render feedback()}{/if}
 </article>
 
 <style>
@@ -499,6 +515,6 @@
   button.secondary { background: transparent; color: var(--accent); border: 1px solid currentColor; }
   button:disabled { cursor: default; }
   [role="alert"] { color: light-dark(#962d20, #ffb6a3); }
-  #save-result { margin-bottom: 0; }
+  #save-result { margin-bottom: 0; overflow-wrap: anywhere; }
   @media (max-width: 32rem) { button { width: 100%; } }
 </style>
