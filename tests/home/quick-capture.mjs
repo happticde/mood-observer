@@ -20,7 +20,7 @@ async function openPreferences(ui) {
   await ui.wait("activation");
 }
 
-async function choose(ui, mode) {
+export async function choose(ui, mode) {
   await openPreferences(ui);
   await ui.evaluate(`{
     const input = document.getElementById("activation");
@@ -90,17 +90,17 @@ async function press(ui, selector, touch, gesture = "tap") {
   return started;
 }
 
-async function record(ui, user, touch, label) {
+export async function record(ui, user, touch, label, name = event) {
   const before = new Set((await rows(ui, user.account)).records.map(row => row.key.at(-1)));
   const count = (await list(ui)).length;
-  const start = await press(ui, button(event), touch);
+  const start = await press(ui, button(name), touch);
   await until(() => ui.evaluate(`(() => {
     const result = document.getElementById("save-result");
     const box = result.getBoundingClientRect();
     const entries = [...document.querySelectorAll("#entries li")];
     return entries.length === ${count + 1} && entries.every(row => row.checkVisibility()) &&
       result.checkVisibility() && box.top >= 0 && box.bottom <= innerHeight &&
-      result.innerText.startsWith("${event} saved locally.") &&
+      result.innerText.startsWith("${name} saved locally.") &&
       document.querySelector('#events .record-indicator:enabled') !== null;
   })()`), "Expected one new saved break and visible confirmation");
   const elapsed = Math.ceil(performance.now() - start);

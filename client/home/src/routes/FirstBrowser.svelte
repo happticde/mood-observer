@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { firstBrowser, localAccounts, recoveryFile } from "../../first-browser";
-  import type { Choice } from "../../../indicators";
+  import type { Choice, Indicator } from "../../../indicators";
   import { assignedDay } from "../../../offline";
   import Indicators from "./Indicators.svelte";
   import LocalHistory from "./LocalHistory.svelte";
@@ -30,6 +30,12 @@
   let history = $state.raw<Awaited<ReturnType<Browser["history"]>>>();
   const accountDay = () => history ? assignedDay(new Date(), history.configuration) : "";
   let day = $derived(accountDay());
+  // Signing in temporarily hides the recording page. Keep a manual question
+  // open through that transition and a same-day decision from the other device.
+  let manualDay = $state("");
+  $effect(() => {
+    if (history && manualDay && day !== manualDay) manualDay = "";
+  });
   const indicators = $derived(history?.indicatorsFor(day) ?? []);
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const zones = [...new Set(["UTC", localZone, ...Intl.supportedValuesOf("timeZone")])];
@@ -63,6 +69,7 @@
     clearSecrets();
     fragment = "";
     username = result = failure = "";
+    manualDay = "";
     history = undefined;
     account = accounts.length === 1 ? accounts[0] : "";
     resuming = false;
@@ -97,14 +104,15 @@
     startDeadline();
   }
 
+  // Keep selections and the signal on the same account day across midnight and sleep.
+  function refresh() {
+    checkIdle();
+    const current = accountDay();
+    if (current !== day) day = current;
+  }
+
   onMount(() => {
     browser = firstBrowser(home, argon, hpke, locked, checkIdle, checkHome);
-    // Keep selections and the signal on the same account day across midnight and sleep.
-    const refresh = () => {
-      checkIdle();
-      const current = accountDay();
-      if (current !== day) day = current;
-    };
     const clock = window.setInterval(() => { if (history) refresh(); }, 1000);
     void localAccounts(home.origin).then(ids => {
       accounts = ids;
@@ -285,6 +293,11 @@
     return write(() => browser.save(choice), (choice?.name ?? "Short break") + " saved locally.");
   }
 
+  async function checkIn(date: string, impression?: Indicator["color"]) {
+    const message = impression ? "Check-in saved for " : "Check-in skipped for ";
+    if (await write(() => browser.checkIn(date, impression), message + date + ".")) manualDay = "";
+  }
+
   function pair(id = "", sync = false) {
     checkIdle();
     if (busy) return;
@@ -445,8 +458,9 @@
       changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", "setting")}
       configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", "setting")}
       favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", "setting")} />
-    <DailySignal {history} {day} {busy}
-      skip={date => write(() => browser.skipToday(date), `Check-in skipped for ${date}.`)} />
+    <DailySignal {history} {day} {busy} {checkIn} asking={manualDay === day}
+      ask={() => { refresh(); manualDay = day; result = failure = ""; }}
+      dismiss={() => { refresh(); manualDay = ""; }} />
     {#if history.canChangeZone}
       <details>
         <summary>Account time zone · <span id="current-zone">{history.configuration.zone}</span></summary>

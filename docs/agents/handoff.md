@@ -43,8 +43,14 @@ changes the day.
 The [paired example](dev-env.md#explain-the-daily-signal) covers the explicit
 skip, late red entry and both corrected days. Keep the result hidden until
 [today's decision](../product/product-decisions.md#when-to-show-the-daily-signal).
-[C5 #79](https://github.com/happticde/mood-observer/issues/79) adds the
-manual impression and preserves the original **Result at check-in**.
+
+**Manual check-in · [C5 #79](https://github.com/happticde/mood-observer/issues/79#issuecomment-8202041088).**
+The [paired example](dev-env.md#compare-a-manual-check-in) preserves the
+original **Result at check-in** when a late entry or correction changes
+today's signal. Keep the question open when a decision arrives during sync.
+[C6 #80](https://github.com/happticde/mood-observer/issues/80) repeats the
+[two independent impressions](../product/user-journeys.md#compare-two-impressions-after-sync)
+in both sync orders.
 
 **Home sync · [B4 owner decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
 The owner closed B4 after [PR #99](https://github.com/happticde/mood-observer/pull/99)

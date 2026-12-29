@@ -89,4 +89,53 @@ const recovered = limited => activeBreaks(state([]), {
 assert.deepEqual(recovered(false).skipped, [first]);
 assert.deepEqual(recovered(true).skipped, [], "An unverifiable grant cannot reveal a result");
 assert.equal(recovered(true).provisional, true);
-console.log("Daily signal passed. All rules, captured meanings, corrections, gaps, skip and limited views.");
+// The encrypted answer contains the result visible on this device at capture.
+// It must stay independent of observation order, later changes and the skip.
+const answer = (result, changes = {}) => row({ day: first, calendar: berlin.calendar,
+  observation: JSON.stringify({ kind: "answer", at: instant.toISOString(), zone: berlin.zone,
+    enrollment: "2".repeat(32), device: "Phone", impression: "yellow", result, ...changes }) });
+const initial = dailySignal(first, view(green, phone, true));
+const saved = answer(initial);
+for (const edits of [[saved, skip, ...green], [...green, saved, red, saved], [red, saved, ...green, skip]]) {
+  const { active, answers } = activeBreaks(state(edits));
+  assert.deepEqual(active, activeBreaks(state(edits.filter(edit => edit !== saved))).active);
+  assert.equal(answers.length, 1);
+  assert.equal(answers[0].impression, "yellow");
+  assert.deepEqual(answers[0].result, { color: "green", names: ["Pause"], provisional: true });
+  assert.equal(signalFor(edits).color, edits.includes(red) ? "red" : "green");
+}
+assert.deepEqual(activeBreaks(state([skip])).answers, []);
+assert.deepEqual(visibleEdits([saved], "2031-04-02"), []);
+assert.throws(() => undoBreak(state([saved]), saved.operation));
+const undoRed = row(undoBreak(state([red]), red.operation));
+for (const evidence of [[], [red], [yellow], [red, another]]) {
+  const signal = signalFor(evidence);
+  const edit = answer(signal, { impression: "green" });
+  const after = [...evidence, edit, ...green, ...(evidence.includes(red) ? [undoRed] : [])];
+  assert.deepEqual(activeBreaks(state(after)).answers[0].result, signal);
+  assert.deepEqual(signalFor(after), signalFor(after.filter(item => item !== edit)));
+}
+for (const limited of [false, true]) {
+  const archive = { records: [{ ...saved, generation: "1".repeat(32), limited }], provisional: false };
+  const restored = activeBreaks(state([]), archive);
+  assert.equal(restored.answers.length, limited ? 0 : 1);
+  assert.equal(restored.provisional, limited);
+  assert.equal(activeBreaks(state([saved]), archive).answers.length, 1);
+}
+for (const change of [{ impression: "unknown" }, { device: "Other" }, { enrollment: "" },
+    { at: "2031-04-02T00:01:00.000Z" }, { zone: "America/New_York" }, { extra: true }])
+  assert.throws(() => readEdit(answer(initial, change)));
+for (const change of [{ color: "unknown" }, { color: "blue" }, { provisional: 1 }, { names: [] },
+    { names: ["x", "x"] }, { names: ["a\nb"] }, { names: ["x".repeat(65)] }, { more: -1 }])
+  assert.throws(() => readEdit(answer({ ...initial, ...change })));
+
+// Even the longest indicator labels must fit the existing sealed local record.
+for (const char of ["界", '"', "\\"]) {
+  const many = Array.from({ length: 10 }, (_, i) => event(i + char.repeat(63), "red", String(i)));
+  const explanation = signalFor(many);
+  const long = answer(explanation);
+  assert.ok((Buffer.byteLength(long.intent) + 28) * 2 <= 4096);
+  assert.ok(explanation.names.length >= 2 && explanation.names.length + explanation.more === 10);
+  assert.deepEqual(activeBreaks(state([long])).answers[0].result, explanation);
+}
+console.log("Daily signal passed. Rules, corrections, gaps, skips, original comparisons and limited views.");

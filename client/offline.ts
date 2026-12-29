@@ -1,13 +1,20 @@
 import type { Change, Indicator } from "./indicators.js";
+import type { Signal } from "./daily-signal.js";
 import type { Grant } from "./vault.js";
 
 export type Edit = { operation: string; intent: string };
 export type RecoveredEdit = Edit & { generation: string; limited: boolean };
 type LocalRecords = { records: Edit[]; pending: number; pendingIds?: string[] };
 export type Calendar = { zone: string; calendar: string };
+type Answer = {
+  at: string; zone: string; enrollment: string; device: "Phone" | "Desktop";
+  impression: Indicator["color"]; result: Signal;
+};
+type Comparison = Answer & { day: string; operation: string };
 type Action = Edit & {
-  day: string; calendar: string; kind: "break" | "arrival" | "move" | "undo" | "withdraw" | "setting" | "deselect" | "skip";
-  indicator?: Indicator; change?: Change;
+  day: string; calendar: string;
+  kind: "break" | "arrival" | "move" | "undo" | "withdraw" | "setting" | "deselect" | "skip" | "answer";
+  indicator?: Indicator; change?: Change; answer?: Answer;
   key?: string; selections?: string[]; otherMeanings?: Indicator[];
   at?: string; zone?: string; target?: string; from?: string; recovered?: boolean;
 };
@@ -16,10 +23,12 @@ const id = (value: unknown): value is string => typeof value === "string" && /^[
 export const validDay = (day: unknown): day is string => typeof day === "string" &&
   /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day;
 
+const validName = (name: string) => typeof name === "string" && name.length > 0 && name.length <= 64 &&
+  name === name.trim().normalize() && !/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(name);
+const validColor = (color: string) => ["green", "yellow", "red"].includes(color);
+
 export function checkedIndicator({ id: key, name, color, mode }: Indicator): Indicator {
-  if (!id(key) || typeof name !== "string" || !name || name !== name.trim().normalize() ||
-      name.length > 64 || /[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(name) ||
-      !["green", "yellow", "red"].includes(color) || !["event", "daily"].includes(mode))
+  if (!id(key) || !validName(name) || !validColor(color) || !["event", "daily"].includes(mode))
     throw Error("Invalid indicator");
   return { id: key, name, color, mode };
 }
@@ -53,14 +62,35 @@ export function captureBreak(time: Date, { zone, calendar }: Calendar, indicator
     indicator: indicator === undefined ? undefined : checkedIndicator(indicator) }) };
 }
 
+function checkedAnswer({ at, zone, enrollment, device, impression, result }: Answer): Answer {
+  const { color, names, more, provisional } = result;
+  if (typeof at !== "string" || new Date(at).toISOString() !== at || !id(enrollment) ||
+      !["Phone", "Desktop"].includes(device) || !validColor(impression) ||
+      typeof provisional !== "boolean" || !Array.isArray(names) ||
+      !names.every((name, i) => validName(name) && (!i || names[i - 1] < name)) ||
+      (names.length ? !validColor(color) : color !== "unknown" || more !== undefined) ||
+      (more !== undefined && (!Number.isSafeInteger(more) || more < 1)))
+    throw Error("Invalid check-in");
+  return { at, zone, enrollment, device, impression, result: { color, names, more, provisional } };
+}
+
+export function captureAnswer(calendar: string, value: Answer) {
+  const answer = checkedAnswer(value);
+  const day = assignedDay(new Date(answer.at), { zone: answer.zone, calendar });
+  return { day, calendar, observation: JSON.stringify({ kind: "answer", ...answer }) };
+}
+
 export function readIntent(intent: string): Omit<Action, "operation"> {
   try {
     const { day, calendar, observation }: ReturnType<typeof captureBreak> = JSON.parse(intent);
     if (validDay(day) && typeof calendar === "string" && calendar &&
         JSON.stringify({ day, calendar, observation }) === intent) {
-      const { kind, at, zone, target, from, indicator, change, key, selections } = JSON.parse(observation);
+      const value = JSON.parse(observation);
+      const { kind, at, zone, target, from, indicator, change, key, selections } = value;
       const base = { intent, day, calendar };
       if (kind === "skip" && JSON.stringify({ kind }) === observation) return { ...base, kind };
+      if (kind === "answer" && JSON.stringify(captureAnswer(calendar, value)) === intent)
+        return { ...base, kind, answer: value };
       if (kind === "break" && typeof at === "string" && typeof zone === "string" &&
           JSON.stringify(captureBreak(new Date(at), { zone, calendar }, indicator)) === intent)
         return { ...base, kind, at, zone, indicator };
@@ -174,17 +204,19 @@ function recoveredBreaks(records: RecoveredEdit[], live: Set<string>) {
   const roots: RecoveredEdit[] = [], active: Action[] = [];
   const settings: Action[] = [], deselections: Action[] = [];
   const skipped: string[] = [];
+  const answers: Comparison[] = [];
   const children = new Map<string, RecoveredEdit[]>();
   let provisional = false;
   for (const edit of records) {
     if (live.has(edit.operation)) continue;
     let action;
     try { action = readEdit(edit); } catch { continue; } // Earlier experiments saved opaque observations too.
-    if (action.kind === "setting" || action.kind === "deselect" || action.kind === "skip") {
+    if (action.kind === "setting" || action.kind === "deselect" || action.kind === "skip" || action.answer) {
       // The surviving archive cannot establish a limited author's grant day.
       if (edit.limited) provisional = true;
       else if (action.kind === "setting") settings.push(action);
       else if (action.kind === "skip") skipped.push(action.day);
+      else if (action.answer) answers.push(comparison(action));
       else deselections.push(action);
     } else if (action.kind === "break") roots.push(edit);
     else if (action.kind === "move" || action.kind === "undo") {
@@ -209,7 +241,11 @@ function recoveredBreaks(records: RecoveredEdit[], live: Set<string>) {
       for (const entry of mergeEdits([], chain).active) active.push({ ...entry, recovered: true });
     } catch { provisional = true; }
   }
-  return { active, settings, skipped, deselections, provisional: provisional || children.size > 0 };
+  return { active, settings, skipped, answers, deselections, provisional: provisional || children.size > 0 };
+}
+
+function comparison({ day, operation, answer }: Action): Comparison {
+  return { day, operation, ...answer! };
 }
 
 // Two offline selections of the same attribute express the same state.
@@ -246,16 +282,19 @@ export function activeBreaks({ records, pending, pendingIds }: LocalRecords,
   const { active, conflicts, ordered } = mergeEdits([], records, pendingIds);
   const settings = ordered.filter(row => row.kind === "setting");
   const skipped = new Set(ordered.filter(row => row.kind === "skip").map(row => row.day));
+  const answers = ordered.filter(row => row.answer).map(comparison);
   const deselections = ordered.filter(row => row.kind === "deselect");
   const history = archive && recoveredBreaks(archive.records, new Set(records.map(edit => edit.operation)));
   if (history) {
     for (const day of history.skipped) skipped.add(day);
+    answers.push(...history.answers);
     settings.push(...history.settings);
     deselections.push(...history.deselections);
     for (const entry of history.active) active.push(entry);
     active.sort(newestFirst);
   }
-  return { active: dailyView(active, deselections), settings, skipped: [...skipped], pending, conflicts,
+  answers.sort((a, b) => b.at.localeCompare(a.at) || a.operation.localeCompare(b.operation));
+  return { active: dailyView(active, deselections), settings, skipped: [...skipped], answers, pending, conflicts,
     provisional: !!archive?.provisional || !!history?.provisional };
 }
 

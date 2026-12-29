@@ -1,7 +1,8 @@
 import type { Coverage, Evidence } from "./conflicts.js";
 import { serialize } from "./conflicts.js";
-import { activeBreaks, assignedDay, captureBreak, correctBreak, dayCorrection, moveBreak, undoBreak } from "./offline.js";
-import { activation, catalog, define, recordChoice, setActivation, star } from "./indicators.js";
+import { activeBreaks, assignedDay, captureAnswer, captureBreak, correctBreak, dayCorrection, moveBreak, undoBreak } from "./offline.js";
+import { dailySignal } from "./daily-signal.js";
+import { activation, catalog, define, preset, recordChoice, setActivation, star } from "./indicators.js";
 import type { Choice, Indicator, RecordingMode } from "./indicators.js";
 import { createIdentity } from "./identity.js";
 import { recoveryAuthorization } from "./revision.js";
@@ -77,7 +78,8 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     return { ...view, gaps: status.gaps, provisional: view.provisional || status.provisional };
   }
 
-  type Revision = (state: LocalRecords, device: ReturnType<typeof authorized>) => ReturnType<typeof captureBreak>;
+  type Capture = ReturnType<typeof captureBreak>;
+  type Revision = (state: LocalRecords, device: ReturnType<typeof authorized>) => Capture | Promise<Capture>;
 
   function record(accountId: string, edit: ReturnType<typeof captureBreak> | Revision) {
     const device = authorized(accountId);
@@ -88,7 +90,8 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const local = writer();
       // Capture uses the calendar seen at the tap. A correction must still
       // match the current event, calendar and grant under this write lock.
-      const action = typeof edit === "function" ? edit(await local.records(check), device) : edit;
+      const action = typeof edit === "function" ? await edit(await local.records(check), device) : edit;
+      check();
       const operation = await local.stage(hpke, JSON.stringify(action), check, undefined, signal);
       check();
       return operation;
@@ -303,13 +306,27 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const verified = authorized(accountId).transfer.calendar();
       return record(accountId, captureBreak(new Date(), verified ?? calendar));
     },
-    skipToday(accountId: string, expectedDay: string, fallback: Parameters<typeof captureBreak>[1]) {
-      return record(accountId, (state, device) => {
-        const calendar = device.transfer.calendar() ?? fallback;
-        const day = assignedDay(new Date(), calendar);
-        if (day !== expectedDay || activeBreaks(state).skipped.includes(day))
+    checkIn(accountId: string, expectedDay: string, fallback: Parameters<typeof captureBreak>[1],
+        impression?: Indicator["color"]) {
+      return record(accountId, async (state, device) => {
+        // Freeze the same authorized view used by the live signal, including
+        // recovered entries and delivery gaps, under the account write lock.
+        const view = await breakList(device, state);
+        const grant = device.grant(), progress = device.controller.progress();
+        const calendar = device.transfer.calendar() ?? progress.active?.configuration ?? fallback;
+        const time = new Date(), day = assignedDay(time, calendar);
+        const today = view.answers.filter(answer => answer.day === day);
+        if (day !== expectedDay || today.some(answer => answer.enrollment === grant.enrollment))
           throw Error("Check-in day changed");
-        return { day, calendar: calendar.calendar, observation: JSON.stringify({ kind: "skip" }) };
+        if (impression === undefined) {
+          if (today.length || view.skipped.includes(day)) throw Error("Check-in day changed");
+          return { day, calendar: calendar.calendar, observation: JSON.stringify({ kind: "skip" }) };
+        }
+        const result = dailySignal(day, { ...grant, provisional: view.provisional,
+          entries: view.active.map(row => ({ ...row, indicator: row.indicator ?? preset })) });
+        if (!result) throw Error("Outside the verified history grant");
+        return captureAnswer(calendar.calendar, { at: time.toISOString(), zone: calendar.zone,
+          enrollment: grant.enrollment, device: progress.applicant ? "Phone" : "Desktop", impression, result });
       });
     },
     changeIndicator(accountId: string, calendar: Parameters<typeof captureBreak>[1], action: IndicatorAction) {
@@ -372,7 +389,9 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
         ...row, ...dayCorrection(row, calendar, rights),
         pending: !row.recovered && (row.selections ?? [row.operation]).some(operation => pending.has(operation)),
       }));
-      return { ...view, active, calendar };
+      const answers = view.answers.map(answer => ({ ...answer, pending: pending.has(answer.operation),
+        here: answer.enrollment === rights.enrollment }));
+      return { ...view, active, answers, calendar };
     },
     async syncBreaks(accountId: string, distribute = true) {
       const device = authorized(accountId);
