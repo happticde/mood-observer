@@ -21,14 +21,16 @@ for regression checks. [PR #89](https://github.com/happticde/mood-observer/pull/
 merged and passed its [push run](https://github.com/happticde/mood-observer/actions/runs/52312818851).
 Repeat both journeys for a separate [owner verdict on the integrated app](../architecture/implementation-plan-v0.2.0.md#owner-validation-on-the-integrated-app).
 
-**First browser · [B1 #71](https://github.com/happticde/mood-observer/issues/71).**
-[A3](https://github.com/happticde/mood-observer/issues/70#issuecomment-8165279551)
-and [A4](https://github.com/happticde/mood-observer/issues/91#issuecomment-8165665944)
-passed after merge. The owner accepted the [separate setup example](../product/product-decisions.md#first-browser-setup).
-Check B1's review and merge status. Repeat the [integrated desktop check](dev-env.md#home-test-instance)
-on the merge commit before [B2 #72](https://github.com/happticde/mood-observer/issues/72).
+**Offline unlock · [B2 #72](https://github.com/happticde/mood-observer/issues/72).**
+[B1 passed after merge](https://github.com/happticde/mood-observer/issues/71#issuecomment-8167823166)
+on [8e1a371](https://github.com/happticde/mood-observer/commit/8e1a371fc5d9b540b99d76d295997162138d5b17).
+For B2, start with a synthetic break and a cold offline restart. Expect
+a locked browser. Failed unlocks must preserve both accounts' pending edits.
+Use the existing issue to [match local checks to Actions](dev-env.md#matching-local-checks-to-github-actions)
+and [track process measures](../architecture/implementation-plan-v0.2.0.md#development-process)
+from the start. After B4, run the [integrated owner check](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4).
 The [two-device rehearsal](dev-env.md#desktop-and-android-together)
-checks connectivity separately from enrollment.
+checks connectivity only.
 
 **Outside the milestone.** [P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires the home rehearsal, [independent security evidence](../architecture/security-architecture.md#evidence-still-required)

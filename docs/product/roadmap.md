@@ -27,13 +27,16 @@ for dependencies and checks. The owner judges two things separately.
 
 - **Product.** Try [one day away from home](user-journeys.md#take-more-breaks-without-waiting-for-a-warning)
   in an [interactive prototype](../architecture/implementation-plan-v0.2.0.md#first-product-check)
-  before building the integrated interface. Keep a break one tap away while
+  before building the integrated interface. After B4, try [one offline break
+  through home sync](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
+  on the integrated phone and desktop. Keep a break one tap away while
   the [chosen device](user-journeys.md#choose-where-to-offer-the-self-check)
   offers the voluntary self-check. Repeat on the integrated app. The owner
   should be able to tell what is pending, correct a break after sync and
   [explain an unexpected result](user-journeys.md#notice-a-difference-before-it-becomes-routine).
 - **Process.** Start automated [pull request and merge checks](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge)
-  early. Follow the same example through independent review, verified
+  early. Collect [process evidence](../architecture/implementation-plan-v0.2.0.md#development-process)
+  on each task. Follow the same example through independent review, verified
   delivery, [home operation](../architecture/implementation-plan-v0.2.0.md#home-operation-and-personal-use)
   and feedback. Keep publication manual. Track the pilot review separately
   from release acceptance.

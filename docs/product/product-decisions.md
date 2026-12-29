@@ -88,6 +88,12 @@ These v0.2.0 choices clarify D-017, D-024, D-030, D-037 and D-042.
 | --- | --- | --- |
 | D-047 | Use v0.2.0 for the [first full AI Development Lifecycle pilot](../architecture/implementation-plan-v0.2.0.md). Validate an interactive prototype early. Trace the same journeys through automated checks, independent review, home operation and the owner's feedback. | Apply D-001 and D-043 to an entire iteration. Learn whether the app helps in daily life and which development practices to keep or change. |
 
+After B1, the owner clarified how to apply D-043 and D-047. Reconcile
+[local and hosted checks](../agents/dev-env.md#matching-local-checks-to-github-actions)
+and collect [process evidence](../architecture/implementation-plan-v0.2.0.md#development-process)
+on every task. Try the [integrated journey after B4](../architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
+while changes to setup and sync can still inform the daily interface.
+
 Review these decisions against the [success questions](product-spec.md).
 Record later changes with their evidence and identify which decisions they replace.
 

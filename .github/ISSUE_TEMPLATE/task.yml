@@ -59,6 +59,9 @@ body:
       placeholder: |
         - Regression test that exposes the failure and verifies the fix
         - Affected integrations, including offline retries and cross-account isolation where relevant
+        - For each local check and variant, record the command, revision, result and matching GitHub Actions job and step. Link the pull request and main push runs as they complete.
+        - Missing, skipped, pending or failed checks, with reasons and remaining risks.
+        - For local-only checks, give the reason, evidence or blocker, remaining risk and next action with an owner.
         - Related fixes to verify together and any evidence reserved for final acceptance
     validations:
       required: true
@@ -73,12 +76,15 @@ body:
     id: handoff
     attributes:
       label: Handoff
-      description: Use this format for progress updates and review. Fill it when work starts.
+      description: Start with the accepted example. Update this record during review and after merge. Mark missing evidence as pending or unknown.
       placeholder: |
+        - Accepted example and date, first usable integrated version and date, elapsed time and main delay:
+        - Avoidable owner correction needed on this task, with reason. Exclude planned decisions, approvals and merges.
+        - Distinct defects by first detection stage, with links to regressions:
         - Review link and checked code version:
         - Completed / remaining:
-        - Checks and results, including reasons for skips and remaining risks:
-        - Merged revision and integration results when available:
+        - Link to Verification with merged revision, integration results and gaps:
+        - Owner verdict when due, with unresolved decisions and affected work:
         - Blockers:
         - Next step:
         - Release target / readiness / blocking issues or checks / next release step:
