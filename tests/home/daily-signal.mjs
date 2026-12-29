@@ -59,13 +59,16 @@ async function comparison(ui, ...expected) {
     const time = item.querySelector("time");
     const previous = item.previousElementSibling ?? document.querySelector("#signal");
     return { text: item.innerText, at: time?.dateTime,
-      below: item.getBoundingClientRect().top >= previous.getBoundingClientRect().bottom,
+      gap: item.getBoundingClientRect().top - previous.getBoundingClientRect().bottom,
       visible: item.checkVisibility() && time?.checkVisibility() && /\\d{1,2}:\\d{2}/.test(time.innerText) };
   })`);
   assert.equal(items.length, expected.length);
   for (const [i, { device, impression, signal, reason, provisional, at, zone, pending }] of expected.entries()) {
     const row = items[i];
-    assert.ok(row.visible && row.below && row.text.includes(device), "Expected a vertical list below today's signal");
+    assert.ok(row.visible, "Check-in or capture time hidden");
+    assert.ok(row.text.includes(device), "Wrong check-in device or order");
+    // At 2.625x Chrome reported a 0.000016 CSS px overlap for touching edges.
+    assert.ok(row.gap >= -0.001, `Check-in rows overlap by ${-row.gap} CSS px`);
     assert.equal(row.at, at, "Original check-in instant or order changed");
     const includes = value => row.text.replace(/\s/g, "").includes(value.replace(/\s/g, ""));
     if (zone) {
