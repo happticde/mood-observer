@@ -48,9 +48,12 @@ skip, late red entry and both corrected days. Keep the result hidden until
 The [paired example](dev-env.md#compare-a-manual-check-in) preserves the
 original **Result at check-in** when a late entry or correction changes
 today's signal. Keep the question open when a decision arrives during sync.
-[C6 #80](https://github.com/happticde/mood-observer/issues/80) repeats the
-[two independent impressions](../product/user-journeys.md#compare-two-impressions-after-sync)
-in both sync orders.
+
+**Independent impressions · [C6 #80](https://github.com/happticde/mood-observer/issues/80#issuecomment-8203322058).**
+The [paired checks](dev-env.md#compare-two-independent-check-ins) lose a
+check-in reply in each sync order. Undo red and reopen to verify both
+original comparisons. Repeat with an automatic and a manual answer in
+[C8 #82](https://github.com/happticde/mood-observer/issues/82).
 
 **Home sync · [B4 owner decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
 The owner closed B4 after [PR #99](https://github.com/happticde/mood-observer/pull/99)

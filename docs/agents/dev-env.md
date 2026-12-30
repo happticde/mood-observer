@@ -22,7 +22,7 @@ shared path changes, a check fails or the impact is unclear.
 | When | What to verify |
 | --- | --- |
 | Product issue or pull request | Exercise the affected journey end to end and run its regression tests. Include isolation, offline work, restarts, retries and background writes where affected. |
-| After merge | Compare the merged tree with the reviewed change. Check the affected integrations on the merged commit, including any intervening changes. |
+| After merge | Compare the merged tree with the reviewed change. Use the actual push run for covered integrations. Check any intervening changes and gaps. |
 | Related fixes have merged | Run their shared journey on a commit containing all the fixes. Vary order and failure points across the fixes. Link the combined result from each issue. |
 | Test tooling only | Exercise the changed runner or adapter, including failure, cleanup and process exit. Run the affected scenarios with real fixtures. For scheduling changes, start with the [runner tests](#diagnostic-runs). |
 | Documentation only | Check links, decisions, dependencies, task form and whitespace. Walk through changed instructions against the actual commands and project fields. |
@@ -45,13 +45,21 @@ same record for planning, pull request review and merge verification.
 2. For each repeatable check, use the same versioned command in GitHub
    Actions. Add missing coverage in the change. Verify the actual job,
    step and result on the current pull request and again on the merged
-   commit. Link both runs and record the local result. Check flags and
+   commit. Link both runs and record any local result. Check flags and
    expected scenarios even when the job is green.
 3. For each local-only check, explain why it stays local. Record what
    it covers, the tested revision, result or blocker, remaining risk
    and who repeats it when. For example, `--emulator` covers the paired
    connection in CI. Only `--android` exercises the physical test phone.
    Record a specific follow-up for any removable gap.
+
+After merge, read job summaries and only the log lines needed to confirm
+the checkout, variants, results or a failure. For example, when the push
+run confirms both paired journeys in `--home` and `--home --emulator`,
+reuse that evidence. Wait for pending jobs. Retry a failed job in isolation
+when appropriate. Before running anything locally, name the uncovered
+case, failure to diagnose or explicit owner request. Keep required device
+checks and release acceptance separate.
 
 Report missing, skipped, pending and failed runs separately. An explanation
 for a local run cannot waive a required hosted check. Keep personal systems
@@ -473,6 +481,33 @@ the remaining names to fit the [local record](../../client/vault.ts).
 The [daily model](../../tests/devices/check_daily_signal.mjs) checks long
 Unicode and escaped labels, malformed answers, replay, recovery and the
 first permitted day. See [D-051](../product/product-decisions.md#comparing-independent-impressions).
+
+### Compare two independent check-ins
+
+The [paired checks](../../tests/home/daily-signal.mjs) repeat the
+[accepted example](../product/user-journeys.md#compare-two-impressions-after-sync)
+with `sh tests/postgres/check-isolation.sh 18 --home` and the
+[two-device check](#desktop-and-android-together). Use a new pair for
+each sync order.
+
+1. Save a desktop check-in for the day before phone approval. Pair the
+   phone, then disconnect both browsers. Record a green pause on the
+   phone and answer yellow. Within the same minute, record red on desktop
+   and answer green. Each browser shows its own pending comparison.
+2. With the other browser closed, lose the first writer's check-in
+   confirmation after commit. Reopen offline. The answer stays pending.
+   Retry and alternate browsers twice. Both show live red above two
+   confirmed comparisons. The later desktop answer comes first. Check
+   each time, device, impression, **Result at check-in** and explanation.
+   Only the phone's original green result is provisional.
+3. Undo red on desktop offline, sync twice on each device and reopen
+   offline. Expect one green pause and both original comparisons. The
+   next day starts empty. The phone must never receive the earlier
+   desktop check-in. The other account keeps its pending draft.
+
+The [daily model](../../tests/devices/check_daily_signal.mjs) also
+reverses capture order, ties timestamps, replays batches and checks
+both sides of the history grant.
 
 ### Desktop and Android together
 

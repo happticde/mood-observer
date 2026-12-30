@@ -86,8 +86,10 @@ inspect [GitHub Actions](https://github.com/happticde/mood-observer/actions)
 and recent pull requests. Identify gaps in builds, regression tests, test
 coverage, accessibility and dependency checks proactively. For each change,
 select the [checks that cover the risk](docs/agents/dev-env.md#choosing-checks)
-before coding. Run the same versioned commands locally and in
+before coding. Run focused local checks for the changed behavior. Use
+the same versioned commands for those checks locally and in
 [continuous integration (CI)](https://docs.github.com/en/actions/get-started/continuous-integration).
+Use GitHub Actions for the wider regression suite.
 For every task, [match local checks to GitHub Actions](docs/agents/dev-env.md#matching-local-checks-to-github-actions)
 before coding and again before handoff. Include checks added during review.
 Automate repeatable checks in the same change for pull requests to `main`
@@ -98,9 +100,12 @@ check with a concrete reason, evidence and next step.
   applicable [quality checks](docs/architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge)
   and review findings. A missing, skipped, pending or failed required check
   holds the recommendation. Report gaps in GitHub enforcement separately.
-- **After merge**, verify the actual `main` commit and its runs. Repeat
-  uncovered integrations there. A green pull request alone cannot close
-  the issue.
+- **After merge**, verify the actual `main` commit and its push runs.
+  Count each passing GitHub Actions step as evidence for the scenarios
+  and variants it covered, including combined journeys. Do not repeat
+  them locally. Run the smallest local check needed for a coverage gap,
+  failure investigation or explicit owner request. A green pull request
+  alone cannot close the issue.
 - **When checks change**, demonstrate a failure and correction with a
   disposable synthetic example. Keep publication manual. Changing repository
   rules or enabling a deployment needs its own authorization.
@@ -204,9 +209,9 @@ publication to the user.
    Verify saved updates. Report the PR and next task to the user and
    stop. Avoid duplicate PRs and repeated updates.
 7. **Verify the merge on resumption.** Confirm the target and compare
-   the merge commit with the reviewed change. Verify CI on that commit
-   and run the affected integration or documentation checks it leaves
-   uncovered. Record the results even if GitHub closed the issue
+   the merge commit with the reviewed change. Apply the
+   [post-merge checks](#continuous-integration) and link the push run.
+   Record the results even if GitHub closed the issue
    automatically. Update the same verification record and process measures.
    After the verified B4 merge, run the
    [integrated owner check](docs/architecture/implementation-plan-v0.2.0.md#integrated-owner-check-after-b4)
@@ -227,6 +232,8 @@ when the project focus changes. In a short opening message, include the
 current goal and scope, branch and relevant uncommitted or untracked work,
 checks and blockers, links to settled decisions, and **one next action**
 with its expected result. Omit transcripts, private data and duplicate lists.
+For pending CI, link the run and name the evidence still needed. Do not
+schedule a local repeat of the same suite in the next chat.
 
 **Switch on explicit request.** “Continue in a new chat” or its equivalent
 in any language is enough. Create a fresh chat in the same project and

@@ -115,6 +115,45 @@ for (const evidence of [[], [red], [yellow], [red, another]]) {
   assert.deepEqual(activeBreaks(state(after)).answers[0].result, signal);
   assert.deepEqual(signalFor(after), signalFor(after.filter(item => item !== edit)));
 }
+
+// Two independent answers in the same minute. The phone's operation sorts
+// first on an exact tie, even if the desktop sent its answer first.
+const atSecond = seconds => new Date(instant.getTime() + seconds * 1000).toISOString();
+const mobile = answer(dailySignal(first, view([green[0]], phone, true)), { at: atSecond(10) });
+function snapshot({ operation, intent }) {
+  const { day, observation } = JSON.parse(intent);
+  return { operation, day, ...JSON.parse(observation) };
+}
+for (const seconds of [20, 10, 0]) {
+  const desktop = answer(signalFor([red]), { at: atSecond(seconds), enrollment: "3".repeat(32),
+    device: "Desktop", impression: "green" });
+  const expected = (seconds > 10 ? [desktop, mobile] : [mobile, desktop]).map(snapshot);
+  const batches = [[green[0], mobile], [red, desktop]];
+  for (const order of [batches, batches.toReversed()]) {
+    const local = [], delivery = { missing: [mobile.operation, desktop.operation], waiting: [] };
+    const receive = batch => local.push(...transfer.reconcile(local, [], delivery, batch, first, false));
+    receive(order[0]);
+    assert.deepEqual(activeBreaks(state(local)).answers, [snapshot(order[0][1])]);
+    receive(order[1]);
+    assert.deepEqual(delivery, { missing: [], waiting: [] });
+    for (const correction of [[], [undoRed]]) {
+      receive(correction);
+      assert.deepEqual(activeBreaks(state(local)).answers, expected);
+      receive([...order.flat(), ...correction].toReversed());
+      assert.equal(local.length, 4 + correction.length);
+      const { answers, active } = activeBreaks(state(local));
+      assert.deepEqual(answers, expected);
+      const evidence = [green[0], red, ...correction];
+      assert.deepEqual(active, activeBreaks(state(evidence)).active);
+      assert.deepEqual(signalFor(local), signalFor(evidence));
+    }
+  }
+  const tomorrow = "2031-04-02";
+  assert.deepEqual(visibleEdits([mobile, desktop], tomorrow), []);
+  for (const edit of [mobile, desktop])
+    assert.throws(() => transfer.reconcile([], [], { missing: [], waiting: [] }, [edit], tomorrow, false));
+}
+
 for (const limited of [false, true]) {
   const archive = { records: [{ ...saved, generation: "1".repeat(32), limited }], provisional: false };
   const restored = activeBreaks(state([]), archive);

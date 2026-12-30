@@ -53,23 +53,35 @@ async function answer(ui, impression, competing) {
   assert.ok(JSON.stringify(await entries()) === JSON.stringify(before), "Answer changed observations");
 }
 
-async function comparison(ui, { device, impression, signal, reason, provisional, at }) {
+async function comparison(ui, ...expected) {
   await ui.wait("comparisons");
   const items = await ui.evaluate(`Array.from(document.querySelectorAll("#comparisons li"), item => {
     const time = item.querySelector("time");
+    const previous = item.previousElementSibling ?? document.querySelector("#signal");
     return { text: item.innerText, at: time?.dateTime,
+      gap: item.getBoundingClientRect().top - previous.getBoundingClientRect().bottom,
       visible: item.checkVisibility() && time?.checkVisibility() && /\\d{1,2}:\\d{2}/.test(time.innerText) };
   })`);
-  assert.equal(items.length, 1);
-  const [row] = items;
-  assert.ok(row.visible && row.text.includes(device));
-  assert.equal(row.at, at, "Original check-in instant changed");
-  const includes = value => row.text.replace(/\s/g, "").includes(value.replace(/\s/g, ""));
-  assert.ok(includes("My impression " + impression), "Wrong personal impression");
-  assert.ok(includes("Result at check-in " + signal), "Wrong saved result");
-  assert.ok(row.text.includes(reason), "Original explanation lost");
-  for (const name of [pause, yellow, red, second]) assert.equal(row.text.includes(name), name === reason);
-  assert.equal(row.text.includes("Provisional"), provisional);
+  assert.equal(items.length, expected.length);
+  for (const [i, { device, impression, signal, reason, provisional, at, zone, pending }] of expected.entries()) {
+    const row = items[i];
+    assert.ok(row.visible, "Check-in or capture time hidden");
+    assert.ok(row.text.includes(device), "Wrong check-in device or order");
+    // At 2.625x Chrome reported a 0.000016 CSS px overlap for touching edges.
+    assert.ok(row.gap >= -0.001, `Check-in rows overlap by ${-row.gap} CSS px`);
+    assert.equal(row.at, at, "Original check-in instant or order changed");
+    const includes = value => row.text.replace(/\s/g, "").includes(value.replace(/\s/g, ""));
+    if (zone) {
+      const time = await ui.evaluate(`new Date("${at}").toLocaleTimeString(undefined, { timeZone: "${zone}" })`);
+      assert.ok(includes(time), "Wrong visible capture time");
+    }
+    if (pending !== undefined) assert.ok(row.text.includes(pending ? "Pending sync" : "On home server"));
+    assert.ok(includes("My impression " + impression), "Wrong personal impression");
+    assert.ok(includes("Result at check-in " + signal), "Wrong saved result");
+    assert.ok(row.text.includes(reason), "Original explanation lost");
+    for (const name of [pause, yellow, red, second]) assert.equal(row.text.includes(name), name === reason);
+    assert.equal(row.text.includes("Provisional"), provisional);
+  }
 }
 
 // Keep sign-in and inactivity clocks running. Only the capture clock moves.
@@ -114,7 +126,7 @@ async function undo(ui, name) {
   await ui.expect("save-result", "Event undone locally.");
 }
 
-export async function dailySignal({ desktop, phone: visit, quit, invitation, committed, audit }) {
+async function participants({ phone: visit, invitation, committed, audit }, name) {
   const phone = (phase, check) => visit(phase, async tab => {
     if (audit) {
       await tab.page("Emulation.setDeviceMetricsOverride",
@@ -128,8 +140,30 @@ export async function dailySignal({ desktop, phone: visit, quit, invitation, com
   });
   // Keep the entire delayed-delivery example away from account midnight.
   const zone = new Date().getUTCHours() < 12 ? "Asia/Tokyo" : "America/New_York";
-  const user = { ...await account("DailySignal"), zone }, other = await account("SignalDraft");
+  const user = { ...await account(name), zone }, other = await account(name + "Draft");
   const applicant = { ...user, passphrase: random() };
+  audit?.local(applicant.passphrase, zone, pause, yellow, red, second);
+  let draft;
+  async function isolated(ui) {
+    assert.ok(JSON.stringify(await rows(ui, other.account)) === draft, "Other account's pending edit changed");
+    assert.equal(await committed(other.account), 0);
+  }
+  async function pair(left, right) {
+    await enroll(right, other, audit);
+    await right.enter("save");
+    await right.expect("count", "1 pending");
+    draft = JSON.stringify(await rows(right, other.account));
+    await right.enter("lock");
+    await right.wait("unlock");
+    applicant.account = user.account;
+    await pairByScan(left, right, user, applicant.passphrase, undefined, true, pause);
+  }
+  return { phone, user, applicant, other, pair, isolated };
+}
+
+export async function dailySignal(fixture) {
+  const { desktop, quit, committed, audit } = fixture;
+  const { phone, user, applicant, other, pair, isolated } = await participants(fixture, "DailySignal");
   const now = Date.now();
   const original = { device: "Phone", impression: "▲ Yellow", signal: "● Green",
     reason: pause, provisional: true, at: new Date(now).toISOString() };
@@ -137,12 +171,6 @@ export async function dailySignal({ desktop, phone: visit, quit, invitation, com
     reason: red, provisional: false, at: new Date(now + 86400000).toISOString() };
   const empty = { device: "Phone", impression: "◆ Red", signal: "? Unknown",
     reason: "No entries here for today.", provisional: false, at: new Date(now + 2 * 86400000).toISOString() };
-  audit?.local(applicant.passphrase, zone, pause, yellow, red, second);
-  let draft;
-  async function isolated(ui) {
-    assert.ok(JSON.stringify(await rows(ui, other.account)) === draft, "Other account's pending edit changed");
-    assert.equal(await committed(other.account), 0);
-  }
 
   await desktop(tab => phone("first", async right => {
     const left = screen(tab);
@@ -154,14 +182,7 @@ export async function dailySignal({ desktop, phone: visit, quit, invitation, com
     await choose(left, "tap");
     await capture(left, red);
     await hidden(left);
-    await enroll(right, other, audit);
-    await right.enter("save");
-    await right.expect("count", "1 pending");
-    draft = JSON.stringify(await rows(right, other.account));
-    await right.enter("lock");
-    await right.wait("unlock");
-    applicant.account = user.account;
-    await pairByScan(left, right, user, applicant.passphrase, undefined, true, pause);
+    await pair(left, right);
     await right.page("Network.enable");
     await network(right, true);
     await checkPublisher(right, false);
@@ -354,4 +375,158 @@ export async function dailySignal({ desktop, phone: visit, quit, invitation, com
   await quit();
   console.log("Daily signal passed. Hidden until skip, four offline results, late red, replay and isolated drafts.");
   console.log("Manual check-in passed. Interrupted and stale answers, open check across sync, frozen comparisons and cold restart.");
+}
+
+// Each order needs a fresh grant so the phone sees a provisional result
+// before either writer has supplied today's history.
+export const desktopFirst = fixture => independentChecks(fixture, false);
+export const phoneFirst = fixture => independentChecks(fixture, true);
+
+async function independentChecks(fixture, mobileFirst) {
+  const { desktop, quit, committed, audit } = fixture;
+  const name = mobileFirst ? "PhoneFirst" : "DesktopFirst";
+  const { phone, user, applicant, other, pair, isolated } = await participants(fixture, name);
+  const zone = user.zone;
+  const minute = Math.floor(Date.now() / 60000) * 60000;
+  const at = offset => new Date(minute + offset).toISOString();
+  const earlier = { device: "Phone", at: at(0), zone, impression: "▲ Yellow", signal: "● Green",
+    reason: pause, provisional: true, pending: false };
+  const later = { device: "Desktop", at: at(30000), zone, impression: "● Green", signal: "◆ Red",
+    reason: red, provisional: false, pending: false };
+  const operations = async ui => (await rows(ui, user.account)).records.map(row => row.key.at(-1));
+  async function saveAnswer(ui, color) {
+    const before = await operations(ui);
+    await answer(ui, color);
+    const added = (await operations(ui)).filter(id => !before.includes(id));
+    assert.equal(added.length, 1);
+    return added[0];
+  }
+  let excluded, lost, total;
+  await desktop(tab => phone("first", async right => {
+    const left = screen(tab);
+    await enroll(left, user, audit);
+    await change(left, pause, "green", "event");
+    await change(left, red, "red", "event");
+    await choose(left, "tap");
+    await newDay(left, { at: at(-86400000) });
+    excluded = await saveAnswer(left, "red");
+    await showDay(left, later);
+    await hidden(left);
+    await pair(left, right);
+    for (const ui of [left, right]) {
+      await ui.page("Network.enable");
+      await network(ui, true);
+      await checkPublisher(ui, false);
+    }
+    for (const [ui, sample, color] of [[right, earlier, "yellow"], [left, later, "green"]]) {
+      await showDay(ui, sample);
+      await capture(ui, sample.reason);
+      await hidden(ui);
+      await ui.enter("check-in");
+      await question(ui);
+      const id = await saveAnswer(ui, color);
+      if (mobileFirst === (ui === right)) lost = id;
+      await comparison(ui, { ...sample, pending: true });
+    }
+    await isolated(right);
+    total = (await operations(left)).length + (await operations(right)).length;
+    assert.equal(await committed(user.account), 0);
+  }));
+  await quit();
+
+  // Close the other browser for each visit. Restart offline even when
+  // the previous session lost a reply after the server committed.
+  async function visit(who, check, last = false) {
+    async function open(ui) {
+      await checkNetwork(ui, false);
+      await unlock(ui, who);
+      if (who === applicant) await isolated(ui);
+      await check(ui);
+      if (who === applicant) {
+        await isolated(ui);
+        assert.ok(!(await operations(ui)).includes(excluded), "Pre-grant comparison reached the phone");
+      }
+    }
+    if (who === user) return desktop(tab => open(screen(tab)), true);
+    await phone(last ? "restart" : "capture", open);
+    await quit();
+  }
+  const order = mobileFirst ? [applicant, user] : [user, applicant];
+  const original = who => ({ ...(who === user ? later : earlier), pending: true });
+  async function reconnect(ui, who) {
+    await network(ui, false);
+    await observe(ui);
+    await signIn(ui, who);
+    await ui.wait("sync");
+  }
+  await visit(order[0], async ui => {
+    await comparison(ui, original(order[0]));
+    await reconnect(ui, order[0]);
+    // Queue order depends on random operation IDs. Drop only the check-in receipt.
+    await ui.evaluate(`window.fetch = (send => async (url, options) => {
+      const reply = await send(url, options);
+      if (reply.ok && url.endsWith("/revisions") && JSON.parse(options.body).record[9] === "${lost}") {
+        results.lostCheckIn = true;
+        throw Error("Lost check-in confirmation");
+      }
+      return reply;
+    })(fetch); void 0`);
+    await ui.enter("sync");
+    await ui.expect("setup-error", "Sync unconfirmed");
+    assert.equal(await ui.evaluate("results.lostCheckIn"), true, "Wrong upload interrupted");
+    const uploads = await ui.evaluate("results.uploads");
+    assert.ok(uploads > 0);
+    assert.equal(await committed(user.account), uploads);
+    await comparison(ui, original(order[0]));
+  });
+
+  async function both(ui, corrected) {
+    await comparison(ui, later, earlier);
+    if (corrected) await result(ui, "●", "Green", [pause], false);
+    else await result(ui, "◆", "Red", [red], false);
+    const names = await ui.evaluate('Array.from(document.querySelectorAll("#entries li"), row => row.dataset.name)');
+    assert.deepEqual(names.sort(), corrected ? [pause] : [red, pause].sort());
+    await ui.expect("count", "0 pending");
+    assert.ok(!await ui.visible("check-in"));
+    assert.equal(await committed(user.account), total + Number(corrected));
+  }
+  for (const round of [1, 2]) {
+    for (const who of order) await visit(who, async ui => {
+      if (round === 1) await comparison(ui, original(who));
+      await reconnect(ui, who);
+      await sync(ui);
+      if (round === 2) await both(ui, false);
+    });
+  }
+  for (const who of [user, applicant]) await visit(who, async ui => {
+    await comparison(ui, later, earlier);
+    if (who === user) {
+      await undo(ui, red);
+      await result(ui, "●", "Green", [pause], false);
+      await comparison(ui, later, earlier);
+    }
+    await reconnect(ui, who);
+    await sync(ui);
+    await sync(ui);
+    await both(ui, true);
+  });
+  for (const who of order) await visit(who, async ui => {
+    await both(ui, true);
+    await showDay(ui, { at: at(86400000) });
+    await hidden(ui);
+    await showDay(ui, { at: at(-86400000) });
+    if (who === user) {
+      await comparison(ui, { device: "Desktop", at: at(-86400000), zone, impression: "◆ Red",
+        signal: "? Unknown", reason: "No entries here for today.", provisional: false, pending: false });
+    } else {
+      assert.ok(!await ui.visible("signal") && !await ui.visible("comparisons"));
+      await ui.enter("lock");
+      await ui.wait("unlock");
+      await ui.evaluate("window.Date = RealDate; delete window.RealDate");
+      await unlock(ui, other);
+      await hidden(ui);
+      await ui.expect("count", "1 pending");
+    }
+  }, true);
+  console.log("Independent impressions passed (" + name + "). Lost answer reply, retry, undo, cold restart and limited history.");
 }
