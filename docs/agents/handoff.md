@@ -30,8 +30,7 @@ their meaning.
 **Quick capture · [C2 #76](https://github.com/happticde/mood-observer/issues/76#issuecomment-8194856395).**
 Use the [paired example](dev-env.md#quick-capture-and-undo) for the
 one-tap preference and targeted undo. Keep the desktop, emulator,
-physical Android and manual closed-app measurements separate. Repeat
-the open-app timing with the unanswered prompt in [C7 #81](https://github.com/happticde/mood-observer/issues/81).
+physical Android and manual closed-app measurements separate.
 
 **Day correction · [C3 #77](https://github.com/happticde/mood-observer/issues/77#issuecomment-8196209095).**
 The first browser sets the account time zone. Use the
@@ -54,6 +53,13 @@ The [paired checks](dev-env.md#compare-two-independent-check-ins) lose a
 check-in reply in each sync order. Undo red and reopen to verify both
 original comparisons. Repeat with an automatic and a manual answer in
 [C8 #82](https://github.com/happticde/mood-observer/issues/82).
+
+**Daily prompt · [C7 #81](https://github.com/happticde/mood-observer/issues/81#issuecomment-8227193153).**
+The [paired example](dev-env.md#offer-the-daily-check-in) times one tap
+while the question is open on each device. An unanswered prompt stays
+closed on same-day restart. Keep manual access and the hidden result.
+For C8 follow the [offline switch](../product/user-journeys.md#switch-while-the-phone-is-offline)
+and verify the notice until the previous device confirms the change.
 
 **Home sync · [B4 owner decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
 The owner closed B4 after [PR #99](https://github.com/happticde/mood-observer/pull/99)

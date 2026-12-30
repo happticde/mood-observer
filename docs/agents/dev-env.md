@@ -375,7 +375,7 @@ Close the app. Start on the unlocked phone's home screen. Open the prepared
 test site, unlock locally and record once. Stop at local confirmation.
 Record elapsed time, taps and unlock prompts separately online and offline.
 Exclude this baseline from the open-app threshold. Repeat the open-app
-check with the unanswered prompt when C7 integrates it.
+check with the [unanswered daily prompt](#offer-the-daily-check-in).
 
 ### Correct an assigned day
 
@@ -451,7 +451,7 @@ recovered skip cannot reveal the result if its author's grant is unverifiable.
 
 Use the same [model and paired runs](#explain-the-daily-signal) for
 [F-015](../product/user-journeys.md#notice-a-difference-before-it-becomes-routine).
-Use **Check in** on either device. Leave automatic prompting for C7.
+Use **Check in** on either device with automatic prompting off.
 
 1. Enable one tap, open the question on the offline phone and record a break.
    Expect one pending event within five seconds. The question stays open.
@@ -508,6 +508,42 @@ each sync order.
 The [daily model](../../tests/devices/check_daily_signal.mjs) also
 reverses capture order, ties timestamps, replays batches and checks
 both sides of the history grant.
+
+### Offer the daily check-in
+
+Run `node tests/devices/check_daily_prompt.mjs` for the preference,
+approval snapshot, rejected changes and replay. The [paired scenarios](../../tests/home/daily-prompt.mjs)
+run in `sh tests/postgres/check-isolation.sh 18 --home` and the
+[two-device check](#desktop-and-android-together). Use synthetic accounts
+and disposable profiles. Repeat with a new pair for each selection.
+
+1. Enable one tap. Under **Personal preferences**, set **Daily check-in on**
+   to **Phone** or **Desktop**. Sync both twice. Only the selected browser
+   asks. Record once and leave the question unanswered. Reopen offline
+   before account midnight. Both browsers offer manual access and hide
+   the signal. Passing midnight alone does not interrupt recording.
+2. Unlock offline on the new account day. Check the question, three
+   answers, skip and first break in the viewport. The phone has six
+   events and four daily attributes. Use the [capture timer](#quick-capture-and-undo)
+   without scrolling, once online and once offline. Each input must save
+   one break in under five seconds and leave the question open.
+3. Answer yellow. Reopen offline and verify the original green result.
+   The disconnected peer stays quiet. Open **Check in** there and sync.
+   The manual question stays open. Dismiss it and check one comparison
+   on both devices. On another day skip, reopen and sync. Expect an
+   unknown signal with no impression. On a fresh day, skip on the peer.
+   Sync closes the automatic question and shows the same unknown result.
+4. On a fresh day disable the prompt from the peer during a manual check.
+   After sync only the manual question remains. For the phone selection,
+   simulate a desktop calendar before phone approval. The phone receives
+   the new preference without the earlier break. Both devices stay quiet
+   on the following day. Check manual access and the unrelated account's
+   unchanged preference and pending draft.
+
+Desktop Chrome also simulates a failed setting write and an interrupted
+local marker. Check storage before and after each failure. The next
+unlock can retry the interrupted offer. Separate the 320-pixel layout,
+Android emulator and physical phone results.
 
 ### Desktop and Android together
 

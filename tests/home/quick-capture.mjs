@@ -56,10 +56,10 @@ async function events(ui, expected, state) {
   assert.ok(await ui.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Capture page overflows");
 }
 
-async function point(ui, selector) {
+async function point(ui, selector, scroll) {
   return ui.evaluate(`(() => {
     const target = document.querySelector('${selector}');
-    target.scrollIntoView({ block: "center", behavior: "instant" });
+    if (${scroll}) target.scrollIntoView({ block: "center", behavior: "instant" });
     const box = target.getBoundingClientRect();
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
     if (target.disabled || !target.contains(document.elementFromPoint(x, y))) throw Error("Input target unavailable");
@@ -69,8 +69,8 @@ async function point(ui, selector) {
 
 // Dispatch a pointer sequence in Chrome. Include input transport and observation
 // latency in the upper bound. Never use the simulated capture clock for timing.
-async function press(ui, selector, touch, gesture = "tap") {
-  const { x, y } = await point(ui, selector);
+async function press(ui, selector, touch, gesture = "tap", scroll = true) {
+  const { x, y } = await point(ui, selector, scroll);
   const started = performance.now();
   if (touch) {
     await ui.page("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
@@ -90,10 +90,10 @@ async function press(ui, selector, touch, gesture = "tap") {
   return started;
 }
 
-export async function record(ui, user, touch, label, name = event) {
+export async function record(ui, user, touch, label, name = event, { scroll = true } = {}) {
   const before = new Set((await rows(ui, user.account)).records.map(row => row.key.at(-1)));
   const count = (await list(ui)).length;
-  const start = await press(ui, button(name), touch);
+  const start = await press(ui, button(name), touch, "tap", scroll);
   await until(() => ui.evaluate(`(() => {
     const result = document.getElementById("save-result");
     const box = result.getBoundingClientRect();

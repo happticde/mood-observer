@@ -1,12 +1,15 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import type { Choice, Indicator, RecordingMode } from "../../../indicators";
+  import type { Choice, Indicator, PromptChoice, RecordingMode } from "../../../indicators";
 
-  let { items, busy, activation, changeMode, clearResult, configure, favorite, record }: {
+  let { items, busy, activation, changeMode, prompt, paired, changePrompt, clearResult, configure, favorite, record }: {
     items: Choice[];
     busy: boolean;
     activation: RecordingMode;
     changeMode: (mode: RecordingMode) => Promise<boolean>;
+    prompt: PromptChoice;
+    paired: boolean;
+    changePrompt: (choice: PromptChoice) => Promise<boolean>;
     clearResult: () => void;
     configure: (item: Indicator, versions: string[]) => Promise<boolean>;
     favorite: (id: string, value: boolean) => Promise<boolean>;
@@ -194,9 +197,9 @@
       </div>
     {/if}
   {/each}
-  {#if items.length}
-    <details>
-      <summary>Personal preferences</summary>
+  <details>
+    <summary>Personal preferences</summary>
+    {#if items.length}
       <label for="activation">How to record</label>
       <select id="activation" value={activation} disabled={busy} onchange={event => {
         const mode = event.currentTarget.value;
@@ -208,8 +211,20 @@
         <option value="tap">Tap or click once</option>
       </select>
       <small>Applies to your indicators. Sync at home to share this choice with your other devices.</small>
-    </details>
-  {/if}
+    {/if}
+    <label for="daily-prompt">Daily check-in on</label>
+    <select id="daily-prompt" value={prompt} disabled={busy} onchange={event => {
+      const choice = event.currentTarget.value;
+      event.currentTarget.value = prompt;
+      if (choice === "off" || choice === "desktop" || choice === "phone") void changePrompt(choice);
+    }}>
+      <option value="off">Off</option>
+      <option value="desktop">Desktop</option>
+      {#if paired}<option value="phone">Phone</option>{/if}
+    </select>
+    <small>Ask once a day after unlock. You can always check in manually.
+      {paired ? "Sync both devices at home to share this choice." : "Pair a phone to choose it here."}</small>
+  </details>
 {/if}
 
 <style>

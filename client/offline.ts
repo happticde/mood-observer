@@ -47,6 +47,10 @@ export function checkedChange(change: Change): Change {
     const { mode, rank } = change;
     if ((mode === "hold" || mode === "tap") && Number.isSafeInteger(rank) && rank > 0)
       return { type: "activation", mode, rank };
+  } else if (change.type === "prompt") {
+    const { target, rank } = change;
+    if ((target === "off" || id(target)) && Number.isSafeInteger(rank) && rank > 0)
+      return { type: "prompt", target, rank };
   }
   throw Error("Invalid indicator change");
 }
