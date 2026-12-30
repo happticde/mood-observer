@@ -12,7 +12,7 @@ permissions:
 jobs:
   fast-checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - &checkout
         name: Check out the exact event commit
@@ -51,6 +51,10 @@ jobs:
         run: |
           sh tests/postgres/check-isolation.sh 18
           sh tests/postgres/check-isolation.sh 18 --home
+      - name: Rehearse home update, interruption, rollback and restore
+        env:
+          CHROME_BIN: google-chrome
+        run: sh tests/postgres/check-isolation.sh 18 --home --rehearsal
 
   registration-and-enrollment:
     runs-on: ubuntu-24.04

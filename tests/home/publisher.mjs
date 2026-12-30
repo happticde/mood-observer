@@ -5,12 +5,16 @@ import { readFileSync } from "node:fs";
 const read = file => readFileSync(file, "utf8");
 const hash = body => createHash("sha256").update(body);
 
+export function buildPage() {
+  return execFileSync("sh", ["tests/home/build.sh"], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
+  });
+}
+
 export function publisher(origin, instance, build = {}) {
   if (!/^https?:\/\/127\.0\.0\.1:\d+$/.test(origin) || !/^[0-9a-f-]{36}$/.test(instance))
     throw Error("Expected a loopback service and a public instance ID");
-  const html = (build.html ?? execFileSync("sh", ["tests/home/build.sh"], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
-  })).replace("__HOME_ORIGIN__", origin).replace("__HOME_ID__", instance);
+  const html = (build.html ?? buildPage()).replace("__HOME_ORIGIN__", origin).replace("__HOME_ID__", instance);
   // SvelteKit hashes its inline bundle. The response additionally limits connections to this run.
   const policy = "frame-ancestors 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' " + origin;
   const worker = read("client/shell.js");

@@ -5,7 +5,7 @@ if (args is not [var origin, var id, ..] || !Guid.TryParseExact(id, "D", out var
     !Uri.TryCreate(origin, UriKind.Absolute, out var client) || client.Host != "127.0.0.1" ||
     origin != $"{client.Scheme}://127.0.0.1:{client.Port}" ||
     !(client.Scheme == "http" && args.Length == 2 ||
-      client.Scheme == "https" && args is [_, _, "first" or "second"]))
+      client.Scheme == "https" && args is [_, _, "first" or "second" or "updated" or "restored"]))
     throw new ArgumentException("Expected a loopback test client and an instance ID");
 
 // Plain HTTP device rehearsals retain just the public probe.
@@ -23,6 +23,17 @@ if (enrollment)
 }
 else builder.Services.AddCors();
 var app = builder.Build();
+#if REHEARSAL_UPDATE
+// The replacement build must not serve requests until its migration committed.
+if (args is not [_, _, "updated"]) throw new InvalidOperationException("Expected the updated copy");
+await using (var check = app.Services.GetRequiredService<DbDataSource>().CreateCommand(
+    "SELECT to_regclass('mood.rehearsal_delivery') IS NOT NULL"))
+{
+    if (await check.ExecuteScalarAsync() is not true) throw new InvalidOperationException("Migration missing");
+}
+#else
+if (args is [_, _, "updated"]) throw new InvalidOperationException("Expected the replacement build");
+#endif
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";

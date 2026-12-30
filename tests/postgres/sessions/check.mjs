@@ -8,6 +8,7 @@ import { BrowserStartupTimeout } from "../../interop/chrome.mjs";
 import { startBrowserFixture } from "./browser.mjs";
 import { prepareEnrollment, checkEnrollment, checkMalformedSetups } from "./enrollment.mjs";
 import { checkIsolation } from "./isolation.mjs";
+import { snapshot } from "./backup.mjs";
 import { deviceReset, rejectReset } from "./resets.mjs";
 import { checkRevisions } from "./revisions.mjs";
 
@@ -117,28 +118,10 @@ function inspect(...additional) {
   }
 }
 
-// Compare all durable tables, including empty ones, without printing rows on failure.
-function durableData(name) {
-  return digest(sql(`SELECT format('SELECT %L, jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM mood.%I t',
-      tablename, tablename)
-    FROM pg_tables WHERE schemaname = 'mood'
-      AND tablename NOT IN ('sessions', 'revision_challenges', 'reset_challenges')
-    ORDER BY tablename \\gexec`, "mood_migration", name));
-}
-
 function restore(target = "restored") {
-  // Restore durable data only. Neither sessions nor their unspent proofs may be revived.
-  const live = `SELECT EXISTS (SELECT FROM mood.sessions), EXISTS (SELECT FROM mood.revision_challenges),
-    EXISTS (SELECT FROM mood.reset_challenges)`;
-  assert.equal(sql(live), "t|t|t");
-  const dump = docker(["exec", database, "pg_dump", "-h", "/tmp", "-U", "mood_migration",
-    "--exclude-table-data=mood.sessions", "--exclude-table-data=mood.revision_challenges",
-    "--exclude-table-data=mood.reset_challenges", "first"]);
-  docker(["exec", database, "createdb", "-h", "/tmp", "--owner=mood_migration", target]);
-  sql(dump + "\n", "mood_migration", target);
-  assert.equal(sql(live, "mood_migration", target), "f|f|f");
-  assert.ok(durableData("first") === durableData(target), "Restored durable data changed");
-  inspect(dump, sql(rows, "mood_migration", target));
+  const backup = snapshot({ database, docker, sql, requireChallenges: true });
+  backup.restore(target);
+  inspect(backup.dump, sql(rows, "mood_migration", target));
 }
 
 async function checkRestoredService({ request, alice, bob, activated, pending }) {

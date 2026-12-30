@@ -63,8 +63,15 @@ closed on same-day restart. Keep manual access and the hidden result.
 The [paired checks](dev-env.md#switch-the-daily-prompt-device) follow
 the [offline switch](../product/user-journeys.md#switch-while-the-phone-is-offline)
 in both directions. Keep the warning until the previous device confirms
-the exact selection. For [D1 #83](https://github.com/happticde/mood-observer/issues/83)
-check the client and stored setting formats together during rollback.
+the exact selection.
+
+**Home recovery · [D1 #83](https://github.com/happticde/mood-observer/issues/83#issuecomment-8234759290).**
+The [runbook](home-runbook.md#backup-update-rollback-and-restore-for-d1)
+uses [disposable copies](dev-env.md#home-update-and-restore) and two
+compatible offline shells. Never roll back past support for C8 receipts.
+Use the merged push checks for covered scenarios. Keep the candidate
+checks in [R1 #67](https://github.com/happticde/mood-observer/issues/67)
+separate from approval to operate at home.
 
 **Home sync · [B4 owner decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
 The owner closed B4 after [PR #99](https://github.com/happticde/mood-observer/pull/99)

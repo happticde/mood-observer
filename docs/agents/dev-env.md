@@ -87,7 +87,8 @@ GitHub tests the proposed merge on pull requests to `main` and the actual
 commit on pushes to `main`. Record the pull request head, the checked-out
 commit printed in the log and the [separate runs](../architecture/implementation-plan-v0.2.0.md#checks-before-and-after-merge).
 The workflow also runs the [prototype](#daily-prototype), PostgreSQL 18
-isolation and [home test instance](#home-test-instance) in Chrome.
+isolation, the [home test instance](#home-test-instance) and the
+[update and restore rehearsal](#home-update-and-restore) in Chrome.
 Two jobs run alongside these checks. One covers [registration and core
 enrollment](#registration-and-core-enrollment). The other runs the
 [two-device check](#desktop-and-android-together) on desktop Chrome
@@ -191,6 +192,35 @@ identity and two successful retries after restoring the original service.
 The separate isolation check covers the shared database fixture.
 The owner [deferred manual accessibility checks](../product/product-decisions.md#accessibility-priority)
 beyond the pilot.
+
+### Home update and restore
+
+Use the [home prerequisites](#home-test-instance). Follow the
+[five runbook steps](home-runbook.md#backup-update-rollback-and-restore-for-d1)
+with synthetic data on an isolated machine. No phone connection is needed.
+
+```sh
+node --test tests/home/restore.test.mjs tests/home/publisher.test.mjs
+sh tests/postgres/check-isolation.sh 18 --home --rehearsal
+```
+
+The [focused tests](../../tests/home/restore.test.mjs) reject changed
+rows, revived sessions or challenges and an incomplete rollback. They
+also check that cancellation closes both browsers before profile removal. The
+[browser journey](../../tests/home/rehearsal.mjs) uses two Chrome profiles
+and checks the actual cached version after each restart. Only the shell
+marker changes between client versions. The replacement service requires
+the new test index. The interrupted copy never serves traffic.
+
+Check for an unavailable service and an unconfirmed sync before backup.
+The [snapshot](../../tests/postgres/sessions/backup.mjs) must match every
+durable table in each new database. The restored instance must reject
+old sessions. The dedicated loopback session host runs the
+[worker retries](#authenticated-isolation-after-restore) on that same
+database without exposing probe routes to the home client. Require one
+upload across two syncs on each device, the original visible history
+and the other account's unchanged encrypted draft after a cold restart.
+GitHub runs both commands in fast-checks on pull requests and main pushes.
 
 ### QR pairing
 
