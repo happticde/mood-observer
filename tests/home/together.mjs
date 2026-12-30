@@ -7,6 +7,7 @@ import { quickCapture } from "./quick-capture.mjs";
 import { dayCorrection } from "./day-correction.mjs";
 import { dailySignal, desktopFirst, phoneFirst } from "./daily-signal.mjs";
 import { phonePrompt, desktopPrompt } from "./daily-prompt.mjs";
+import { phoneHandover, desktopHandover } from "./prompt-handover.mjs";
 
 // Each visit owns its tab until both browsers finish. Leaving the first
 // desktop visit waits for Chrome's actual exit before either can reopen.
@@ -158,7 +159,7 @@ export async function together(fixture, mode, host) {
       (cold, run) => visit(cold ? "reopen" : "first", watch(label, run)), quit);
     await deliveries(fixture, desktop, visit, quit);
     for (const scenario of [indicators, quickCapture, dayCorrection, dailySignal, desktopFirst, phoneFirst,
-      phonePrompt, desktopPrompt]) {
+      phonePrompt, desktopPrompt, phoneHandover, desktopHandover]) {
       await fixture.restore();
       await scenario({
         desktop, phone: (phase, run) => visit(phase, run, true), quit,

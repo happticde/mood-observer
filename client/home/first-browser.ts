@@ -6,7 +6,7 @@ import type { Hpke } from "../revision.js";
 import type { Instance } from "./probe.js";
 import { invitation, phonePairing, settings } from "./phone.js";
 import { desktopInvite, readScan, scannedApplicant } from "./qr.js";
-import { preferences, catalog, preset } from "../indicators.js";
+import { preferences, catalog, preset, pendingPrompt } from "../indicators.js";
 import type { Choice, Indicator, PromptChoice, RecordingMode } from "../indicators.js";
 import { assignedDay } from "../offline.js";
 import { nonce } from "../exchange.js";
@@ -145,6 +145,10 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     const choice: PromptChoice = prompt.target === progress.desktop ? "desktop"
       : progress.active && prompt.target === progress.target ? "phone" : "off";
     const here = choice !== "off" && prompt.target === grant.enrollment;
+    const peer = progress.applicant ? progress.desktop : progress.target;
+    const request = progress.active && peer && pendingPrompt(changes, prompt, peer);
+    const handover = request ? { peer: progress.applicant ? "Desktop" : "Phone",
+      toPeer: prompt.target === peer, local: request.pending } : undefined;
     const decided = skipped.includes(day) || answers.some(answer => answer.day === day);
     // Opening the browser and selecting this device are the only triggers.
     // Saving, signing in and refreshing the day do not reopen the question.
@@ -167,7 +171,7 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     selectedHere = here;
     return { account, pending, provisional, skipped, answers, access: grant.access, firstDay: grant.firstDay,
       indicatorsFor: (date: string) => date === day ? indicators : choices(date),
-      activation: recording.mode, prompt: choice, automaticDay, promptWarning, conflict: conflicts.length > 0,
+      activation: recording.mode, prompt: choice, automaticDay, promptWarning, handover, conflict: conflicts.length > 0,
       configuration: { ...configuration, zone: calendar?.zone ?? configuration.zone,
         calendar: calendar?.calendar ?? configuration.calendar, indicators: names },
       canChangeZone: !progress.applicant && (!progress.offered || !!progress.active),

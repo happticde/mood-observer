@@ -53,7 +53,7 @@
     {#if !result}
       {#if asking}
         <small>Optional check-in</small>
-        <h2 id="question" tabindex="-1" {@attach showQuestion}>How does today feel?</h2>
+        <h2 id="question" class={{ handover: !!history.handover }} tabindex="-1" {@attach showQuestion}>How does today feel?</h2>
         <div class="choices">
           {#each impressions as color}
             <button id={"answer-" + color} disabled={busy} onclick={() => checkIn(day, color)}>
@@ -113,6 +113,8 @@
   .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .15rem 1rem; font-size: .9rem; }
   h2 { font-size: 1.05rem; margin: 0; }
   #question { scroll-margin-top: 6rem; }
+  /* Leave room for the sticky save confirmation and the pending switch. */
+  #question.handover { scroll-margin-top: 10.5rem; }
   #signal h2 { font-size: 1.4rem; margin-top: .25rem; }
   h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
   ol { margin: 0; padding: 0; list-style: none; }

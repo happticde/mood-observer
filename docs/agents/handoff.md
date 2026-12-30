@@ -58,8 +58,13 @@ original comparisons. Repeat with an automatic and a manual answer in
 The [paired example](dev-env.md#offer-the-daily-check-in) times one tap
 while the question is open on each device. An unanswered prompt stays
 closed on same-day restart. Keep manual access and the hidden result.
-For C8 follow the [offline switch](../product/user-journeys.md#switch-while-the-phone-is-offline)
-and verify the notice until the previous device confirms the change.
+
+**Switching devices · [C8 #82](https://github.com/happticde/mood-observer/issues/82#issuecomment-8231668241).**
+The [paired checks](dev-env.md#switch-the-daily-prompt-device) follow
+the [offline switch](../product/user-journeys.md#switch-while-the-phone-is-offline)
+in both directions. Keep the warning until the previous device confirms
+the exact selection. For [D1 #83](https://github.com/happticde/mood-observer/issues/83)
+check the client and stored setting formats together during rollback.
 
 **Home sync · [B4 owner decision](https://github.com/happticde/mood-observer/issues/74#issuecomment-8180744604).**
 The owner closed B4 after [PR #99](https://github.com/happticde/mood-observer/pull/99)

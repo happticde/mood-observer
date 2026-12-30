@@ -4,6 +4,7 @@ import { encode, same } from "./exchange.js";
 import type { Applicant } from "./exchange.js";
 import { matchKey, sign } from "./identity.js";
 import type { ActiveIdentity } from "./identity.js";
+import { promptReceipt } from "./indicators.js";
 import { mergeEdits } from "./offline.js";
 import type { Edit } from "./offline.js";
 import type { pairing, PairState } from "./pairing.js";
@@ -136,12 +137,24 @@ export function foreground({ session, hpke, identity, pair, transfer, pairingSta
         if (edits.length) await transfer.receiveCopies(edits, state.tips, signal);
         await transfer.receiveHistory(signal);
       } else await apply(edits, new Set(), signal, state.tips);
-      const { records, pendingIds } = await writer().records(current);
-      // Commit parents first. Keep stale offline siblings encrypted for review.
-      const { ordered } = mergeEdits([], records, pendingIds);
-      const pending = new Set(pendingIds);
-      for (const { operation } of ordered) {
-        if (!pending.has(operation)) continue;
+      const uploads = await serialize(session.origin, account, async () => {
+        await guard(state.tips);
+        const local = writer();
+        const { records, pendingIds } = await local.records(current);
+        // Commit parents first. Keep stale offline siblings encrypted for review.
+        const { ordered } = mergeEdits([], records, pendingIds);
+        const pending = new Set(pendingIds);
+        const queue = ordered.map(edit => edit.operation).filter(id => pending.has(id));
+        // Confirm only a durably received choice. Re-read under the same lock
+        // so an interrupted upload reuses its encrypted attempt on retry.
+        if (distribute && pairingState()?.active) {
+          const enrollment = "request" in identity ? identity.request[8] : identity.enrollment.root[7];
+          const receipt = promptReceipt(ordered.filter(edit => edit.kind === "setting"), enrollment);
+          if (receipt) queue.push(await local.stage(hpke, JSON.stringify(receipt), current, undefined, signal));
+        }
+        return queue;
+      });
+      for (const operation of uploads) {
         const { tips } = await sync();
         await writer().commit(hpke, session, operation, current, tips);
       }

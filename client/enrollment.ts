@@ -354,7 +354,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
           const change = action.type === "define" ? define(items, action.indicator, action.versions, time.getTime())
             : action.type === "activation" ? setActivation(activation(view.settings, seed?.settings), action.mode, time.getTime())
             : action.type === "prompt" ? setPrompt(preferences(view.settings, seed?.settings).prompt,
-              action.choice, progress, time.getTime())
+              action.choice, progress, time.getTime(), view.settings)
             : star(items, action.key, action.favorite, time.getTime());
           // A westward zone change can put today before the paired phone's
           // fixed boundary. A new prompt preference applies to its first
@@ -402,7 +402,8 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       }));
       const answers = view.answers.map(answer => ({ ...answer, pending: pending.has(answer.operation),
         here: answer.enrollment === rights.enrollment }));
-      return { ...view, active, answers, calendar };
+      const settings = view.settings.map(row => ({ ...row, pending: pending.has(row.operation) }));
+      return { ...view, active, answers, settings, calendar };
     },
     async syncBreaks(accountId: string, distribute = true) {
       const device = authorized(accountId);
