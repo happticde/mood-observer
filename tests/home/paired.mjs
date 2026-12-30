@@ -28,7 +28,7 @@ function closeSite() {
 }
 
 try {
-  const { mode, origin, api, first, second } = await host.call("setup");
+  const { mode, suite, origin, api, first, second } = await host.call("setup");
   assert.ok(first !== second, "Expected distinct test instances");
   const { port, host: address } = new URL(origin);
   const publish = publisher(api, first, { port, html: transport(readFileSync("index.html", "utf8")) });
@@ -48,7 +48,7 @@ try {
   }
   await start("first", first);
   await boundaries(service, api);
-  await together({
+  const completed = await together({
     origin, api, instance: first, signal: controller.signal,
     async pair(desktop, phone) {
       return pairDevices(desktop, phone, await host.call("invitation"));
@@ -72,9 +72,9 @@ try {
         committed: account => host.call("committed", account),
       }, offline);
     },
-  }, mode, host);
+  }, mode, host, suite);
   controller.signal.throwIfAborted();
-  await host.call("complete");
+  await host.call("complete", completed);
 } finally {
   if (site.listening) closeSite();
   await host.close();

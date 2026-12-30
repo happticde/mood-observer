@@ -1,9 +1,60 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { deliveries, observer, rehearse } from "./together.mjs";
+import { deliveries, observer, rehearse, runSuite } from "./together.mjs";
 import { navigateHome, waitForPage } from "./android.mjs";
 import { checkNetwork } from "./home-sync.mjs";
+
+// Independent inventory of the original serial driver. The existing delivery
+// test below checks both network variants inside the deliveries step.
+const original = ["rehearse", "deliveries", "indicators", "quickCapture", "dayCorrection", "dailySignal",
+  "desktopFirst", "phoneFirst", "phonePrompt", "desktopPrompt", "phoneHandover", "desktopHandover"];
+
+async function inventory(mode, suite) {
+  const seen = [];
+  const completed = await runSuite(mode, suite, new AbortController().signal, async scenario => {
+    await Promise.resolve();
+    seen.push(scenario.name);
+  });
+  assert.deepEqual(completed, seen);
+  return seen;
+}
+
+test("the two hosted jobs together run every original paired scenario exactly once", async () => {
+  const workflow = JSON.parse(execFileSync("ruby", ["-ryaml", "-rjson", "-e",
+    "puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0)), aliases: true))", ".github/workflows/fast-checks.yml"]));
+  const job = workflow.jobs["desktop-and-android"];
+  assert.equal(job.strategy["fail-fast"], false);
+  assert.ok(!job["continue-on-error"] && !job.needs && job.strategy["max-parallel"] !== 1);
+  assert.deepEqual(job.strategy.matrix, { suite: ["capture", "check-ins"] });
+  const step = job.steps.find(item => item.run?.includes("tests/home/emulator.sh"));
+  assert.ok(!step["continue-on-error"]);
+  assert.equal(step.env.PAIRED_SUITE, "${{ matrix.suite }}");
+  assert.match(step.run, /exec sh tests\/home\/emulator\.sh "\$PAIRED_SUITE"/);
+  const groups = await Promise.all(job.strategy.matrix.suite.map(name => inventory("emulator", name)));
+  assert.deepEqual(groups, [original.slice(0, 7), original.slice(7)]);
+  for (const mode of ["android", "emulator"]) assert.deepEqual(await inventory(mode, "all"), original);
+});
+
+test("a bad selection, interruption or failed scenario cannot pass the paired suite", async () => {
+  for (const [mode, suite] of [["android", "capture"], ["android", "check-ins"], ["emulator", ""],
+    ["emulator", "missing"], ["emulator", "constructor"], ["emulator", undefined]]) {
+    await assert.rejects(inventory(mode, suite), /suite/);
+  }
+  for (const suite of ["capture", "check-ins"]) {
+    const stop = new AbortController();
+    let runs = 0;
+    await assert.rejects(runSuite("emulator", suite, stop.signal, async () => {
+      ++runs;
+      stop.abort();
+    }), { name: "AbortError" });
+    assert.equal(runs, 1);
+    await assert.rejects(runSuite("emulator", suite, new AbortController().signal, async () => {
+      throw Error("synthetic failure");
+    }), /synthetic failure/);
+  }
+});
 
 test("the network check distinguishes a blocked home route from offline despite a stale online flag", async () => {
   for (const online of [true, false]) {

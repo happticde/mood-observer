@@ -3,13 +3,14 @@
 set -eu
 case "${1:-18}" in
     17|18) major=${1:-18} ;;
-    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--home [--manual|--android|--emulator|--rehearsal]|--registration|--sessions|--enrollment DIR|--enrollment-group DIR GROUP]" >&2; exit 2 ;;
+    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--home [--manual|--android|--emulator [capture|check-ins]|--rehearsal]|--registration|--sessions|--enrollment DIR|--enrollment-group DIR GROUP]" >&2; exit 2 ;;
 esac
 
 sdk=mcr.microsoft.com/dotnet/sdk:10.0-noble
 bundle=
 group=all
 transport=
+suite=all
 probes=
 case "${2:-}" in
     --enrollment|--enrollment-group) bundle=${3:?Expected the unpacked hash-wasm directory} ;;
@@ -32,6 +33,11 @@ case "${2:-}" in
                 probes="--volume=$PWD/tests/postgres/sessions:/repo/tests/postgres/sessions:ro" ;;
             --android|--emulator)
                 group=${3#--}
+                case "$group:$#:${4-}" in
+                    android:3:|emulator:3:) ;;
+                    emulator:4:capture|emulator:4:check-ins) suite=$4 ;;
+                    *) echo "Only --emulator accepts a suite (capture or check-ins)" >&2; exit 2 ;;
+                esac
                 transport=$(python3 -B tests/home/phone.py "$group") ;;
             *) echo "Expected --home [--manual|--android|--emulator|--rehearsal]" >&2; exit 2 ;;
         esac
@@ -111,7 +117,7 @@ else
     create_instance second
     if [ "$host" = tests/home/service ]; then
         if [ -n "$transport" ]; then
-            python3 -B tests/home/host.py "$database" "$builder" "$sdk" "$group" "$transport" &
+            python3 -B tests/home/host.py "$database" "$builder" "$sdk" "$group" "$transport" "$suite" &
             runner=$!
             result=0
             wait "$runner" || result=$?

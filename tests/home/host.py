@@ -104,7 +104,10 @@ def start_driver(network, html):
     ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
 
 
-def run(database, builder, sdk, mode, binding):
+def run(database, builder, sdk, mode, binding, suite="all"):
+    # Check the job's original selection independently of the shell arguments.
+    if os.environ.get("PAIRED_SUITE", suite) != suite:
+        raise RuntimeError("Unexpected paired suite for this job")
     origin = address(database, 8081)
     api = origin.replace("http://", "https://")
     network = "--network=container:" + database
@@ -145,7 +148,7 @@ def run(database, builder, sdk, mode, binding):
         def action(name, arg):
             nonlocal service, complete, opened
             if name == "setup":
-                return dict(origin=origin, api=api, mode=mode, **ids)
+                return dict(origin=origin, api=api, mode=mode, suite=suite, **ids)
             if name == "start" and arg in ids and not service:
                 service = docker("run", "--rm", "-d", "--init", "--pull=never", network,
                                  "--volumes-from", builder + ":ro", "-w", "/out", sdk,
@@ -168,7 +171,7 @@ def run(database, builder, sdk, mode, binding):
                 device.open(arg)
             elif name == "android-quit":
                 device.quit()
-            elif name == "complete" and identity("first") == ids["first"]:
+            elif name == "complete" and arg == suite and identity("first") == ids["first"]:
                 complete = True
             else:
                 raise RuntimeError("Unexpected fixture operation")

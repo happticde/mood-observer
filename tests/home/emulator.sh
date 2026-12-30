@@ -63,7 +63,7 @@ for tool in node npm npx; do
     chmod +x "$ANDROID_USER_HOME/bin/$tool"
 done
 export PATH="$ANDROID_USER_HOME/bin:$PATH"
-sh tests/postgres/check-isolation.sh 18 --home --emulator &
+sh tests/postgres/check-isolation.sh 18 --home --emulator "$@" &
 check=$!
 result=0
 wait "$check" || result=$?
