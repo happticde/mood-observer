@@ -8,9 +8,10 @@ type Definition = { type: "define"; indicator: Indicator; versions: string[]; or
 type Star = { type: "favorite"; key: string; favorite: boolean; rank: number };
 export type RecordingMode = "hold" | "tap";
 type Activation = { type: "activation"; mode: RecordingMode; rank: number };
-type Prompt = { type: "prompt"; target: string; rank: number };
+type Prompt = { type: "prompt"; target: string; rank: number; notify?: string };
+type PromptReceived = { type: "prompt-received"; prompt: string; enrollment: string };
 export type PromptChoice = "off" | "desktop" | "phone";
-export type Change = Definition | Star | Activation | Prompt;
+export type Change = Definition | Star | Activation | Prompt | PromptReceived;
 type Mark = { operation: string; favorite: boolean; rank: number };
 type Current = { indicator: Indicator; versions: string[]; order: number; mark?: Mark };
 export type Choice = Indicator & Omit<Current, "indicator"> & {
@@ -67,12 +68,34 @@ export function setActivation(current: Recording, mode: RecordingMode, now: numb
   return checkedChange({ type: "activation", mode, rank: Math.max(now, current.rank + 1) });
 }
 
+// A server commit says nothing about which selection the other browser saw.
+// Match both IDs so a late reply cannot confirm a later switch to the same device.
+export function pendingPrompt<T extends History["settings"][number]>(settings: T[], current: DailyPrompt, peer: string) {
+  const request = settings.find(({ operation, change }) => operation === current.operation &&
+    change?.type === "prompt" && change.notify === peer);
+  if (request && !settings.some(({ change }) => change?.type === "prompt-received" &&
+      change.prompt === current.operation && change.enrollment === peer)) return request;
+}
+
+export function promptReceipt(settings: History["settings"], enrollment: string) {
+  const { prompt } = preferences(settings);
+  const request = pendingPrompt(settings, prompt, enrollment);
+  if (!request) return;
+  const change: PromptReceived = { type: "prompt-received", prompt: prompt.operation, enrollment };
+  return { day: request.day, calendar: request.calendar, observation: JSON.stringify({ kind: "setting", change }) };
+}
+
 export function setPrompt(current: DailyPrompt, choice: PromptChoice,
-    pair: { desktop: string; active?: object; target?: string }, now: number): Change {
+    pair: { desktop: string; active?: object; target?: string; applicant?: boolean }, now: number,
+    settings: History["settings"] = []): Change {
   const target = choice === "off" ? "off" : choice === "desktop" ? pair.desktop
     : choice === "phone" && pair.active ? pair.target : undefined;
   if (!target || target === current.target) throw Error("Check the daily prompt device");
-  return checkedChange({ type: "prompt", target, rank: Math.max(now, current.rank + 1) });
+  const peer = pair.active && (pair.applicant ? pair.desktop : pair.target);
+  // Keep the warning through an unconfirmed switch back or disable.
+  const notify = peer && (current.target === peer || target === peer || pendingPrompt(settings, current, peer))
+    ? peer : undefined;
+  return checkedChange({ type: "prompt", target, rank: Math.max(now, current.rank + 1), notify });
 }
 
 // Keep the verified pairing snapshot small. Only live definitions and
@@ -105,7 +128,7 @@ export function catalog(settings: History["settings"], seed: string[] = [],
   const definitions = new Map<string, Map<string, Definition>>();
   const marks = new Map<string, Mark>();
   function apply(operation: string, change: Change) {
-    if (change.type === "activation" || change.type === "prompt") return;
+    if (change.type === "activation" || change.type === "prompt" || change.type === "prompt-received") return;
     if (change.type === "favorite") {
       const { key, rank, favorite } = change;
       const old = marks.get(key);

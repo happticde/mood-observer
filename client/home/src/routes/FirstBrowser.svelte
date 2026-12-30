@@ -461,7 +461,20 @@
       <span>Local account {accountLabel(history.account)}</span>
       <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
     </div>
-    <div class="feedback">{@render feedback()}</div>
+    <div class="feedback">
+      {@render feedback()}
+      {#if history.handover}
+        <p id="prompt-handover" role="status">
+          {#if history.handover.toPeer}
+            {history.handover.peer} may not ask yet. Sync both devices at home.
+          {:else}
+            {history.prompt === "off" ? "Prompts are off here." : "Prompts are on here."}
+            {history.handover.peer} may still ask until it syncs at home.
+            {history.handover.local ? "Sync here first." : ""}
+          {/if}
+        </p>
+      {/if}
+    </div>
     {#snippet daily(view: History)}
       <DailySignal history={view} {day} {busy} {checkIn} asking={manualDay === day || automatic}
         ask={() => { refresh(); manualDay = day; result = failure = ""; }}
@@ -604,5 +617,6 @@
   .feedback { position: sticky; top: 0; z-index: 1; background: light-dark(#f6f7f2, #132225); }
   .feedback :is(p, #save-result) { margin: 0; }
   .feedback p:not(:empty) { padding-block: .4rem; }
+  #prompt-handover { font-size: .9rem; font-weight: 600; color: var(--accent); }
   @media (max-width: 32rem) { button { width: 100%; } }
 </style>

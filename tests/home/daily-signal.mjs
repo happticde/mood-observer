@@ -6,7 +6,7 @@ import { change, sync } from "./indicators.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
 import { choose, record } from "./quick-capture.mjs";
 
-export { answer, clock, comparison, hidden, network, participants, pause, question, result, showDay };
+export { answer, capture, clock, comparison, hidden, network, participants, pause, question, red, result, showDay, undo };
 
 const pause = "Quiet pause", yellow = "Busy day", red = "Overload", second = "Interrupted rest";
 const random = () => randomBytes(24).toString("hex");

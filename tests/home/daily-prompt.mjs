@@ -10,6 +10,8 @@ import { choose, record } from "./quick-capture.mjs";
 export const phonePrompt = fixture => dailyPrompt(fixture, "phone");
 export const desktopPrompt = fixture => dailyPrompt(fixture, "desktop");
 
+export { preference, quiet, readyToRecord, select };
+
 async function quiet(ui) {
   await ui.wait("check-in");
   assert.ok(!await ui.visible("question"), "Unexpected automatic question");
@@ -33,7 +35,7 @@ async function preference(ui, expected) {
     "Wrong daily prompt device");
 }
 
-async function select(ui, target) {
+async function select(ui, target, pending = 1) {
   await ui.evaluate('document.querySelector("#daily-prompt").closest("details").open = true');
   await ui.wait("daily-prompt");
   await ui.evaluate(`{
@@ -41,7 +43,7 @@ async function select(ui, target) {
     input.value = "${target}";
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }`);
-  await ui.expect("count", "1 pending");
+  await ui.expect("count", pending + " pending");
   await preference(ui, target);
 }
 

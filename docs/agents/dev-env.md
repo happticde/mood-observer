@@ -545,6 +545,40 @@ local marker. Check storage before and after each failure. The next
 unlock can retry the interrupted offer. Separate the 320-pixel layout,
 Android emulator and physical phone results.
 
+### Switch the daily prompt device
+
+Run `node tests/devices/check_daily_prompt.mjs` for the selection, exact
+receipt and replay. Run both [switches](../../tests/home/prompt-handover.mjs)
+with `sh tests/postgres/check-isolation.sh 18 --home` and the
+[two-device check](#desktop-and-android-together). Use a new synthetic
+pair per direction and keep an unrelated draft on the phone.
+
+1. Sync the old choice, disconnect that browser and start a new account
+   day. Choose the current device. Check the named warning, question
+   and first break without scrolling. While this choice is still local,
+   the notice asks you to sync here first. Time one action online and offline.
+   The signal stays hidden in the page and announcements.
+2. Sync twice and reopen offline. The notice stays until the previous
+   browser receives the change and this browser syncs again. The old
+   browser may still ask before reconnecting. Lose the reply to its
+   confirmation and retry. Expect just one new server row. Check a
+   reversal before confirmation, a known skip and an open manual check.
+3. On the next day only the new browser asks. Answer the prompt there
+   and check in manually on the other browser while offline. Sync
+   twice in each order across the two runs. Undo red and reopen. Both
+   original comparisons stay intact while the live result turns green.
+4. Switch away and back with an answer already recorded. Let the old
+   browser sync first. Its receipt for the intermediate choice cannot
+   clear the new notice. Disable and sync. Check both browsers
+   the next day, manual access, the fixed history boundary and the
+   other account's unchanged preference and encrypted draft.
+
+The receiving browser queues one encrypted confirmation for the winning
+selection during regular sync. It uses that selection's day and calendar.
+Only a matching operation and enrollment clear the notice. The relay's
+upload reply alone cannot confirm receipt. Use the same build on both
+browsers. Older builds do not understand these new setting records.
+
 ### Desktop and Android together
 
 Run from the repository root with Docker running, Python 3.9 or later
