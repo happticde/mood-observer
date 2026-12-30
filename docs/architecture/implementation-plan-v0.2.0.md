@@ -85,7 +85,7 @@ restart and a lost registration or activation reply.
 ## Work packages
 
 The [v0.2.0 milestone](https://github.com/happticde/mood-observer/milestone/2)
-covers 17 delivery issues, final acceptance and preparation for manual
+covers 18 delivery issues, final acceptance and preparation for manual
 publication. Use the [project](https://github.com/orgs/happticde/projects/3)
 for live status and order. Keep [one implementation issue active](../../AGENTS.md#standard-aidlc-workflow).
 A1 starts engineering. A2 starts product validation independently. Only
@@ -110,6 +110,7 @@ the interactions affected by an open decision need to wait for it.
 | [C7 #81](https://github.com/happticde/mood-observer/issues/81) Daily prompt (F-015) | C6 | Verify [first opening and manual access elsewhere](../product/user-journeys.md#choose-where-to-offer-the-self-check), skipping, disabling and capture time with the prompt visible. |
 | [C8 #82](https://github.com/happticde/mood-observer/issues/82) Device change (F-015) | C7 | Switch while the old device is offline. Check the agreed handover before and after sync. Repeat C6 with one automatic and one manual answer. Preserve access rights and the other account's settings. |
 | [D1 #83](https://github.com/happticde/mood-observer/issues/83) Home rehearsal | C8 | On disposable copies, verify an update, interrupted update, rollback and restore. Check readable records, pending edits and account isolation afterwards. |
+| [A5 #109](https://github.com/happticde/mood-observer/issues/109) Parallel device checks | A4, D1 | Split the [paired suite](../agents/dev-env.md#desktop-and-android-together) across two isolated emulator jobs. Verify the complete original sequence and cleanup. Keep the physical run intact. |
 
 For A3 and B1 through B4, use the [accepted architecture](overview.md#client-strategy)
 and connect real enrollment, encrypted local storage and authenticated sync
@@ -157,7 +158,7 @@ the daily signal and the optional self-check.
 
 | Issue | Requires | Outcome |
 | --- | --- | --- |
-| [R1 #67](https://github.com/happticde/mood-observer/issues/67) Final acceptance | A1–D1 | Verify all 17 sub-issues together on [one candidate](#candidate-and-customer-validation). Record technical results and the owner's usability verdict separately. |
+| [R1 #67](https://github.com/happticde/mood-observer/issues/67) Final acceptance | A1–A5, B1–B4, C1–C8, D1 | Verify all 18 work packages together on [one candidate](#candidate-and-customer-validation). Record technical results and the owner's usability verdict separately. |
 | [R2 #84](https://github.com/happticde/mood-observer/issues/84) Manual release | R1 | Prepare the workflow for the accepted source and report. The owner decides whether to publish. |
 | [P1 #85](https://github.com/happticde/mood-observer/issues/85) Personal use | D1 | Review the [independent security assessment and operating evidence](#home-operation-and-personal-use). Obtain separate owner decisions for home operation and personal data. |
 | [P2 #86](https://github.com/happticde/mood-observer/issues/86) Pilot review | P1 | After roughly two weeks of private use, [review product and process separately](#learning-from-the-pilot). Choose a concrete check for the next iteration. |
@@ -177,7 +178,7 @@ in the issue, including checks added during review. Keep CI checks read-only.
 | When | Evidence to require |
 | --- | --- |
 | First workflow | Use [two distinct taps with one timestamp](../../tests/devices/check_offline.mjs). Both count. Undo the first and replay both. Only the second survives. In a disposable copy, make the two taps collapse into one. Show the failed check and the corrected green run. Keep the fault out of the merge. |
-| Every change once CI exists | Keep the fast suite and desktop checks. Run the [two-device check](../agents/dev-env.md#desktop-and-android-together) in a separate job. For documentation, check links, anchors, identifiers, dependencies, task form and whitespace. Record the revision and links to the runs. |
+| Every change once CI exists | Keep the fast suite and desktop checks. Require both parallel jobs for the [two-device check](../agents/dev-env.md#desktop-and-android-together). For documentation, check links, anchors, identifiers, dependencies, task form and whitespace. Record the revision and links to the runs. |
 | Client or service changes | Add builds and affected regression tests with the component. Report test coverage and untested behavior for changed paths. Check dependency changes for known advisories. Run [database isolation](../agents/dev-env.md#pooled-account-isolation) on disposable services for affected data paths. |
 | Integrated interface | Automate a browser journey through restart and delivery. Assert the reader's visible list. An empty queue missed [a delivery defect](https://github.com/happticde/mood-observer/issues/45). Keep existing automated accessibility checks. |
 

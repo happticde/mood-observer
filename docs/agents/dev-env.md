@@ -89,10 +89,10 @@ commit printed in the log and the [separate runs](../architecture/implementation
 The workflow also runs the [prototype](#daily-prototype), PostgreSQL 18
 isolation, the [home test instance](#home-test-instance) and the
 [update and restore rehearsal](#home-update-and-restore) in Chrome.
-Two jobs run alongside these checks. One covers [registration and core
-enrollment](#registration-and-core-enrollment). The other runs the
-[two-device check](#desktop-and-android-together) on desktop Chrome
-and an Android emulator.
+Alongside these checks, one job covers [registration and core
+enrollment](#registration-and-core-enrollment). Two more run the
+[two-device check](#desktop-and-android-together) in parallel on
+separate desktop Chrome and Android emulator pairs.
 
 ### Registration and core enrollment
 
@@ -635,11 +635,42 @@ Set `ADB` to the executable or omit the assignment if `adb` is on `PATH`.
 Set `CHROME_BIN` if Chrome is outside the standard macOS location.
 The runner performs the [two-device rehearsal](home-runbook.md#check-both-devices-together)
 without prompts. GitHub Actions uses `--emulator` in place of `--android`
-for the same steps on a GitHub-hosted Linux runner. The [emulator script](../../tests/home/emulator.sh)
+for the same steps on GitHub-hosted Linux runners. The [emulator script](../../tests/home/emulator.sh)
 uses the Android 36 Google APIs x86_64 image. It checks the Chrome
 package before the [driver](../../tests/home/android.mjs) verifies the
 running browser. Only the disposable emulator skips Chrome's first-run
 screens automatically.
+
+The [workflow](../../.github/workflows/fast-checks.yml) passes one group
+to each emulator job. Each has its own device, desktop profile, service,
+databases and cleanup. The groups run independently even if one fails.
+Require both results on the same commit.
+
+| Group | Paired checks in order |
+| --- | --- |
+| `capture` | Pairing, offline restart, instance replacement and recovery, both home sync network conditions, indicators, quick capture and undo, day correction, daily signal and manual check-in |
+| `check-ins` | Both independent answer orders, both daily prompt selections and both offline handover directions |
+
+Keep pairing and both home sync cases together. Pairing stops the page
+publisher and home sync restarts it. The second group starts with a fresh
+publisher and enrolls its own pairs. The unqualified `--emulator` and
+`--android` commands still run the full sequence. Only `--emulator`
+accepts a group argument. Never split a physical phone run.
+
+Check the matrix against the [original ordered inventory](../../tests/home/together.test.mjs)
+and verify [host routing](../../tests/home/test_host.py) without a device.
+Both checks run in the fast suite.
+
+```sh
+node --test tests/home/together.test.mjs
+python3 -B -m unittest discover -s tests/home -p 'test_host.py'
+```
+
+In each job check the checkout, scenario results, **Paired suite**
+summary and final cleanup. Compare the slower job with the
+[serial baseline](https://github.com/happticde/mood-observer/actions/runs/52847562139/job/163596708500).
+Record queue time and the sum of both job durations separately. Both
+runners now pay the cost of starting an emulator and building the app.
 
 The [host adapter](../../tests/home/host.py) starts desktop Chrome, runs
 the [USB commands](../../tests/home/phone.py) and owns the test containers.

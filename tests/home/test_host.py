@@ -1,9 +1,10 @@
 """Exercise setup and shutdown without Docker or real devices."""
-from contextlib import contextmanager, nullcontext, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 import re
 import signal
+import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
@@ -11,6 +12,38 @@ import host
 
 
 class HostTests(unittest.TestCase):
+    def test_matrix_selection_cannot_be_lost_or_swapped_in_transit(self):
+        with patch.dict(host.os.environ, PAIRED_SUITE="check-ins"), \
+                patch.object(host, "address", side_effect=AssertionError("Reached setup")):
+            for suite in ("capture", "all"):
+                with self.assertRaisesRegex(RuntimeError, "suite"):
+                    host.run("db", "builder", "sdk", "emulator", "test", suite)
+
+    def test_bad_selectors_stop_before_device_or_docker_access(self):
+        for args in [("--android", "capture"), ("--emulator", ""), ("--emulator", "other"),
+                     ("--emulator", "capture", "check-ins")]:
+            with self.subTest(args=args):
+                result = subprocess.run(["/bin/sh", "tests/postgres/check-isolation.sh", "18", "--home", *args],
+                                        env={"PATH": ""}, capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"suite", result.stderr)
+
+    def test_host_requires_completion_of_the_requested_emulator_suite(self):
+        for suite, reported in [("capture", "capture"), ("check-ins", "check-ins"),
+                                ("capture", "check-ins"), ("check-ins", None)]:
+            def serve(driver, action, port):
+                self.assertEqual(action("setup", None)["suite"], suite)
+                action("complete", reported)
+
+            driver = Mock(returncode=0)
+            with self.subTest(suite=suite, reported=reported), patch.dict(host.os.environ, PAIRED_SUITE=suite), \
+                    redirect_stdout(StringIO()), patch.object(host, "address"), \
+                    patch.object(host, "docker", return_value="fixture"), patch.object(host.signal, "signal"), \
+                    patch.object(host.subprocess, "run"), patch.object(host.phone, "connect", return_value=nullcontext()), \
+                    patch.object(host, "start_driver", return_value=driver), patch.object(host.bridge, "serve", serve):
+                with nullcontext() if suite == reported else self.assertRaises(RuntimeError):
+                    host.run("db", "builder", "sdk", "emulator", "test", suite)
+
     def test_driver_includes_the_paired_scenarios_read_only(self):
         with patch.object(host.subprocess, "Popen") as start:
             host.start_driver("--network=none", "sample.html")

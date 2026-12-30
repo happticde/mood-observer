@@ -84,6 +84,10 @@ jobs:
           node tests/postgres/parallel-enrollment.mjs --focused "$bundle/package" history
 
   desktop-and-android:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [capture, check-ins]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -92,7 +96,8 @@ jobs:
       - name: Check the home fixture together in desktop Chrome and Android Chrome
         env:
           CHROME_BIN: google-chrome
+          PAIRED_SUITE: ${{ matrix.suite }}
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
-          exec sh tests/home/emulator.sh
+          exec sh tests/home/emulator.sh "$PAIRED_SUITE"

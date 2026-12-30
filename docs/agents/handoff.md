@@ -3,7 +3,7 @@
 **[v0.2.0 pilot](../architecture/implementation-plan-v0.2.0.md).** Follow one
 break from offline capture to sync at home and an explained daily signal.
 The [milestone](https://github.com/happticde/mood-observer/milestone/2)
-tracks the [17 work packages](../architecture/implementation-plan-v0.2.0.md#work-packages),
+tracks the [18 work packages](../architecture/implementation-plan-v0.2.0.md#work-packages),
 [R1 acceptance](https://github.com/happticde/mood-observer/issues/67) and
 [R2 manual release preparation](https://github.com/happticde/mood-observer/issues/84).
 
@@ -12,6 +12,12 @@ linked pull requests and [GitHub Actions](https://github.com/happticde/mood-obse
 [A1 #68](https://github.com/happticde/mood-observer/issues/68) introduced
 the [fast checks](dev-env.md#fast-checks-for-continuous-integration) in
 [PR #88](https://github.com/happticde/mood-observer/pull/88).
+
+**Parallel device checks · [A5 #109](https://github.com/happticde/mood-observer/issues/109#issuecomment-8236291816).**
+Before R1, verify the [two emulator groups](dev-env.md#desktop-and-android-together)
+on the same merged revision. Check the scenario summaries and cleanup
+in both jobs. Keep the physical Android command intact for an authorized
+candidate check.
 
 **Product validation · [A2 #69](https://github.com/happticde/mood-observer/issues/69).**
 The owner [accepted both journeys](https://github.com/happticde/mood-observer/issues/69#issuecomment-8143047702)

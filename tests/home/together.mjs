@@ -125,7 +125,27 @@ export function observer({ origin, api, instance, signal }, name, evaluate) {
   };
 }
 
-export async function together(fixture, mode, host) {
+// Pairing stops the publisher. The two delivery variants resume it. Keep
+// these together and start the independent check-ins with a fresh pair.
+const suites = new Map([
+  ["capture", [rehearse, deliveries, indicators, quickCapture, dayCorrection, dailySignal]],
+  ["check-ins", [desktopFirst, phoneFirst, phonePrompt, desktopPrompt, phoneHandover, desktopHandover]],
+]);
+
+export async function runSuite(mode, suite, signal, run) {
+  const scenarios = suite === "all" ? [...suites.values()].flat() : suites.get(suite);
+  assert.ok(scenarios?.length && (suite === "all" || mode === "emulator"), "Invalid paired suite");
+  const completed = [];
+  for (const scenario of scenarios) {
+    signal.throwIfAborted();
+    await run(scenario);
+    signal.throwIfAborted();
+    completed.push(scenario.name);
+  }
+  return completed;
+}
+
+export async function together(fixture, mode, host, suite) {
   async function desktop(run, offline = false) {
     await host.call("desktop-launch");
     await host.tunnel("desktop", async debug => {
@@ -152,20 +172,23 @@ export async function together(fixture, mode, host) {
     });
     await host.call("desktop-exit");
   }
+  let completed;
   await withPhone(fixture, host, async (visit, quit) => {
     const label = mode === "emulator" ? "Android emulator" : "Physical Android";
     const watch = (name, run) => client => run(observer(fixture, name, client.evaluate), client);
-    await rehearse(fixture, (_, run) => desktop(watch("Desktop", run)),
-      (cold, run) => visit(cold ? "reopen" : "first", watch(label, run)), quit);
-    await deliveries(fixture, desktop, visit, quit);
-    for (const scenario of [indicators, quickCapture, dayCorrection, dailySignal, desktopFirst, phoneFirst,
-      phonePrompt, desktopPrompt, phoneHandover, desktopHandover]) {
+    completed = await runSuite(mode, suite, fixture.signal, async scenario => {
+      if (scenario === rehearse) return rehearse(fixture, (_, run) => desktop(watch("Desktop", run)),
+        (cold, run) => visit(cold ? "reopen" : "first", watch(label, run)), quit);
+      if (scenario === deliveries) return deliveries(fixture, desktop, visit, quit);
       await fixture.restore();
       await scenario({
         desktop, phone: (phase, run) => visit(phase, run, true), quit,
         invitation: () => host.call("invitation"),
         committed: account => host.call("committed", account),
       });
-    }
+    });
   });
+  assert.ok(completed?.length, "Missing paired suite");
+  console.log(`Paired suite ${suite} passed: ${completed.join(", ")}.`);
+  return suite;
 }
