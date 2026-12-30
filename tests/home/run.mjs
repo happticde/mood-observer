@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { run } from "./docker.mjs";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { createServer as secureServer } from "node:https";
@@ -12,12 +12,6 @@ import { ready, boundaries } from "./service-checks.mjs";
 
 const [database, builder, sdk, mode] = process.argv.slice(2);
 const manual = mode === "manual";
-function run(args, input, logs = false) {
-  const result = spawnSync("docker", args, { input, encoding: "utf8", timeout: 30000 });
-  // Keep the query, returned rows and logs private, including on failure.
-  if (result.status !== 0) throw Error("Home fixture Docker command failed: " + args[0]);
-  return logs ? result.stdout + result.stderr : result.stdout.trim();
-}
 const docker = (...args) => run(args);
 const service = "http://" + docker("port", database, "8080/tcp");
 assert.match(service, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -67,6 +61,7 @@ function observe(origin, api) {
   const host = new URL(api).host;
   const secrets = new Set(), privateValues = new Set(), traffic = [], responses = [];
   const remember = (...values) => values.forEach(secret => secrets.add(secret));
+  let largeAudit = false;
   let lost, unsafe = false;
   gateway.on("request", (req, res) => {
     const { method, url, headers } = req;
@@ -119,6 +114,10 @@ function observe(origin, api) {
     for (const secret of privateValues)
       assert.ok(!wire.includes(secret.toLowerCase()), "Local setup secret in transit");
     assert.ok(!unsafe && !lost, "Unexpected enrollment traffic or missing interruption");
+    if (!largeAudit && Buffer.byteLength(rows) > 1024 * 1024) {
+      largeAudit = true;
+      console.log("Home audit passed beyond 1 MiB of synthetic rows.");
+    }
   }
   return {
     remember, inspect, sql,
