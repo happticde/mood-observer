@@ -7,15 +7,18 @@ import { certificate } from "../postgres/sessions/browser.mjs";
 import { desktop } from "./browser.mjs";
 import { enrollment } from "./enrollment.mjs";
 import { operate } from "./manual.mjs";
-import { publisher } from "./publisher.mjs";
+import { buildPage, publisher } from "./publisher.mjs";
+import { rehearse } from "./rehearsal.mjs";
 import { ready, boundaries } from "./service-checks.mjs";
 
 const [database, builder, sdk, mode] = process.argv.slice(2);
 const manual = mode === "manual";
+const rehearsal = mode === "rehearsal";
 const docker = (...args) => run(args);
 const service = "http://" + docker("port", database, "8080/tcp");
 assert.match(service, /^http:\/\/127\.0\.0\.1:\d+$/);
-const sql = (query, user = "mood_migration", name = "first") => run([
+let active = "first";
+const sql = (query, user = "mood_migration", name = active) => run([
   "exec", "-i", database, "psql", "-XqAt", "-h", "/tmp", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", name,
 ], query);
 function identity(name) {
@@ -39,12 +42,20 @@ function shutdown() {
   container = undefined;
 }
 process.on("exit", shutdown);
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(1));
+const cancellation = new AbortController();
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
+  // Let the nested rehearsal visits close Chrome before removing either profile.
+  if (rehearsal) cancellation.abort();
+  else process.exit(1);
+});
 
 async function start(name, origin) {
   const id = identity(name);
+  if (rehearsal) assert.ok(id === instance, "Wrong restored instance");
+  active = name;
+  const directory = name === "updated" ? "/out/updated" : "/out";
   container = docker("run", "--rm", "-d", "--init", "--ulimit", "core=0", "--pull=never", "--network=container:" + database,
-    "--volumes-from", builder + ":ro", "-w", "/out", sdk, "dotnet", "Home.dll", origin, id,
+    "--volumes-from", builder + ":ro", "-w", directory, sdk, "dotnet", "Home.dll", origin, id,
     ...(origin.startsWith("https:") ? [name] : []));
   await ready(service, origin, id);
 }
@@ -62,7 +73,7 @@ function observe(origin, api) {
   const secrets = new Set(), privateValues = new Set(), traffic = [], responses = [];
   const remember = (...values) => values.forEach(secret => secrets.add(secret));
   let largeAudit = false;
-  let lost, unsafe = false;
+  let lost, lastLogin, unsafe = false;
   gateway.on("request", (req, res) => {
     const { method, url, headers } = req;
     const probe = method === "GET" && url === "/instance";
@@ -87,7 +98,10 @@ function observe(origin, api) {
         if (method !== "OPTIONS") {
           responses.push({ url, status });
           if (url === "/login" && status === 200) {
-            try { remember(JSON.parse(received).handle); } catch { unsafe = true; }
+            try {
+              lastLogin = JSON.parse(received).handle;
+              remember(lastLogin);
+            } catch { unsafe = true; }
           }
           // The service has committed, but the client never receives the receipt.
           const action = url === "/pairing" ? JSON.parse(sent).fields[2] : url;
@@ -102,12 +116,13 @@ function observe(origin, api) {
     upstream.on("error", () => res.destroy());
     req.pipe(upstream);
   });
-  function inspect() {
+  function inspect(...additional) {
     const rows = sql(["invitations", "local_accounts", "sessions", "first_enrollments", "revisions", "pairings"]
       .map(table => "COPY mood." + table + " TO STDOUT;").join("\n"));
-    const logs = run(["logs", container], null, true) + run(["exec", database, "cat", "/tmp/server.log"], null, true);
+    const logs = (container ? run(["logs", container], null, true) : "") +
+      run(["exec", database, "cat", "/tmp/server.log"], null, true);
     for (const secret of secrets) {
-      assert.ok(secret && [logs, rows].every(item => !item.includes(secret) &&
+      assert.ok(secret && [logs, rows, ...additional].every(item => !item.includes(secret) &&
         !item.includes(Buffer.from(secret).toString("hex"))), "Setup secret retained in logs or database");
     }
     const wire = traffic.join("\n").toLowerCase();
@@ -121,6 +136,16 @@ function observe(origin, api) {
   }
   return {
     remember, inspect, sql,
+    async session(previous) {
+      const handle = previous ?? lastLogin;
+      assert.ok(handle, "Missing browser login");
+      const response = await fetch(service + "/session", {
+        headers: { Origin: origin, Authorization: "Bearer " + handle },
+        redirect: "error", signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(response.status, previous ? 401 : 200);
+      return handle;
+    },
     local(...values) {
       remember(...values);
       values.forEach(secret => privateValues.add(secret));
@@ -134,10 +159,16 @@ function observe(origin, api) {
 }
 try {
   const api = manual ? service : await listen(gateway);
-  site.on("request", publisher(api, instance));
+  const page = buildPage();
+  function publish(build) {
+    site.removeAllListeners("request");
+    const html = build ? page.replace("<html ", `<html data-build="${build}" `) : page;
+    site.on("request", publisher(api, instance, { html }));
+  }
+  publish(rehearsal ? "baseline" : null);
   const origin = await listen(site);
   const audit = manual ? null : observe(origin, api);
-  if (!manual) {
+  if (!manual && !rehearsal) {
     // The connection-only rehearsal must never expose pairing or enrollment.
     const probeOrigin = origin.replace("https:", "http:");
     await start("first", probeOrigin);
@@ -159,7 +190,19 @@ try {
     },
   };
   if (manual) await operate(fixture);
-  else {
+  else if (rehearsal) {
+    await rehearse({
+      ...audit, database, builder, sdk, origin, pin: tls.pin, publish,
+      stop() {
+        audit.inspect();
+        shutdown();
+      },
+      async start(name) {
+        await start(name, origin);
+        await boundaries(service, origin);
+      },
+    }, cancellation.signal);
+  } else {
     await enrollment({
       ...fixture, ...audit,
       stop() {

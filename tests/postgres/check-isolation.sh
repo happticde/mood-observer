@@ -3,13 +3,14 @@
 set -eu
 case "${1:-18}" in
     17|18) major=${1:-18} ;;
-    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--home [--manual|--android|--emulator]|--registration|--sessions|--enrollment DIR|--enrollment-group DIR GROUP]" >&2; exit 2 ;;
+    *) echo "Usage: sh tests/postgres/check-isolation.sh [17|18] [--home [--manual|--android|--emulator|--rehearsal]|--registration|--sessions|--enrollment DIR|--enrollment-group DIR GROUP]" >&2; exit 2 ;;
 esac
 
 sdk=mcr.microsoft.com/dotnet/sdk:10.0-noble
 bundle=
 group=all
 transport=
+probes=
 case "${2:-}" in
     --enrollment|--enrollment-group) bundle=${3:?Expected the unpacked hash-wasm directory} ;;
 esac
@@ -26,14 +27,18 @@ case "${2:-}" in
         case "${3:-}" in
             "") group=desktop ;;
             --manual) group=manual ;;
+            --rehearsal)
+                group=rehearsal
+                probes="--volume=$PWD/tests/postgres/sessions:/repo/tests/postgres/sessions:ro" ;;
             --android|--emulator)
                 group=${3#--}
                 transport=$(python3 -B tests/home/phone.py "$group") ;;
-            *) echo "Expected --home [--manual|--android|--emulator]" >&2; exit 2 ;;
+            *) echo "Expected --home [--manual|--android|--emulator|--rehearsal]" >&2; exit 2 ;;
         esac
         host=tests/home/service
         # The paired driver proxies the service inside the disposable network.
-        if [ -n "$transport" ]; then set -- -p 127.0.0.1::8081
+        if [ "$group" = rehearsal ]; then set -- -p 127.0.0.1::8080 -p 127.0.0.1::8083
+        elif [ -n "$transport" ]; then set -- -p 127.0.0.1::8081
         else set -- -p 127.0.0.1::8080; fi ;;
     --registration) host=tests/postgres/registration; set -- -p 127.0.0.1::8080 ;;
     --sessions|--enrollment|--enrollment-group) host=tests/postgres/sessions; set -- -p 127.0.0.1::8080 -p 127.0.0.1::8081 ;;
@@ -60,6 +65,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 builder=$(docker run --rm -d --pull=never -v /out \
+    ${probes:+"$probes"} \
     -v "$PWD/$host:/repo/$host:ro" \
     -v "$PWD/tests/postgres/SessionService.props:/repo/tests/postgres/SessionService.props:ro" \
     -v "$PWD/tests/postgres/isolation/Runtime.cs:/repo/tests/postgres/isolation/Runtime.cs:ro" \
@@ -70,6 +76,12 @@ builder=$(docker run --rm -d --pull=never -v /out \
 
 # Only the build needs NuGet.
 docker exec "$builder" dotnet publish -c Release --artifacts-path /tmp/build -o /out
+if [ "$group" = rehearsal ]; then
+    docker exec "$builder" dotnet publish -c Release --artifacts-path /tmp/update -o /out/updated \
+        -p:DefineConstants=REHEARSAL_UPDATE
+    docker exec -w /repo/tests/postgres/sessions "$builder" dotnet publish -c Release \
+        --artifacts-path /tmp/probes -o /out/probes
+fi
 database=$(docker run --rm -d --pull=never "$@" --user postgres \
     --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
     --entrypoint sleep "postgres:$major-alpine" infinity)

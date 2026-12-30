@@ -1,4 +1,4 @@
-# Home test instance · draft runbook
+# Home test instance
 
 Use synthetic data on an authorized isolated test system only.
 [A3 #70](https://github.com/happticde/mood-observer/issues/70) checks that
@@ -11,7 +11,9 @@ Keep both listeners on `127.0.0.1`. Do not expose the home network.
 
 ## Set up and start
 
-Run the [automated check](dev-env.md#desktop-and-android-together) with
+For [update and recovery](#backup-update-rollback-and-restore-for-d1),
+use the two disposable Chrome profiles below. For connectivity with a
+phone, run the [automated check](dev-env.md#desktop-and-android-together) with
 an authorized physical phone. Docker runs Node.js for the build and the
 test driver. Python controls the local browsers. The command handles
 setup, the [shared steps](#check-both-devices-together) and cleanup.
@@ -92,35 +94,67 @@ rehearsal cannot establish delivery or replace the owner's integrated trial.
 
 ## Backup, update, rollback and restore for D1
 
-Rehearse [D1 #83](https://github.com/happticde/mood-observer/issues/83)
-on disposable copies once the integrated service exists. The A3 runner
-discards its databases on exit.
+For [D1 #83](https://github.com/happticde/mood-observer/issues/83), use
+the [desktop prerequisites](dev-env.md#home-test-instance). From the
+repository root run one command. Record elapsed time, the last successful
+step and any retries in the issue. The command automates all five steps.
 
-1. **Baseline.** Confirm one break. Leave a pending edit on its original
-   device and a separate draft on another account. Check the limited
-   reader's view. Pause sync and stop writers. Keep the profiles intact.
+```sh
+time sh tests/postgres/check-isolation.sh 18 --home --rehearsal
+```
+
+The [rehearsal](../../tests/home/rehearsal.mjs) builds two service versions
+and serves two versions of the offline page from the same client source.
+Both understand [prompt selections and receipts](dev-env.md#switch-the-daily-prompt-device).
+Keep a compatible set of client, service, configuration and database
+versions available. Never open these profiles with a pre-C8 client.
+Switch both browsers together. Closing all tabs lets the waiting worker
+take over without clearing site data.
+
+1. **Baseline.** Start the service, pair the limited phone profile and
+   switch the prompt to it. Confirm one shared break. The earlier break
+   stays on desktop. Stop the service and record on the phone. Expect
+   **Service unavailable**, **Sync unconfirmed** and **1 pending sync**.
+   Keep both profiles intact, including another account's draft.
 2. **Back up.** Retain the previous builds and configuration. Store the
-   server's data protection keys separately. Follow the [restore fixture](../../tests/postgres/sessions/check.mjs)
+   server's data protection keys separately. Follow the [snapshot fixture](../../tests/postgres/sessions/backup.mjs)
    when running `pg_dump` with backup privileges. Exclude rows from
    `mood.sessions`, `mood.revision_challenges` and `mood.reset_challenges`.
-   Protect the dump and verify it in a fresh database before updating.
-3. **Update.** Apply pending migrations in order with the migration role on
-   a copy. Start the new service with the runtime role. Check the instance,
-   both clients and sync errors. Repeat on another copy and interrupt the
-   update there. Keep failed copies isolated.
+   Protect the dump like the database. It includes credential verifiers.
+   Compare every durable table on each fresh copy before use.
+3. **Update.** Apply pending migrations in order as the migration role.
+   This fixture already has all application migrations. The [test migration](../../tests/home/restore.mjs)
+   adds an index required by the replacement service. Start it as the
+   runtime role, update both cached pages and reopen. Check the original
+   instance, both lists, prompt and queues. Sync the desktop only. Stop
+   the service. Repeat the migration on a second copy, disconnect before
+   commit and verify the index disappeared. Keep that copy isolated.
 4. **Roll back and restore.** Stop the failed build. Restore the backup
    into an empty database with the original roles. Start the previous
-   builds. Verify the same instance and durable data. Reject old sessions.
+   builds. Verify the same instance and durable data. Reject sessions
+   from both builds. A separate loopback test host uses the restored
+   database and the same runtime role for the following checks.
    Recheck [account isolation](../architecture/decisions/002-server-database.md#acceptance-evidence-for-v010)
    through the restored service, including background retries.
 5. **Resume.** Compare both clients before syncing. The ordinary list must
    show the confirmed break once. Excluded content stays hidden and the
-   other draft stays unchanged. A server backup cannot recover unsent edits
-   or device keys. Keep the original device, sign in again and
+   other draft stays unchanged. A server backup cannot recover unsent edits,
+   device keys, local passwords, the recovery document or changes after the
+   snapshot. Keep the original device, unlock locally, sign in again and
    [recheck access](../architecture/security-architecture.md#recovery-and-continuity)
-   before retrying sync twice. Verify each delivered edit appears once.
+   before retrying sync twice, phone first. Reopen both browsers and
+   verify each delivered edit appears once with its original day and time.
 
-Record operator time, steps and sanitized failures. Correct and repeat
-failed steps. [P1 #85](https://github.com/happticde/mood-observer/issues/85)
+Keep writes paused if a comparison fails, a client is incompatible or
+newer grants, blocks or edits need reconciliation. Preserve the original
+devices and seek recovery review before resuming. For a failed rehearsal,
+correct the failing step and repeat the command on fresh copies. Report
+only the step and sanitized outcome. Never attach a dump or raw logs.
+
+The run uses disposable PostgreSQL databases, an in-memory backup, a
+simulated phone layout and test encryption. Its elapsed time includes
+builds and cleanup. It cannot measure day-to-day operating effort,
+exercise off-host key recovery or establish deployment readiness.
+[P1 #85](https://github.com/happticde/mood-observer/issues/85)
 requires independent security assessment and separate owner decisions on
 home operation and personal data. Publication remains with the owner.
