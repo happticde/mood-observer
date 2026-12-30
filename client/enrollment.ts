@@ -2,8 +2,8 @@ import type { Coverage, Evidence } from "./conflicts.js";
 import { serialize } from "./conflicts.js";
 import { activeBreaks, assignedDay, captureAnswer, captureBreak, correctBreak, dayCorrection, moveBreak, undoBreak } from "./offline.js";
 import { dailySignal } from "./daily-signal.js";
-import { activation, catalog, define, preset, recordChoice, setActivation, star } from "./indicators.js";
-import type { Choice, Indicator, RecordingMode } from "./indicators.js";
+import { activation, catalog, define, preferences, preset, recordChoice, setActivation, setPrompt, star } from "./indicators.js";
+import type { Choice, Indicator, PromptChoice, RecordingMode } from "./indicators.js";
 import { createIdentity } from "./identity.js";
 import { recoveryAuthorization } from "./revision.js";
 import type { Hpke, RecoveryDocument } from "./revision.js";
@@ -23,6 +23,7 @@ type Unlocked = Extract<Awaited<ReturnType<typeof unlockVault>>, { status: "acti
 type LocalRecords = Parameters<typeof activeBreaks>[0];
 type IndicatorAction = { type: "define"; indicator: Indicator; versions: string[] } |
   { type: "activation"; mode: RecordingMode } |
+  { type: "prompt"; choice: PromptChoice } |
   { type: "favorite"; key: string; favorite: boolean } | { type: "capture"; choice: Choice };
 
 type Draft = Pick<Awaited<ReturnType<typeof createIdentity>>, "identity" | "approvalKey"> &
@@ -306,6 +307,9 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const verified = authorized(accountId).transfer.calendar();
       return record(accountId, captureBreak(new Date(), verified ?? calendar));
     },
+    rememberPrompt(accountId: string, day: string) {
+      return authorized(accountId).rememberPrompt(day);
+    },
     checkIn(accountId: string, expectedDay: string, fallback: Parameters<typeof captureBreak>[1],
         impression?: Indicator["color"]) {
       return record(accountId, async (state, device) => {
@@ -349,8 +353,15 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
         } else {
           const change = action.type === "define" ? define(items, action.indicator, action.versions, time.getTime())
             : action.type === "activation" ? setActivation(activation(view.settings, seed?.settings), action.mode, time.getTime())
+            : action.type === "prompt" ? setPrompt(preferences(view.settings, seed?.settings).prompt,
+              action.choice, progress, time.getTime())
             : star(items, action.key, action.favorite, time.getTime());
-          value = { day, calendar: reference, observation: JSON.stringify({ kind: "setting", change }) };
+          // A westward zone change can put today before the paired phone's
+          // fixed boundary. A new prompt preference applies to its first
+          // eligible day. Never redate an observation or an older edit.
+          const first = progress.active?.firstDay;
+          const effective = change.type === "prompt" && first && first > day ? first : day;
+          value = { day: effective, calendar: reference, observation: JSON.stringify({ kind: "setting", change }) };
         }
         const operation = await writer.stage(hpke, JSON.stringify(value), device.check, undefined, signal);
         device.check();

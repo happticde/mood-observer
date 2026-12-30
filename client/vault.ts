@@ -50,6 +50,7 @@ type Restore = {
 };
 type LocalState = TransferState & {
   rotating?: boolean; ledger?: Ledger; pairing?: PairState; tip?: string; retiring?: string[]; restore?: Restore;
+  promptedDays?: string[];
   excludedKeys?: string[];
   importFrom?: string[];
 };
@@ -877,6 +878,22 @@ export async function unlockVault(origin: string, accountId: string, passphrase:
         let preview: string[] | undefined;
         return {
           accountId, controller, changes, available, transfer,
+          // An offer is local to this enrollment. It must never enter the
+          // sync queue as an answer, a skip or a change to the preference.
+          rememberPrompt(day: string) {
+            return serialize(origin, accountId, async () => {
+              const { access, firstDay } = authorized();
+              if (access === "limited" && (!firstDay || day < firstDay))
+                throw Error("Outside the verified history grant");
+              await guard();
+              const days = device.promptedDays ?? [];
+              if (days.includes(day)) return false;
+              // Keep adjacent dates in case a time zone change crosses midnight.
+              await persist({ promptedDays: [...days.slice(-2), day] });
+              available();
+              return true;
+            });
+          },
           exportArchive(document: RecoveryDocument, configuration: Configuration, target?: string, prior?: string) {
             return dispatch(origin, accountId, async () => {
               const { enrollment: actor, access, provisional } = authorized();

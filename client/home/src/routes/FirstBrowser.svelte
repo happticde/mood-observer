@@ -27,12 +27,14 @@
   let selected = $state("");
   let forSync = $state(false);
   let fragment = $state("");
-  let history = $state.raw<Awaited<ReturnType<Browser["history"]>>>();
+  type History = Awaited<ReturnType<Browser["history"]>>;
+  let history = $state.raw<History>();
   const accountDay = () => history ? assignedDay(new Date(), history.configuration) : "";
   let day = $derived(accountDay());
   // Signing in temporarily hides the recording page. Keep a manual question
   // open through that transition and a same-day decision from the other device.
   let manualDay = $state("");
+  const automatic = $derived(!!day && history?.automaticDay === day && manualDay !== day);
   $effect(() => {
     if (history && manualDay && day !== manualDay) manualDay = "";
   });
@@ -144,7 +146,7 @@
     step = to;
     result = failure = "";
     await tick();
-    title?.focus();
+    if (!automatic) title?.focus();
   }
 
   async function run(action: () => Promise<void>, problem: string) {
@@ -295,7 +297,14 @@
 
   async function checkIn(date: string, impression?: Indicator["color"]) {
     const message = impression ? "Check-in saved for " : "Check-in skipped for ";
-    if (await write(() => browser.checkIn(date, impression), message + date + ".")) manualDay = "";
+    const fromPrompt = automatic;
+    if (await write(() => browser.checkIn(date, impression), message + date + ".")) {
+      manualDay = "";
+      if (fromPrompt) {
+        await tick();
+        document.getElementById("signal")?.scrollIntoView({ block: "center" });
+      }
+    }
   }
 
   function pair(id = "", sync = false) {
@@ -453,14 +462,27 @@
       <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
     </div>
     <div class="feedback">{@render feedback()}</div>
-    <Indicators items={indicators} activation={history.activation} {busy} record={save}
+    {#snippet daily(view: History)}
+      <DailySignal history={view} {day} {busy} {checkIn} asking={manualDay === day || automatic}
+        ask={() => { refresh(); manualDay = day; result = failure = ""; }}
+        dismiss={() => { refresh(); manualDay = ""; }} />
+    {/snippet}
+    {#if automatic}
+      {@render daily(history)}
+    {/if}
+    <Indicators items={indicators} activation={history.activation} prompt={history.prompt} paired={history.paired}
+      {busy} record={save}
       clearResult={() => { result = ""; }}
       changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", "setting")}
+      changePrompt={choice => write(() => browser.setPrompt(choice), "Daily check-in preference saved locally.", "setting")}
       configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", "setting")}
       favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", "setting")} />
-    <DailySignal {history} {day} {busy} {checkIn} asking={manualDay === day}
-      ask={() => { refresh(); manualDay = day; result = failure = ""; }}
-      dismiss={() => { refresh(); manualDay = ""; }} />
+    {#if history.promptWarning}
+      <p id="prompt-warning" role="status">Could not save today’s prompt status. Check browser storage. You can still check in manually.</p>
+    {/if}
+    {#if !automatic}
+      {@render daily(history)}
+    {/if}
     {#if history.canChangeZone}
       <details>
         <summary>Account time zone · <span id="current-zone">{history.configuration.zone}</span></summary>

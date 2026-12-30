@@ -224,7 +224,7 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       current();
       const request = applicant?.request ?? state?.request;
       return {
-        instance: root[3], rootDigest: request?.[7], applicant: !!applicant,
+        instance: root[3], rootDigest: request?.[7], applicant: !!applicant, desktop: root[7],
         target: request?.[8], expires: Number(request?.[9]),
         offered: !!state, confirmed: !!state?.answer,
         response: applicant && state?.answer?.slice(),

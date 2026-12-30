@@ -21,6 +21,12 @@
   const answers = $derived(history.answers.filter(answer => answer.day === day));
   const decided = $derived(history.skipped.includes(day) || answers.length > 0);
   const result = $derived(!asking && decided ? dailySignal(day, history) : undefined);
+  const automatic = $derived(history.automaticDay === day);
+  function showQuestion(title: HTMLElement) {
+    if (!automatic) return;
+    title.focus({ preventScroll: true });
+    title.scrollIntoView({ block: "start" });
+  }
   const causes = ({ names, more }: Signal) => names.join(" and ") + (more ? ` and ${more} more` : "");
 </script>
 
@@ -47,7 +53,7 @@
     {#if !result}
       {#if asking}
         <small>Optional check-in</small>
-        <h2 id="question">How does today feel?</h2>
+        <h2 id="question" tabindex="-1" {@attach showQuestion}>How does today feel?</h2>
         <div class="choices">
           {#each impressions as color}
             <button id={"answer-" + color} disabled={busy} onclick={() => checkIn(day, color)}>
@@ -106,6 +112,7 @@
   .daily { margin: 1rem 0; padding: 1rem; border-radius: .75rem; background: light-dark(#e8f1ed, #223637); }
   .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .15rem 1rem; font-size: .9rem; }
   h2 { font-size: 1.05rem; margin: 0; }
+  #question { scroll-margin-top: 6rem; }
   #signal h2 { font-size: 1.4rem; margin-top: .25rem; }
   h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
   ol { margin: 0; padding: 0; list-style: none; }

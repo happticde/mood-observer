@@ -8,7 +8,9 @@ type Definition = { type: "define"; indicator: Indicator; versions: string[]; or
 type Star = { type: "favorite"; key: string; favorite: boolean; rank: number };
 export type RecordingMode = "hold" | "tap";
 type Activation = { type: "activation"; mode: RecordingMode; rank: number };
-export type Change = Definition | Star | Activation;
+type Prompt = { type: "prompt"; target: string; rank: number };
+export type PromptChoice = "off" | "desktop" | "phone";
+export type Change = Definition | Star | Activation | Prompt;
 type Mark = { operation: string; favorite: boolean; rank: number };
 type Current = { indicator: Indicator; versions: string[]; order: number; mark?: Mark };
 export type Choice = Indicator & Omit<Current, "indicator"> & {
@@ -21,29 +23,56 @@ export const preset: Indicator = { id: "0".repeat(32), name: "Short break", colo
 
 // Retain the winning rank in the pairing snapshot. An offline change on
 // a phone with an earlier clock must still supersede the setting it saw.
-type Preference = { mode: RecordingMode; rank: number; operation: string };
-export function activation(settings: History["settings"], seed: string[] = []): Preference {
-  let current: Preference = { mode: "hold", rank: 0, operation: "" };
-  if (seed.length) {
+type Preference<T> = T & { rank: number; operation: string };
+type Recording = Preference<{ mode: RecordingMode }>;
+type DailyPrompt = Preference<{ target: string }>;
+
+export function preferences(settings: History["settings"], seed: string[] = []) {
+  let recording: Recording = { mode: "hold", rank: 0, operation: "" };
+  let prompt: DailyPrompt = { target: "off", rank: 0, operation: "" };
+  // Existing pairing snapshots contain just the recording mode. Each
+  // preference has its own winner, even if both devices edited offline.
+  for (const encoded of seed) {
     try {
-      const { mode, rank, operation } = JSON.parse(seed[0]);
-      checkedChange({ type: "activation", mode, rank });
-      if (seed.length !== 1 || typeof operation !== "string" || !/^[a-f0-9]{32}$/.test(operation)) throw Error();
-      current = { mode, rank, operation };
-    } catch { throw Error("Invalid recording preference"); }
+      const data = JSON.parse(encoded);
+      const { mode, target, rank, operation } = data;
+      if (Object.keys(data).length !== 3 || typeof operation !== "string" || !/^[a-f0-9]{32}$/.test(operation))
+        throw Error();
+      if (mode !== undefined && !recording.operation) {
+        checkedChange({ type: "activation", mode, rank });
+        recording = { mode, rank, operation };
+      } else if (target !== undefined && !prompt.operation) {
+        checkedChange({ type: "prompt", target, rank });
+        prompt = { target, rank, operation };
+      } else throw Error();
+    } catch { throw Error("Invalid personal preference"); }
   }
+  const newer = (current: Preference<unknown>, rank: number, operation: string) =>
+    rank > current.rank || (rank === current.rank && operation > current.operation);
   for (const { operation, change } of settings) {
-    if (change?.type !== "activation") continue;
-    const { mode, rank } = change;
-    if (rank > current.rank || (rank === current.rank && operation > current.operation))
-      current = { mode, rank, operation };
+    if (change?.type === "activation" && newer(recording, change.rank, operation))
+      recording = { mode: change.mode, rank: change.rank, operation };
+    if (change?.type === "prompt" && newer(prompt, change.rank, operation))
+      prompt = { target: change.target, rank: change.rank, operation };
   }
-  return current;
+  return { recording, prompt };
 }
 
-export function setActivation(current: Preference, mode: RecordingMode, now: number): Change {
+export function activation(settings: History["settings"], seed?: string[]) {
+  return preferences(settings, seed).recording;
+}
+
+export function setActivation(current: Recording, mode: RecordingMode, now: number): Change {
   if (mode === current.mode) throw Error("Recording preference already set");
   return checkedChange({ type: "activation", mode, rank: Math.max(now, current.rank + 1) });
+}
+
+export function setPrompt(current: DailyPrompt, choice: PromptChoice,
+    pair: { desktop: string; active?: object; target?: string }, now: number): Change {
+  const target = choice === "off" ? "off" : choice === "desktop" ? pair.desktop
+    : choice === "phone" && pair.active ? pair.target : undefined;
+  if (!target || target === current.target) throw Error("Check the daily prompt device");
+  return checkedChange({ type: "prompt", target, rank: Math.max(now, current.rank + 1) });
 }
 
 // Keep the verified pairing snapshot small. Only live definitions and
@@ -76,7 +105,7 @@ export function catalog(settings: History["settings"], seed: string[] = [],
   const definitions = new Map<string, Map<string, Definition>>();
   const marks = new Map<string, Mark>();
   function apply(operation: string, change: Change) {
-    if (change.type === "activation") return;
+    if (change.type === "activation" || change.type === "prompt") return;
     if (change.type === "favorite") {
       const { key, rank, favorite } = change;
       const old = marks.get(key);

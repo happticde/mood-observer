@@ -6,8 +6,8 @@ import type { Hpke } from "../revision.js";
 import type { Instance } from "./probe.js";
 import { invitation, phonePairing, settings } from "./phone.js";
 import { desktopInvite, readScan, scannedApplicant } from "./qr.js";
-import { activation, catalog, preset } from "../indicators.js";
-import type { Choice, Indicator, RecordingMode } from "../indicators.js";
+import { preferences, catalog, preset } from "../indicators.js";
+import type { Choice, Indicator, PromptChoice, RecordingMode } from "../indicators.js";
 import { assignedDay } from "../offline.js";
 import { nonce } from "../exchange.js";
 
@@ -44,6 +44,9 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
   let interrupted = false;
   let switching = false;
   let pairing: ReturnType<typeof phonePairing> | undefined;
+  let selectedHere: boolean | undefined;
+  let automaticDay = "";
+  let promptWarning = false;
 
   function check() {
     if (!interrupted) checkIdle();
@@ -104,6 +107,9 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       requests.abort();
       target = undefined;
       pairing = undefined;
+      selectedHere = undefined;
+      automaticDay = "";
+      promptWarning = false;
       onLock();
     });
     return { session, device };
@@ -135,9 +141,33 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
     const choices = (date: string) => catalog(changes, configuration.indicators, active, date);
     const indicators = choices(day);
     const names = indicators.length ? indicators.map(item => item.name) : [preset.name];
+    const { recording, prompt } = preferences(changes, configuration.settings);
+    const choice: PromptChoice = prompt.target === progress.desktop ? "desktop"
+      : progress.active && prompt.target === progress.target ? "phone" : "off";
+    const here = choice !== "off" && prompt.target === grant.enrollment;
+    const decided = skipped.includes(day) || answers.some(answer => answer.day === day);
+    // Opening the browser and selecting this device are the only triggers.
+    // Saving, signing in and refreshing the day do not reopen the question.
+    if (!here || decided || (grant.access === "limited" && (!grant.firstDay || day < grant.firstDay))) {
+      automaticDay = "";
+      promptWarning = false;
+    } else if (!selectedHere) {
+      try {
+        const first = await device.rememberPrompt(account, day);
+        automaticDay = first || selectedHere === false ? day : "";
+        promptWarning = false;
+      } catch {
+        // A failed local marker must not lock the user out of quick capture.
+        check();
+        automaticDay = "";
+        promptWarning = true;
+      }
+      check();
+    } else if (automaticDay !== day) automaticDay = "";
+    selectedHere = here;
     return { account, pending, provisional, skipped, answers, access: grant.access, firstDay: grant.firstDay,
       indicatorsFor: (date: string) => date === day ? indicators : choices(date),
-      activation: activation(changes, configuration.settings).mode, conflict: conflicts.length > 0,
+      activation: recording.mode, prompt: choice, automaticDay, promptWarning, conflict: conflicts.length > 0,
       configuration: { ...configuration, zone: calendar?.zone ?? configuration.zone,
         calendar: calendar?.calendar ?? configuration.calendar, indicators: names },
       canChangeZone: !progress.applicant && (!progress.offered || !!progress.active),
@@ -313,6 +343,12 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
       check();
       if (!target) throw Error("History locked");
       await connection.device.changeIndicator(target, settings, { type: "activation", mode });
+      check();
+    },
+    async setPrompt(choice: PromptChoice) {
+      check();
+      if (!target) throw Error("History locked");
+      await connection.device.changeIndicator(target, settings, { type: "prompt", choice });
       check();
     },
     async changeZone(zone: string) {

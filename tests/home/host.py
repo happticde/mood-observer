@@ -95,7 +95,7 @@ def start_driver(network, html):
     sources.extend("tests/home/" + name + ".mjs" for name in
                    ("paired", "together", "android", "bridge", "service-checks", "publisher",
                     "phone-pairing", "home-sync", "indicators", "quick-capture", "day-correction",
-                    "daily-signal", "controls", "loopback"))
+                    "daily-signal", "daily-prompt", "controls", "loopback"))
     for path in sources:
         mounts.extend(["-v", f"{Path.cwd() / path}:/repo/{path}:ro"])
     return subprocess.Popen([

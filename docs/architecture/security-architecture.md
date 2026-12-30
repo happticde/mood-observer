@@ -531,6 +531,18 @@ single tap. Default to holding. Include only the current choice, rank
 and operation identifier in the encrypted settings at pairing. A new
 choice leaves earlier observations and favorites unchanged.
 
+The [daily prompt](../agents/dev-env.md#offer-the-daily-check-in) has a
+separate rank. It defaults to off. Save the selected enrollment identifier
+or an explicit off choice in the encrypted settings. A new preference
+after pairing applies from the phone's first eligible day if the account
+calendar has moved behind that boundary. Existing edits and their dates
+stay unchanged. The preference grants no rights.
+
+Keep the last three offered dates inside the local encrypted vault so
+a restart or a time zone change across midnight cannot repeat the offer.
+No offer goes into the upload queue. A failed marker write leaves manual
+access available. Only an explicit answer or skip can reveal the result.
+
 An [observation](../../client/offline.ts) stores its own name, color and
 mode. Older unconfigured breaks remain green events. Equal daily selections
 count once. One row shows each distinct name and color captured for that
