@@ -33,7 +33,7 @@ test("the two hosted jobs together run every original paired scenario exactly on
   assert.equal(step.env.PAIRED_SUITE, "${{ matrix.suite }}");
   assert.match(step.run, /exec sh tests\/home\/emulator\.sh "\$PAIRED_SUITE"/);
   const groups = await Promise.all(job.strategy.matrix.suite.map(name => inventory("emulator", name)));
-  assert.deepEqual(groups, [original.slice(0, 6), original.slice(6)]);
+  assert.deepEqual(groups, [original.slice(0, 7), original.slice(7)]);
   for (const mode of ["android", "emulator"]) assert.deepEqual(await inventory(mode, "all"), original);
 });
 

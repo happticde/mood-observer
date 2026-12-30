@@ -648,8 +648,8 @@ Require both results on the same commit.
 
 | Group | Paired checks in order |
 | --- | --- |
-| `capture` | Pairing, offline restart, instance replacement and recovery, both home sync network conditions, indicators, quick capture and undo, day correction, daily signal and manual check-in |
-| `check-ins` | Both independent answer orders, both daily prompt selections and both offline handover directions |
+| `capture` | Pairing, offline restart, instance replacement and recovery, both home sync network conditions, indicators, quick capture and undo, day correction, daily signal, manual check-in and independent answers with desktop syncing first |
+| `check-ins` | Independent answers with the phone syncing first, both daily prompt selections and both offline handover directions |
 
 Keep pairing and both home sync cases together. Pairing stops the page
 publisher and home sync restarts it. The second group starts with a fresh

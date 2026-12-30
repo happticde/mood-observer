@@ -125,11 +125,11 @@ export function observer({ origin, api, instance, signal }, name, evaluate) {
   };
 }
 
-// Pairing stops the publisher. The two delivery variants resume it. Keep
-// these together and start the independent check-ins with a fresh pair.
+// Pairing stops the publisher, so keep it with the deliveries that resume
+// it. Each independent answer order enrolls a fresh pair and can run alone.
 const suites = new Map([
-  ["capture", [rehearse, deliveries, indicators, quickCapture, dayCorrection, dailySignal]],
-  ["check-ins", [desktopFirst, phoneFirst, phonePrompt, desktopPrompt, phoneHandover, desktopHandover]],
+  ["capture", [rehearse, deliveries, indicators, quickCapture, dayCorrection, dailySignal, desktopFirst]],
+  ["check-ins", [phoneFirst, phonePrompt, desktopPrompt, phoneHandover, desktopHandover]],
 ]);
 
 export async function runSuite(mode, suite, signal, run) {
