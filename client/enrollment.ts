@@ -356,11 +356,11 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
             : action.type === "prompt" ? setPrompt(preferences(view.settings, seed?.settings).prompt,
               action.choice, progress, time.getTime(), view.settings)
             : star(items, action.key, action.favorite, time.getTime());
-          // A westward zone change can put today before the paired phone's
-          // fixed boundary. A new prompt preference applies to its first
-          // eligible day. Never redate an observation or an older edit.
+          // A westward zone change can put today before the phone's fixed
+          // boundary. Share new settings from its first eligible day.
+          // Observations and earlier versions keep their original dates.
           const first = progress.active?.firstDay;
-          const effective = change.type === "prompt" && first && first > day ? first : day;
+          const effective = first && first > day ? first : day;
           value = { day: effective, calendar: reference, observation: JSON.stringify({ kind: "setting", change }) };
         }
         const operation = await writer.stage(hpke, JSON.stringify(value), device.check, undefined, signal);

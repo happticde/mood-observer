@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { interrupt } from "../offline/interrupt.mjs";
 import { checkNetwork, checkPublisher, observe, pairByScan, rows, signIn, unlock } from "./home-sync.mjs";
-import { change, sync } from "./indicators.mjs";
+import { change, favorite, group, sync } from "./indicators.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
+import { choose, record } from "./quick-capture.mjs";
 
 const event = "Quiet pause", berlin = "Europe/Berlin", west = "America/New_York";
 const random = () => randomBytes(24).toString("hex");
@@ -186,6 +187,16 @@ async function correctedSignals(left, right, first, next) {
   console.log("Both daily signals passed after offline correction, delivery, reversal and replay.");
 }
 
+async function currentSettings(ui, color) {
+  assert.deepEqual(await group(ui, "events"), [
+    { name: "Overload", mode: "event", color: "red", star: "true", visible: true },
+    { name: event, mode: "event", color, star: "false", visible: true },
+  ]);
+  assert.equal(await ui.evaluate('document.querySelector("#activation").value'), "tap");
+  assert.ok(await ui.evaluate('document.querySelectorAll("#events .record-indicator:enabled").length === 2'),
+    "A sequential edit must not require conflict resolution");
+}
+
 export async function dayCorrection({ desktop, phone: visit, quit, invitation, committed, audit }) {
   const phone = (phase, check) => visit(phase, async tab => {
     if (audit) {
@@ -330,7 +341,8 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
   }), true);
   await quit();
 
-  await desktop(tab => phone("restart", async mobile => {
+  let earlier;
+  await desktop(tab => phone("capture", async mobile => {
     const left = screen(tab), right = screen(mobile);
     await reopen(right, applicant);
     await reopen(left, user);
@@ -349,8 +361,56 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     assert.ok(!(await list(right)).find(row => row.id === arrival.id).move, "Arrival exposes hidden history");
     assert.equal(await committed(user.account), baseline + 4);
     await correctedSignals(left, right, first, next);
+
+    // Both browsers are now in Berlin. Only the new settings should cross
+    // the phone's fixed boundary when New York is still on the previous day.
+    for (const ui of [left, right]) await clock(ui, first, 1);
+    await zone(left, west);
+    earlier = await added(left, async () => {
+      await left.evaluate(`document.querySelector('.indicator[data-name="${event}"] .record-indicator').click()`);
+      await left.expect("save-result", event + " saved locally.");
+    });
+    assert.equal(earlier.day, prior);
+    await change(left, event, "red", "event", event);
+    await favorite(left, "Overload");
+    await choose(left, "tap");
+    for (const ui of [left, right, left, right]) await sync(ui);
+    await right.expect("current-zone", west);
+    for (const ui of [left, right]) await currentSettings(ui, "red");
     await isolated(right);
   }), true);
   await quit();
+
+  await desktop(tab => phone("restart", async mobile => {
+    const left = screen(tab), right = screen(mobile);
+    for (const [ui, account] of [[left, user], [right, applicant]]) {
+      await clock(ui, first);
+      await reopen(ui, account);
+      await currentSettings(ui, "red");
+      await network(ui, false);
+      await observe(ui);
+      await signIn(ui, account);
+      await ui.wait("sync");
+    }
+    // A missing red version would make this later edit conflict with green.
+    await change(left, event, "yellow", "event", event);
+    for (const ui of [left, right, left, right]) await sync(ui);
+    for (const ui of [left, right]) {
+      await currentSettings(ui, "yellow");
+      assert.ok((await list(ui)).some(row => row.id === twin.id && row.visible && row.day === next),
+        "Current settings changed a previous green break");
+    }
+    assert.ok((await list(left)).some(row => row.id === earlier.id && row.day === prior && row.visible && !row.pending),
+      "Desktop lost the confirmed green break from the previous day");
+    assert.ok(!(await list(right)).some(row => row.id === earlier.id));
+    assert.ok(!(await rows(right, user.account)).records.some(row => row.key.at(-1) === earlier.id));
+    if (audit) await right.page("Emulation.setTouchEmulationEnabled", { enabled: true });
+    const saved = await record(right, applicant, true, undefined, event);
+    assert.equal(await right.evaluate(`document.querySelector('#entries li[data-operation="${saved.id}"]').dataset.color`),
+      "yellow");
+    await isolated(right);
+  }), true);
+  await quit();
+  console.log("Current settings passed across the first day, offline restart, sequential edit and one tap.");
   console.log("Day correction passed. Fixed grant, both directions, offline restarts, limited views and isolated retries.");
 }
