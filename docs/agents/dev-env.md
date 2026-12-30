@@ -433,6 +433,13 @@ different dates in both summer and winter.
    both browsers offline and lose each upload reply in turn. The returning
    boundary event shows the permitted day without its old timestamp. Check
    another account's encrypted draft and server count throughout.
+5. After the signal checks, change from Berlin to New York at 01:00 UTC
+   on the first permitted day. Record on desktop and change the event
+   color, favorite and recording preference. The phone must receive the
+   new settings without the earlier observation. Restart both browsers
+   offline. On an eligible day edit the color again on desktop and sync
+   twice. One tap on the phone must use the new color without a conflict.
+   The previous green break must still be green.
 
 The desktop simulation uses a 320-pixel phone in Honolulu and moves the
 second equal-time tap. Android uses its own screen and moves the first.

@@ -509,9 +509,13 @@ comparisons or filling gaps with invented observations.
 ### Personal indicators
 
 The [home client](../../client/home/first-browser.ts) sends indicator
-definitions, favorites and the recording preference through the existing
-encrypted edit queue. The account calendar assigns a day to each change
-as it does for observations.
+definitions, favorites and preferences for recording and daily prompts
+through the encrypted edit queue. Normally the account calendar assigns
+the current day to each new setting. If a time zone change moves that day before
+the paired phone's fixed boundary, [share the new setting](../../client/enrollment.ts)
+from the phone's first eligible day. Observations and earlier settings
+keep their original dates. The phone gains no additional history access.
+
 Pairing sends only the [current settings](../../client/indicators.ts)
 in the approved encrypted snapshot. Each definition carries a random
 indicator identifier. Its version is the operation that created it.
@@ -533,10 +537,8 @@ choice leaves earlier observations and favorites unchanged.
 
 The [daily prompt](../agents/dev-env.md#offer-the-daily-check-in) has a
 separate rank. It defaults to off. Save the selected enrollment identifier
-or an explicit off choice in the encrypted settings. A new preference
-after pairing applies from the phone's first eligible day if the account
-calendar has moved behind that boundary. Existing edits and their dates
-stay unchanged. The preference grants no rights.
+or an explicit off choice in the encrypted settings. The preference grants
+no rights.
 
 Keep the last three offered dates inside the local encrypted vault so
 a restart or a time zone change across midnight cannot repeat the offer.

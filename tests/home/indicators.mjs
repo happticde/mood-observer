@@ -76,7 +76,7 @@ async function duplicate(ui, account) {
   assert.ok(JSON.stringify(await rows(ui, account)) === before, "Duplicate name changed local settings");
 }
 
-async function favorite(ui, name) {
+export async function favorite(ui, name) {
   if (name === "Short break" && !await ui.evaluate(`!!document.querySelector('${tile(name)}')?.checkVisibility()`))
     await click(ui, "#daily .next-page");
   await click(ui, tile(name) + " .favorite-indicator");
@@ -116,7 +116,7 @@ export async function sync(ui) {
   await ui.expect("count", "0 pending");
 }
 
-async function group(ui, id) {
+export async function group(ui, id) {
   return ui.evaluate(`Array.from(document.querySelectorAll("#${id} .indicator"))
     .filter(item => item.checkVisibility())
     .map(item => {
