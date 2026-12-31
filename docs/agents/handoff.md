@@ -8,7 +8,8 @@ tracks the [18 work packages](../architecture/implementation-plan-v0.2.0.md#work
 the corrections [after pairing](https://github.com/happticde/mood-observer/issues/111),
 [before pairing](https://github.com/happticde/mood-observer/issues/113),
 [during delivery](https://github.com/happticde/mood-observer/issues/115) and
-[at check-in](https://github.com/happticde/mood-observer/issues/118), and
+[at check-in](https://github.com/happticde/mood-observer/issues/118),
+[desktop shutdown](https://github.com/happticde/mood-observer/issues/120) and
 [R2 manual release preparation](https://github.com/happticde/mood-observer/issues/84).
 
 **On resumption.** Check the working tree, [live project](https://github.com/orgs/happticde/projects/3),
@@ -32,7 +33,13 @@ The [fourth R1 candidate](https://github.com/happticde/mood-observer/issues/67#i
 lost the provisional label when a [deselection arrived first](dev-env.md#interrupted-indicator-delivery).
 The live result turns red after delivery. Both profiles must retain
 [provisional green at check-in](../product/product-decisions.md#comparing-independent-impressions).
-Track the desktop `Browser.close` timeout separately. Repeat R1 after
+The [main push](https://github.com/happticde/mood-observer/actions/runs/53002456174)
+verified that comparison together with both earlier interrupted saves.
+
+**Desktop shutdown · [#120](https://github.com/happticde/mood-observer/issues/120).**
+The [desktop probe](dev-env.md#desktop-shutdown) reproduces the timeout
+by closing the test tab. The original trigger in R1 remains unknown.
+Require both the browser reply and a confirmed process exit. Repeat R1 after
 the corrections are reviewed and merged, including the
 [enrollment matrix](dev-env.md#accepting-enrollment-results),
 newly authorized [physical Android](dev-env.md#desktop-and-android-together)

@@ -49,6 +49,7 @@ jobs:
         env:
           CHROME_BIN: google-chrome
         run: |
+          python3 -B tests/home/check_desktop.py
           sh tests/postgres/check-isolation.sh 18
           sh tests/postgres/check-isolation.sh 18 --home
       - name: Rehearse home update, interruption, rollback and restore

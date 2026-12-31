@@ -14,6 +14,9 @@ import { together } from "./together.mjs";
 // database's network namespace. Only the publisher and proxy are exposed.
 console.log = console.error;
 const host = bridge();
+// Keep a scenario failure if the final bridge handshake also fails.
+await using cleanup = new AsyncDisposableStack();
+cleanup.defer(() => host.close());
 const service = "http://127.0.0.1:8080";
 const site = createServer();
 const controller = new AbortController();
@@ -77,5 +80,4 @@ try {
   await host.call("complete", completed);
 } finally {
   if (site.listening) closeSite();
-  await host.close();
 }

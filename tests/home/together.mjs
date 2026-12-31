@@ -145,33 +145,80 @@ export async function runSuite(mode, suite, signal, run) {
   return completed;
 }
 
-export async function together(fixture, mode, host, suite) {
-  async function desktop(run, offline = false) {
-    await host.call("desktop-launch");
-    await host.tunnel("desktop", async debug => {
-      const response = await fetch(debug + "/json/new?about:blank", {
-        method: "PUT", signal: AbortSignal.timeout(15000),
-      });
-      assert.ok(response.ok, "Cannot open the desktop test tab");
-      const { id } = await response.json();
-      await withPageSocket(debug, id, async socket => {
-        const { evaluate, page } = pageClient(socket);
-        try {
-          const url = fixture.origin + "/";
-          if (offline) await navigateHome(page, url, "restart", true);
-          else {
-            const navigation = await page("Page.navigate", { url });
-            assert.ok(!navigation.errorText, "Desktop navigation failed");
-          }
-          await waitForPage(evaluate, url);
-          await run({ evaluate, page });
-        } finally {
-          await page("Browser.close");
-        }
-      });
+// A page can disappear while the rest of the paired check is running.
+// Send just one command on the browser endpoint of this launch.
+async function closeBrowser(debug, path) {
+  if (!/^\/devtools\/browser\/[a-f0-9-]+$/.test(path)) throw Error("Browser.close: invalid browser path");
+  const socket = new WebSocket(debug.replace("http:", "ws:") + path);
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const fail = reason => reject(Error("Browser.close: " + reason));
+  const timer = setTimeout(() => fail("timeout"), 15000);
+  try {
+    socket.addEventListener("error", () => fail("connection failed"));
+    socket.addEventListener("close", () => fail("connection closed before reply"));
+    socket.addEventListener("open", () => {
+      try {
+        socket.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+      } catch {
+        fail("send failed");
+      }
+    }, { once: true });
+    socket.addEventListener("message", ({ data }) => {
+      try {
+        const reply = JSON.parse(data);
+        if (reply.method && !("id" in reply)) return;
+        if (reply.id !== 1 || "error" in reply || !reply.result ||
+            typeof reply.result !== "object" || Array.isArray(reply.result)) return fail("invalid reply");
+        resolve();
+      } catch {
+        fail("invalid reply");
+      }
     });
-    await host.call("desktop-exit");
+    await promise;
+  } finally {
+    clearTimeout(timer);
+    socket.close();
   }
+}
+
+export async function visitDesktop(fixture, host, run, offline = false) {
+  const path = await host.call("desktop-launch");
+  const failures = [];
+  const record = error => failures.push(error);
+  await host.tunnel("desktop", async debug => {
+    const response = await fetch(debug + "/json/new?about:blank", {
+      method: "PUT", signal: AbortSignal.timeout(15000),
+    });
+    assert.ok(response.ok, "Cannot open the desktop test tab");
+    const { id } = await response.json();
+    await withPageSocket(debug, id, async socket => {
+      const { evaluate, page } = pageClient(socket);
+      const url = fixture.origin + "/";
+      if (offline) await navigateHome(page, url, "restart", true);
+      else {
+        const navigation = await page("Page.navigate", { url });
+        assert.ok(!navigation.errorText, "Desktop navigation failed");
+      }
+      await waitForPage(evaluate, url);
+      await run({ evaluate, page });
+    });
+  }).catch(record);
+
+  // Still verify the process if setup, the scenario or the close command
+  // failed. A clean exit cannot stand in for a missing reply, or vice versa.
+  await host.tunnel("desktop", debug => closeBrowser(debug, path)).catch(record);
+  try {
+    await host.call("desktop-exit");
+    if (failures.length) console.error("Desktop Chrome exited cleanly after a failed visit or close.");
+  } catch (error) {
+    record(error);
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length) throw new AggregateError(failures, "Multiple desktop failures");
+}
+
+export async function together(fixture, mode, host, suite) {
+  const desktop = (run, offline) => visitDesktop(fixture, host, run, offline);
   let completed;
   await withPhone(fixture, host, async (visit, quit) => {
     const label = mode === "emulator" ? "Android emulator" : "Physical Android";
