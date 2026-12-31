@@ -659,6 +659,32 @@ Only a matching operation and enrollment clear the notice. The relay's
 upload reply alone cannot confirm receipt. Use the same build on both
 browsers. Older builds do not understand these new setting records.
 
+### Desktop shutdown
+
+Run these checks without a phone. Use Python 3.9+, Node.js 24.24.0 and
+desktop Chrome. Set `CHROME_BIN` outside the standard macOS location.
+
+```sh
+node --test tests/home/desktop.test.mjs
+python3 -B -m unittest discover -s tests/home -p 'test_host.py'
+python3 -B tests/home/check_desktop.py
+```
+
+The [desktop probe](../../tests/home/check-desktop.mjs) uses the paired
+driver's bridge with a local Node process, a loopback page and a temporary
+profile. Close the test tab before ending the first visit. The driver
+must close Chrome through the browser connection for that launch,
+confirm exit, reopen the same profile and read the synthetic marker.
+Expect two clean exits and profile removal. The fast suite includes the
+first two commands. The home fixture step runs the Chrome probe.
+
+The [driver tests](../../tests/home/desktop.test.mjs) simulate a lost
+reply, disconnection and concurrent failures. The [host tests](../../tests/home/test_host.py)
+simulate an exit timeout, a nonzero status and forced termination.
+Keep the first failure alongside any shutdown errors. A missing
+`Browser.close` reply fails the visit even if Chrome exits successfully.
+Termination during cleanup cannot count as a clean restart.
+
 ### Desktop and Android together
 
 Run from the repository root with Docker running, Python 3.9 or later

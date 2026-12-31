@@ -93,10 +93,10 @@ export async function withPhone({ origin, signal }, host, run) {
         }
       });
     }
-    try {
-      await run(visit, quit);
-    } finally {
-      // Includes interruption between process exit and the cold visit.
+    // Keep a desktop shutdown failure even if reconnecting for cleanup
+    // between visits also fails.
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(async () => {
       if (ownsData) {
         await openChrome(host, debug);
         await visitTab(root, async socket => {
@@ -108,6 +108,7 @@ export async function withPhone({ origin, signal }, host, run) {
           }
         });
       }
-    }
+    });
+    await run(visit, quit);
   });
 }

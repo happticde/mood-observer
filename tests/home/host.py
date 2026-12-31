@@ -1,5 +1,5 @@
 """Own the paired test's host resources. Node runs only in Docker."""
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
 import os
 from pathlib import Path
 import re
@@ -53,6 +53,7 @@ class Desktop:
     def launch(self):
         if self.child is not None:
             raise RuntimeError("Desktop Chrome still running")
+        self.port = None
         active = self.profile / "DevToolsActivePort"
         active.unlink(missing_ok=True)
         chrome = os.environ.get("CHROME_BIN") or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -66,15 +67,23 @@ class Desktop:
                 break
             if active.exists():
                 lines = active.read_text().splitlines()
-                if len(lines) >= 2:
+                # Only the path crosses the bridge. The host owns the loopback port.
+                if (len(lines) == 2 and re.fullmatch(r"[1-9][0-9]{0,4}", lines[0]) and int(lines[0]) <= 65535
+                        and re.fullmatch(r"/devtools/browser/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", lines[1])):
                     self.port = int(lines[0])
-                    return
+                    return lines[1]
             time.sleep(0.1)
         raise RuntimeError("Desktop Chrome did not start")
 
     def exited(self):
-        if self.child is None or self.child.wait(timeout=10) != 0:
-            raise RuntimeError("Desktop Chrome did not shut down cleanly")
+        if self.child is None:
+            raise RuntimeError("No desktop Chrome process to verify")
+        try:
+            status = self.child.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Desktop Chrome exit timed out") from None
+        if status != 0:
+            raise RuntimeError(f"Desktop Chrome exited with status {status}")
         self.child = None
 
     def cleanup(self):
@@ -82,6 +91,7 @@ class Desktop:
             self.child.terminate()
             try:
                 self.child.wait(timeout=10)
+                print("Desktop Chrome terminated during cleanup.", file=sys.stderr)
             except subprocess.TimeoutExpired:
                 self.child.kill()
                 self.child.wait()
@@ -102,6 +112,24 @@ def start_driver(network, html):
         "docker", "run", "--rm", "--init", "-i", "--pull=never", "--read-only",
         network, *mounts, "-w", "/repo", "node:24-alpine", "node", "tests/home/paired.mjs",
     ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+
+
+@contextmanager
+def fixture_resources():
+    with ExitStack() as cleanup:
+        try:
+            yield cleanup
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            # Run every callback and report cleanup separately from the original failure.
+            try:
+                cleanup.close()
+            except RuntimeError as error:
+                print(f"Fixture cleanup failed: {error}", file=sys.stderr)
+            except (OSError, subprocess.SubprocessError):
+                print("Fixture cleanup failed.", file=sys.stderr)
+            else:
+                print("Desktop profile and home service removed after failure.", file=sys.stderr)
+            raise
 
 
 def run(database, builder, sdk, mode, binding, suite="all"):
@@ -133,7 +161,7 @@ def run(database, builder, sdk, mode, binding, suite="all"):
     for event in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(event, interrupt)
     ids = {name: identity(name) for name in ("first", "second")}
-    with ExitStack() as cleanup:
+    with fixture_resources() as cleanup:
         work = Path(cleanup.enter_context(TemporaryDirectory(prefix="mood-home-")))
         html = work / "index.html"
         with html.open("wb") as target:
@@ -161,9 +189,14 @@ def run(database, builder, sdk, mode, binding, suite="all"):
             elif name == "stop" and service:
                 stop()
             elif name == "desktop-launch":
-                desktop.launch()
+                return desktop.launch()
             elif name == "desktop-exit":
-                desktop.exited()
+                try:
+                    desktop.exited()
+                except RuntimeError as error:
+                    # The bridge sends only a generic failure to the driver.
+                    print(error, file=sys.stderr)
+                    raise
             elif name == "android-launch":
                 device.launch()
             elif name == "android-open":
@@ -179,16 +212,8 @@ def run(database, builder, sdk, mode, binding, suite="all"):
         if interrupted:
             raise RuntimeError("Two-device check interrupted during device setup")
         driver = start_driver(network, html)
-        try:
-            if interrupted:
-                driver.terminate()
-                raise RuntimeError("Two-device check interrupted during driver startup")
-            bridge.serve(driver, action, lambda name: desktop.port if name == "desktop" else device.port)
-        except RuntimeError:
-            if opened:
-                print("Driver lost. Verify Android test tab and site data cleanup.", file=sys.stderr)
-            raise
-        finally:
+
+        def close_driver():
             driver.stdin.close()
             driver.stdout.close()
             try:
@@ -197,7 +222,20 @@ def run(database, builder, sdk, mode, binding, suite="all"):
                 driver.terminate()
                 driver.wait(timeout=15)
                 raise RuntimeError("Browser container did not exit cleanly") from None
-        if interrupted or driver.returncode or not complete:
+
+        try:
+            if interrupted:
+                driver.terminate()
+                raise RuntimeError("Two-device check interrupted during driver startup")
+            bridge.serve(driver, action, lambda name: desktop.port if name == "desktop" else device.port)
+        except BaseException:
+            # Preserve a bridge failure even if the driver also stalls during shutdown.
+            cleanup.callback(close_driver)
+            if opened:
+                print("Driver lost. Verify Android test tab and site data cleanup.", file=sys.stderr)
+            raise
+        close_driver()
+        if interrupted or driver.returncode or not complete or desktop.child is not None:
             raise RuntimeError("Two-device check interrupted or incomplete")
     print("Desktop profile, Android test mappings and home service removed.")
 
