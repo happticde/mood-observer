@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { until, controls, storage } from "./controls.mjs";
 import { homeSync } from "./home-sync.mjs";
 import { indicators } from "./indicators.mjs";
+import { interruptedHistory, interruptedUpload } from "./interrupted-indicators.mjs";
 import { quickCapture } from "./quick-capture.mjs";
 import { dayCorrection } from "./day-correction.mjs";
 import { dailySignal, desktopFirst, phoneFirst } from "./daily-signal.mjs";
@@ -381,8 +382,8 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         },
       }, offline);
     }
-    for (const scenario of [indicators, quickCapture, dayCorrection, dailySignal, desktopFirst, phoneFirst,
-      phonePrompt, desktopPrompt, phoneHandover, desktopHandover]) {
+    for (const scenario of [indicators, interruptedHistory, interruptedUpload, quickCapture, dayCorrection,
+      dailySignal, desktopFirst, phoneFirst, phonePrompt, desktopPrompt, phoneHandover, desktopHandover]) {
       await restore();
       await scenario({
         desktop: (run, offline = false) => client(profile, offline, run),

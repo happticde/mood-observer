@@ -528,6 +528,25 @@ The list contains no earlier identifiers or definition contents. The
 [configuration size limit](../../client/delivery.ts) still applies.
 Existing snapshots remain readable and keep their original contents.
 
+When a definition arrives before its predecessor, keep it and its
+descendants in encrypted storage. [Continue recording](../agents/dev-env.md#interrupted-indicator-delivery)
+with the last connected definition and mark the result provisional.
+Recompute the choices when the missing edit arrives. Versions established
+by the approved snapshot need no earlier history. A new approval must
+wait for missing definitions so it cannot mark a delayed edit as superseded.
+
+An eligible edit imported after pairing can share a parent with a
+replayed approved definition. Use that reference to recognize the two
+alternatives even if the earlier definition is outside the grant.
+An explicit resolution can settle the imported branch without that
+earlier definition when all visible branches, including the approved
+one, lead to the same version. Count only replacements whose named
+versions are known. No additional history is requested.
+
+Keep verified definitions from a completed recovery available even when
+the archive withholds a limited author's earlier setting. Live delivery
+cannot supply that generation. The archive remains provisional in that case.
+
 Keep concurrent definitions for explicit resolution. Coalesce identical
 definitions. If separate indicators have the same name, require a rename
 before recording. Order favorites independently of those definitions.

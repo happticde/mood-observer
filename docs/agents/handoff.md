@@ -5,8 +5,9 @@ break from offline capture to sync at home and an explained daily signal.
 The [milestone](https://github.com/happticde/mood-observer/milestone/2)
 tracks the [18 work packages](../architecture/implementation-plan-v0.2.0.md#work-packages),
 [R1 acceptance](https://github.com/happticde/mood-observer/issues/67),
-the corrections [after pairing](https://github.com/happticde/mood-observer/issues/111)
-and [before pairing](https://github.com/happticde/mood-observer/issues/113), and
+the corrections [after pairing](https://github.com/happticde/mood-observer/issues/111),
+[before pairing](https://github.com/happticde/mood-observer/issues/113) and
+[during delivery](https://github.com/happticde/mood-observer/issues/115), and
 [R2 manual release preparation](https://github.com/happticde/mood-observer/issues/84).
 
 **On resumption.** Check the working tree, [live project](https://github.com/orgs/happticde/projects/3),
@@ -15,16 +16,20 @@ linked pull requests and [GitHub Actions](https://github.com/happticde/mood-obse
 the [fast checks](dev-env.md#fast-checks-for-continuous-integration) in
 [PR #88](https://github.com/happticde/mood-observer/pull/88).
 
-**Edits before pairing · [#113](https://github.com/happticde/mood-observer/issues/113#issuecomment-8239377406).**
-The [first R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8237659573)
-failed after a westward time zone change. [#111](https://github.com/happticde/mood-observer/issues/111#issuecomment-8237700720)
-fixed changes made after pairing. R1 found a separate failure on
-[477d301](https://github.com/happticde/mood-observer/commit/477d301106b969ab163663920820b80f32ab82ab)
-when the edits preceded pairing. Verify [both cases](dev-env.md#correct-an-assigned-day)
-on the corrective merge before repeating R1. Reuse the new push results.
-Keep [physical Android](dev-env.md#desktop-and-android-together) and the
-owner's usability verdict separate. The owner deferred manual closed-app
-timing beyond v0.2.0.
+**Interrupted edits · [#115](https://github.com/happticde/mood-observer/issues/115).**
+The [third R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8240622739)
+blocked recording when one writer's last edit arrived before its predecessor.
+The [first rejection](https://github.com/happticde/mood-observer/issues/67#issuecomment-8237659573)
+concerned a zone change after pairing and the
+[second](https://github.com/happticde/mood-observer/issues/67#issuecomment-8239615452)
+concerned edits before pairing. [Both calendar cases](dev-env.md#correct-an-assigned-day)
+passed together on the [#113 merge](https://github.com/happticde/mood-observer/issues/113#issuecomment-8239377406).
+Verify them with [both interrupted saves](dev-env.md#interrupted-indicator-delivery)
+on the reviewed #115 merge. Reuse its passing push steps. Repeat R1 on
+that commit, including the [enrollment matrix](dev-env.md#accepting-enrollment-results),
+separately authorized [physical Android](dev-env.md#desktop-and-android-together)
+and the owner's uncoached verdict. R2 stays on hold. Manual closed-app
+timing remains deferred beyond v0.2.0.
 
 **Parallel device checks · [A5 #109](https://github.com/happticde/mood-observer/issues/109#issuecomment-8236291816).**
 Before R1, verify the [two emulator groups](dev-env.md#desktop-and-android-together)

@@ -222,7 +222,7 @@ function recoveredBreaks(records: RecoveredEdit[], live: Set<string>) {
     if (action.kind === "setting" || action.kind === "deselect" || action.kind === "skip" || action.answer) {
       // The surviving archive cannot establish a limited author's grant day.
       if (edit.limited) provisional = true;
-      else if (action.kind === "setting") settings.push(action);
+      else if (action.kind === "setting") settings.push({ ...action, recovered: true });
       else if (action.kind === "skip") skipped.push(action.day);
       else if (action.answer) answers.push(comparison(action));
       else deselections.push(action);

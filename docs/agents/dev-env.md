@@ -362,6 +362,29 @@ Desktop Chrome also drives a pointer hold and swipe. The two-device
 driver activates the controls through their click handlers. The Android
 emulator cannot establish physical touch behavior or the C2 speed target.
 
+### Interrupted indicator delivery
+
+Run `node tests/devices/check_indicators.mjs` and
+`sh tests/postgres/check-isolation.sh 18 --home`. The
+[desktop scenarios](../../tests/home/interrupted-indicators.mjs) use two
+disposable Chrome profiles, including a simulated touch phone. Only the
+sender's test tab changes the order of its database reads to place the
+intermediate edit last. Stored bytes and operation identifiers stay intact.
+
+1. Pair with a green event and one-tap recording. On desktop alone change
+   green to yellow and then red. Stop delivery after the summary and the
+   first 16 edits. In a separate account make the same changes offline on
+   the phone and lose the first committed upload reply.
+2. Verify red arrived without yellow. Sync the reader twice and restart
+   offline. Expect a history warning, an enabled green event and no
+   **Resolve**. Record once and reopen offline to see that pending break.
+3. Resume delivery twice. Both devices must show red, the same saved
+   operations and all green breaks exactly once. Check the original grant,
+   server count and another account's encrypted draft with zero uploads.
+   The [model](../../tests/devices/check_indicators.mjs) also covers
+   longer gaps, replay across the first day, recovery with withheld
+   settings and explicit resolution of an imported competing edit.
+
 ### Quick capture and undo
 
 Run `node tests/devices/check_quick_capture.mjs` in the fast suite.
