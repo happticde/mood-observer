@@ -103,6 +103,8 @@ export function setPrompt(current: DailyPrompt, choice: PromptChoice,
 // predecessor is still eligible. Any subset of the eligible edits may
 // arrive first. Only their IDs can be needed to suppress stale versions.
 export function snapshot(settings: History["settings"], firstDay: string): string[] {
+  // A deferred successor must never be signed off as a superseded version.
+  if (hasIndicatorGap(settings)) throw Error("Finish indicator delivery before pairing");
   const eligible = new Map<string, Set<string>>();
   for (const { day, operation, change } of settings) {
     if (day < firstDay || change?.type !== "define") continue;
@@ -138,8 +140,68 @@ function openSnapshot(text: string): Snapshot {
   } catch { throw Error("Invalid indicator settings"); }
 }
 
-// Definitions only replace the versions the editor actually saw. A phone
-// can receive a new version without any right to read its predecessors.
+// With A and C but no B, C is neither a proven successor nor a competing
+// edit of A. Defer C and its descendants in the view only. Pairing already
+// established the current and superseded versions, even if a replay of
+// one of them refers to history outside the grant.
+function definitionHistory(settings: History["settings"], seed: string[]) {
+  const snapshots = seed.length === 1 && seed[0] === preset.name ? [] : seed.map(openSnapshot);
+  const approved = new Map<string, string>();
+  for (const { indicator, versions, superseded = [] } of snapshots) {
+    for (const version of [...versions, ...superseded]) approved.set(version, indicator.id);
+  }
+  const referenced = new Map<string, string>(), definitions = new Map<string, Definition>();
+  const established = new Set(approved.keys());
+  for (const { operation, change, recovered } of settings) {
+    if (change?.type !== "define") continue;
+    const { id } = change.indicator;
+    definitions.set(operation, change);
+    // A completed archive can permanently exclude a limited author's setting.
+    // A replay of an approved edit can also identify the common parent of
+    // two eligible siblings without disclosing that parent's definition.
+    if (recovered || approved.get(operation) === id) {
+      established.add(operation);
+      for (const parent of change.versions) referenced.set(parent, id);
+    }
+  }
+  const children = new Map<string, string[]>(), waiting = new Set<string>();
+  const owner = (version: string) => definitions.get(version)?.indicator.id ??
+    approved.get(version) ?? referenced.get(version);
+  for (const [operation, { indicator, versions }] of definitions) {
+    if (established.has(operation)) continue;
+    if (versions.some(parent => owner(parent) !== indicator.id)) {
+      waiting.add(operation);
+      continue;
+    }
+    for (const parent of versions) {
+      const next = children.get(parent) ?? [];
+      next.push(operation);
+      children.set(parent, next);
+    }
+  }
+  // An imported branch can start before the grant. If every visible
+  // branch, including the approved one, leads to a single resolution,
+  // its hidden predecessor is no longer needed. Count only links with
+  // all named parents present. An unlinked A and C still have two tips.
+  if (waiting.size && snapshots.length) {
+    const tips = new Map(snapshots.map(({ indicator, versions }) =>
+      [indicator.id, versions.filter(id => !children.has(id)).length]));
+    for (const [operation, { indicator }] of definitions) {
+      if (!approved.has(operation) && !children.has(operation) && tips.has(indicator.id))
+        tips.set(indicator.id, tips.get(indicator.id)! + 1);
+    }
+    for (const operation of waiting)
+      if (tips.get(definitions.get(operation)!.indicator.id) === 1) waiting.delete(operation);
+  }
+  // Set iteration visits each deferred descendant once, in any delivery order.
+  for (const parent of waiting) for (const child of children.get(parent) ?? []) waiting.add(child);
+  return { snapshots, waiting };
+}
+
+export function hasIndicatorGap(settings: History["settings"], seed: string[] = []) {
+  return settings.some(row => row.change?.type === "define") && definitionHistory(settings, seed).waiting.size > 0;
+}
+
 export function catalog(settings: History["settings"], seed: string[] = [],
     active: History["active"] = [], day?: string): Choice[] {
   const definitions = new Map<string, Map<string, Definition>>();
@@ -159,15 +221,13 @@ export function catalog(settings: History["settings"], seed: string[] = [],
     versions.set(operation, change);
     definitions.set(id, versions);
   }
-  if (!(seed.length === 1 && seed[0] === preset.name)) {
-    for (const encoded of seed) {
-      const { indicator, versions, order, mark, superseded: prior } = openSnapshot(encoded);
-      if (prior) superseded.set(indicator.id, prior);
-      for (const version of versions) apply(version, { type: "define", indicator, versions: [], order });
-      if (mark) apply(mark.operation, { type: "favorite", key: indicator.id, ...mark });
-    }
+  const { snapshots, waiting } = definitionHistory(settings, seed);
+  for (const { indicator, versions, order, mark, superseded: prior } of snapshots) {
+    if (prior) superseded.set(indicator.id, prior);
+    for (const version of versions) apply(version, { type: "define", indicator, versions: [], order });
+    if (mark) apply(mark.operation, { type: "favorite", key: indicator.id, ...mark });
   }
-  for (const { operation, change } of settings) if (change) apply(operation, change);
+  for (const { operation, change } of settings) if (change && !waiting.has(operation)) apply(operation, change);
   const selected = new Map(active.filter(entry => entry.day === day && entry.indicator?.mode === "daily")
     .map(entry => [entry.indicator!.id, entry]));
   const items: Choice[] = [], names = new Map<string, Choice>();

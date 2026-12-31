@@ -11,7 +11,8 @@ const row = (key, action) => ({ operation: key.repeat(32), intent: JSON.stringif
 const one = row("a", captureBreak(time, calendar, original));
 const two = row("b", captureBreak(time, calendar, original));
 assert.deepEqual(readEdit(one).indicator, original, "Capture retains its own meaning");
-const { indicators: { catalog, define, star, snapshot, recordChoice } } = await import("./revision-client.mjs");
+const { indicators: { catalog, define, hasIndicatorGap, star, snapshot, recordChoice }, transfer } =
+  await import("./revision-client.mjs");
 const config = (key, change, day = clock.day) =>
   row(key, { ...clock, day, observation: JSON.stringify({ kind: "setting", change }) });
 const approval = records => {
@@ -88,6 +89,84 @@ for (const superseded of ["not a list", ["invalid"], [red.operation], [green.ope
   const [approved] = approval([green, red]);
   assert.throws(() => state([], [JSON.stringify({ ...JSON.parse(approved), superseded })]), /Invalid indicator settings/);
 }
+
+// A is current at pairing. Its history may be absent, or cross the first
+// day in either direction. Only B links the later edits C and D back to A.
+const earlier = config("9", define([], revised, [], 1), previousDay);
+const replace = (key, choices, value, day) =>
+  config(key, define(choices, value, choices[0].versions, 1), day);
+for (const history of [[green], [add], [earlier, replace("1", state([earlier]), original)],
+  [green, sameDay, replace("9", state([green, sameDay]), original, previousDay)]]) {
+  const approved = approval(history), a = state(history);
+  const b = replace("f", a, yellow);
+  const c = replace("0", state([...history, b]), { ...original, color: "red" });
+  const d = replace("3", state([...history, b, c]), revised);
+  const visible = visibleEdits(history, clock.day);
+  const local = [], progress = transfer.resume("limited");
+  progress.missing = [b.operation, c.operation, d.operation];
+  for (const batch of [[c], [d, ...visible], [c, ...visible, d]]) {
+    local.push(...transfer.reconcile(local, [], progress, batch, clock.day, false));
+    assert.ok(hasIndicatorGap(local.map(readEdit), approved));
+    const choices = state(local, approved);
+    const saved = recordChoice(choices, choices[0], time, calendar);
+    assert.deepEqual(readEdit(row("b", saved.value)).indicator, original);
+    assert.deepEqual(choices, a, "An incomplete branch must not replace the approved event");
+    assert.deepEqual(state([...history, ...local]), a, "Direct copies must keep the same event usable");
+  }
+  assert.deepEqual(progress.missing, [b.operation]);
+  assert.deepEqual(state([b, ...visible], approved), state([...history, b]), "B first applies immediately");
+  const separate = replace("4", state(local, approved), yellow);
+  const sibling = replace("5", a, { ...original, color: "red" });
+  const conflict = state([...local, separate, sibling], approved);
+  assert.equal(conflict[0].alternatives.length, 2, "A gap must not hide independent edits of A");
+  assert.throws(() => recordChoice(conflict, conflict[0], time, calendar), /Indicator changed/);
+  assert.throws(() => approval([...history, c, d]), "Do not approve an incomplete branch as superseded");
+
+  local.push(...transfer.reconcile(local, [], progress, [b, c, d], clock.day, false));
+  assert.deepEqual(progress.missing, []);
+  assert.ok(!hasIndicatorGap(local.map(readEdit), approved), "Do not wait for history outside the grant");
+  const complete = state(local, approved);
+  assert.deepEqual(complete, state([...history, b, c, d]));
+  assert.deepEqual(complete[0].versions, [d.operation]);
+  assert.throws(() => recordChoice(complete, a[0], time, calendar), /Indicator changed/);
+  const competing = state([...local, separate], approved);
+  assert.deepEqual(competing[0].versions, [d.operation, separate.operation]);
+  assert.throws(() => recordChoice(competing, competing[0], time, calendar), /Indicator changed/);
+  const chosen = replace("6", competing, original);
+  assert.deepEqual(state([chosen, ...local], approved), complete, "A partial resolution must wait for both edits");
+  assert.deepEqual(state([chosen, separate, ...local], approved)[0].versions, [chosen.operation]);
+  const identical = state([b, separate, ...visible], approved);
+  assert.deepEqual(identical[0].alternatives, []);
+  assert.deepEqual(identical[0].versions, [separate.operation, b.operation]);
+  // The resolution and both tips have arrived, but C still separates
+  // D from B. The other branch cannot prove that missing link.
+  const interrupted = [b, separate, d, chosen];
+  assert.deepEqual(state([...history, ...interrupted]), identical);
+  assert.deepEqual(state([...visible, ...interrupted], approved), identical);
+  assert.ok(hasIndicatorGap([...history, ...interrupted].map(readEdit)));
+  assert.ok(hasIndicatorGap(interrupted.map(readEdit), approved));
+}
+console.log("Interrupted indicator delivery passed. Verified capture, replay, delayed predecessors and real conflicts.");
+
+// A completed recovery withholds a limited author's setting permanently.
+// The full author's replacement must remain usable without disclosing it.
+const archive = { provisional: false, records: [
+  { ...add, generation: "old", limited: true }, { ...update, generation: "old", limited: false },
+] };
+const restored = activeBreaks({ records: [], pending: 0 }, archive);
+assert.ok(restored.provisional);
+assert.deepEqual(restored.settings.map(row => row.operation), [update.operation]);
+assert.deepEqual(catalog(restored.settings), state([add, update]));
+const restoredSeed = snapshot(restored.settings, clock.day);
+assert.ok(!restoredSeed[0].includes(add.operation) && !restoredSeed[0].includes(original.name));
+assert.deepEqual(state([], restoredSeed), state([add, update]));
+const live = replace("6", catalog(restored.settings), yellow);
+const delayed = replace("7", state([stretch]), { ...other, color: "red" });
+const mixed = activeBreaks({ records: [live, delayed], pending: 0 }, archive);
+assert.ok(hasIndicatorGap(mixed.settings));
+assert.deepEqual(catalog(mixed.settings), state([add, update, live]));
+console.log("Restored indicators passed. Withheld settings stay private and live gaps remain provisional.");
+
 const moved = row("6", moveBreak({ records: [two] }, two.operation, "2031-06-09"));
 assert.deepEqual(mergeEdits([], [moved, two]).active[0].indicator, original);
 assert.throws(() => mergeEdits([], [update, row("7", { ...clock,
@@ -107,6 +186,31 @@ assert.throws(() => approval([add, update, concurrent]));
 const resolve = config("8", define(conflict, original, conflict[0].versions, 9));
 assert.deepEqual(state([resolve, add, update, concurrent])[0].alternatives, []);
 assert.equal(state([resolve, add, update, concurrent])[0].color, original.color);
+
+// A returning phone can import a same-day edit of a predecessor that
+// predates its new grant. The approved edit identifies their shared parent.
+const fresh = approval([add, update]);
+assert.ok(!fresh[0].includes(add.operation));
+for (const edits of [[update, concurrent], [concurrent, update]]) {
+  const imported = state(edits, fresh);
+  assert.deepEqual(imported, conflict);
+  assert.throws(() => recordChoice(imported, imported[0], time, calendar), /Indicator changed/);
+  assert.deepEqual(state([resolve, ...edits], fresh), state([resolve, add, update, concurrent]));
+}
+// Even if the approved edit itself is outside the grant, an explicit
+// resolution of both known branches must converge on the limited device.
+const priorUpdate = config("d", readEdit(update).change, previousDay);
+const limitedSeed = approval([add, priorUpdate]);
+assert.deepEqual(state([concurrent, resolve], limitedSeed), state([resolve, add, priorUpdate, concurrent]));
+assert.ok(!hasIndicatorGap([resolve, concurrent].map(readEdit), limitedSeed));
+const afterPairing = replace("6", state([add, priorUpdate]), yellow);
+const branches = [add, priorUpdate, afterPairing, concurrent];
+const decision = replace("5", state(branches), original);
+for (const edits of [[afterPairing, concurrent, decision], [decision, concurrent, afterPairing]]) {
+  assert.deepEqual(state(edits, limitedSeed), state([...branches, decision]));
+  assert.ok(!hasIndicatorGap(edits.map(readEdit), limitedSeed));
+}
+
 const duplicateName = config("9", define([], { ...other, name: "short break" }, [], 4));
 assert.ok(state([add, duplicateName]).every(item => item.duplicate));
 assert.throws(() => approval([add, duplicateName]));

@@ -2,7 +2,8 @@ import type { Coverage, Evidence } from "./conflicts.js";
 import { serialize } from "./conflicts.js";
 import { activeBreaks, assignedDay, captureAnswer, captureBreak, correctBreak, dayCorrection, moveBreak, undoBreak } from "./offline.js";
 import { dailySignal } from "./daily-signal.js";
-import { activation, catalog, define, preferences, preset, recordChoice, setActivation, setPrompt, star } from "./indicators.js";
+import { activation, catalog, define, hasIndicatorGap, preferences, preset, recordChoice,
+  setActivation, setPrompt, star } from "./indicators.js";
 import type { Choice, Indicator, PromptChoice, RecordingMode } from "./indicators.js";
 import { createIdentity } from "./identity.js";
 import { recoveryAuthorization } from "./revision.js";
@@ -72,11 +73,15 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     return { ...active, check: () => current(start, accountId) };
   }
 
-  async function breakList({ restoredEdits, check, transfer }: ReturnType<typeof authorized>, state: LocalRecords) {
+  async function breakList({ restoredEdits, check, transfer, controller }: ReturnType<typeof authorized>, state: LocalRecords) {
     const archive = await restoredEdits();
     check();
     const view = activeBreaks(state, archive), status = transfer.status();
-    return { ...view, gaps: status.gaps, provisional: view.provisional || status.provisional };
+    // Direct copies can reveal a missing definition without a history summary.
+    const progress = controller.progress();
+    const seed = progress.applicant ? progress.active?.configuration.indicators : undefined;
+    return { ...view, gaps: status.gaps,
+      provisional: view.provisional || status.provisional || hasIndicatorGap(view.settings, seed) };
   }
 
   type Capture = ReturnType<typeof captureBreak>;

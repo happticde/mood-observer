@@ -26,7 +26,7 @@ async function zone(ui, name) {
   await ui.expect("save-result", "Time zone saved locally.");
 }
 
-async function list(ui) {
+export async function list(ui) {
   return ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => {
     const time = row.querySelector("time");
     return { id: row.dataset.operation, at: time.dateTime, day: time.innerText.slice(0, 10),
@@ -38,7 +38,7 @@ async function list(ui) {
   })`);
 }
 
-async function expectList(ui, expected, pending = []) {
+export async function expectList(ui, expected, pending = []) {
   const actual = await list(ui);
   assert.ok(actual.length === expected.length && expected.every(item => actual.some(row =>
     row.id === item.id && row.day === item.day && row.at === item.at && row.visible &&
