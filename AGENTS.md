@@ -149,6 +149,33 @@ fails or cannot run, keep its criteria intact. Record the blocker and the
 next step, including any authorization needed.
 Keep the release on hold until all required pre-release checks pass.
 
+### Release acceptance log
+
+For every release acceptance run, start a local, append-only log outside
+the repository before the first check. Record the milestone, acceptance
+issue, exact candidate commit and a unique run identifier. Use
+Coordinated Universal Time (UTC). Give the owner the local path so
+the next chat can resume from it.
+
+- Log each step before starting it. Include the UTC time, attempt,
+  environment, variant, expected outcome and sanitized command or action.
+  Have long-running processes write progress directly to the log. Flush
+  each entry as it happens, including individual results and cleanup.
+- Record the finish time, duration, outcome, exit code when available
+  and reason for any failure or skip. Preserve first failures and retries.
+  Keep separate runs distinct. Identify parallel groups and report elapsed
+  time without adding overlapping durations. Follow the
+  [matrix evidence rules](docs/agents/dev-env.md#accepting-enrollment-results).
+- After an interruption, check for active processes and reconcile their
+  results and cleanup before retrying. Mark missing evidence as unknown.
+  Distinguish a chat or tool interruption, a permission denial and a test
+  failure. Timing alone cannot establish the cause. Respect the original
+  device authorization limits.
+- Exclude secrets, personal data, device identifiers, raw traffic and
+  database contents from the log. When authorized, update the candidate's
+  existing verification record in the acceptance issue with sanitized
+  results, gaps and next steps. Keep the local log and chat history private.
+
 ## Standard AIDLC workflow
 
 Follow this delivery workflow when the user asks in any language to
