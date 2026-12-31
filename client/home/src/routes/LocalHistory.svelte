@@ -49,8 +49,8 @@
             {#if recorded === day && zone === history.configuration.zone} · {time}
             {:else}<small>Recorded {recorded} · {time} ({zone})</small>{/if}
           {/if}</time>
-          {#if recovered}<span>Recovered (read-only)</span>
-          {:else if pending}<strong>Pending sync</strong>{:else}<span>On home server</span>{/if}
+          {#if recovered}<span>Recovered (read-only)</span>{/if}
+          {#if pending}<strong>Pending sync</strong>{:else if !recovered}<span>On home server</span>{/if}
         </div>
         {#if !recovered && item.mode === "event"}
           <button class="undo" disabled={busy} aria-label={`Undo ${item.name}, entry ${i + 1}, assigned to ${day}`}

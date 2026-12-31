@@ -1,6 +1,7 @@
 import type { Coverage, Evidence } from "./conflicts.js";
 import { serialize } from "./conflicts.js";
-import { activeBreaks, assignedDay, captureAnswer, captureBreak, correctBreak, dayCorrection, moveBreak, undoBreak } from "./offline.js";
+import { activeBreaks, assignedDay, captureAnswer, captureBreak, correctBreak, dayCorrection,
+  moveBreak, pendingBreak, undoBreak } from "./offline.js";
 import { dailySignal } from "./daily-signal.js";
 import { activation, catalog, define, hasIndicatorGap, preferences, preset, recordChoice,
   setActivation, setPrompt, star } from "./indicators.js";
@@ -403,7 +404,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
       const calendar = device.transfer.calendar(), rights = device.grant();
       const active = view.active.map(row => ({
         ...row, ...dayCorrection(row, calendar, rights),
-        pending: !row.recovered && (row.selections ?? [row.operation]).some(operation => pending.has(operation)),
+        pending: pendingBreak(row, pending),
       }));
       const answers = view.answers.map(answer => ({ ...answer, pending: pending.has(answer.operation),
         here: answer.enrollment === rights.enrollment }));

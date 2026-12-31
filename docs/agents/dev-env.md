@@ -364,12 +364,13 @@ emulator cannot establish physical touch behavior or the C2 speed target.
 
 ### Interrupted indicator delivery
 
-Run `node tests/devices/check_indicators.mjs` and
+Run `node tests/devices/check_indicators.mjs`,
+`node tests/devices/check_daily_signal.mjs` and
 `sh tests/postgres/check-isolation.sh 18 --home`. The
 [desktop scenarios](../../tests/home/interrupted-indicators.mjs) use two
 disposable Chrome profiles, including a simulated touch phone. Only the
-sender's test tab changes the order of its database reads to place the
-intermediate edit last. Stored bytes and operation identifiers stay intact.
+sender's test tab changes the order of its database reads. Stored bytes
+and operation identifiers stay intact.
 
 1. Pair with a green event and one-tap recording. On desktop alone change
    green to yellow and then red. Stop delivery after the summary and the
@@ -384,6 +385,22 @@ intermediate edit last. Stored bytes and operation identifiers stay intact.
    The [model](../../tests/devices/check_indicators.mjs) also covers
    longer gaps, replay across the first day, recovery with withheld
    settings and explicit resolution of an imported competing edit.
+
+For [daily selections](#compare-a-manual-check-in), start with a green
+break on both profiles. On the offline phone select a red daily attribute,
+deselect it and select it again. Deliver the deselection first and lose
+the upload reply. Sync the desktop twice and reopen offline. The result
+stays hidden until check-in. Expect provisional green in both the live
+signal and **Result at check-in**, including after another offline restart.
+Resume sync twice on both profiles and reopen offline. Only the second
+selection remains active. Expect live red without a warning and the same
+provisional green comparison on both profiles. Check all eight operations,
+the phone's first day and the unrelated account's pending draft.
+
+The models also replay overlapping deselections in every order. A daily
+selection grouped with a recovered one stays read-only even when the
+live selection is newer. Keep any pending live edit visible. A phone
+with only the live selection can clear it without referencing the archive.
 
 ### Quick capture and undo
 
