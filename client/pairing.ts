@@ -324,8 +324,9 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       check(!!peer && (!state || (state.active && !state.pendingCopy && !state.pendingUpgrade) ||
         (!state.active && !state.configuration && Number(state.request[9]) <= Date.now())));
       const request = [...candidate];
-      const { indicators, ...base } = settings;
-      const configuration = structuredClone({ ...base, indicators: typeof indicators === "function" ? [] : indicators });
+      // Reassign in place in the copy to preserve the serialized field order.
+      const { indicators } = settings;
+      const configuration = structuredClone({ ...settings, indicators: typeof indicators === "function" ? [] : indicators });
       const current = calendar();
       if (current) Object.assign(configuration, { zone: current.zone, calendar: current.calendar });
       await verifyRequest(root, request);
