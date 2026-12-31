@@ -14,6 +14,7 @@ export type PromptChoice = "off" | "desktop" | "phone";
 export type Change = Definition | Star | Activation | Prompt | PromptReceived;
 type Mark = { operation: string; favorite: boolean; rank: number };
 type Current = { indicator: Indicator; versions: string[]; order: number; mark?: Mark };
+type Snapshot = Current & { superseded?: string[] };
 export type Choice = Indicator & Omit<Current, "indicator"> & {
   favorite: boolean; alternatives: Indicator[]; duplicate: boolean;
   selection?: { day: string; versions: string[]; recovered: boolean };
@@ -98,26 +99,42 @@ export function setPrompt(current: DailyPrompt, choice: PromptChoice,
   return checkedChange({ type: "prompt", target, rank: Math.max(now, current.rank + 1), notify });
 }
 
-// Keep the verified pairing snapshot small. Only live definitions and
-// the winning star (including an unstar) may cross the history boundary.
-export function snapshot(items: Choice[]): string[] {
-  return items.map(item => {
+// A zone change can put the replacement before the first day while its
+// predecessor is still eligible. Any subset of the eligible edits may
+// arrive first. Only their IDs can be needed to suppress stale versions.
+export function snapshot(settings: History["settings"], firstDay: string): string[] {
+  const eligible = new Map<string, Set<string>>();
+  for (const { day, operation, change } of settings) {
+    if (day < firstDay || change?.type !== "define") continue;
+    const { id } = change.indicator;
+    const ids = eligible.get(id) ?? new Set<string>();
+    ids.add(operation);
+    eligible.set(id, ids);
+  }
+  return catalog(settings).map(item => {
     if (item.duplicate || item.alternatives.length) throw Error("Resolve indicator edits before pairing");
     const { versions, order, mark } = item;
-    return JSON.stringify({ indicator: checkedIndicator(item), versions, order, mark });
+    const superseded = [...(eligible.get(item.id) ?? [])].filter(id => !versions.includes(id)).sort();
+    const current: Snapshot = { indicator: checkedIndicator(item), versions, order, mark };
+    if (superseded.length) current.superseded = superseded;
+    return JSON.stringify(current);
   });
 }
 
-function openSnapshot(text: string): Current {
+function openSnapshot(text: string): Snapshot {
   try {
-    const { indicator, versions, order, mark }: Current = JSON.parse(text);
+    const { indicator, versions, order, mark, superseded }: Snapshot = JSON.parse(text);
     checkedChange({ type: "define", indicator, versions, order });
     if (!versions.length) throw Error();
+    if (superseded !== undefined) {
+      if (!Array.isArray(superseded)) throw Error();
+      checkedChange({ type: "define", indicator, versions: [...versions, ...superseded], order });
+    }
     if (mark) {
       checkedChange({ type: "favorite", key: indicator.id, favorite: mark.favorite, rank: mark.rank });
       if (typeof mark.operation !== "string" || !/^[a-f0-9]{32}$/.test(mark.operation)) throw Error();
     }
-    return { indicator: checkedIndicator(indicator), versions, order, mark };
+    return { indicator: checkedIndicator(indicator), versions, order, mark, superseded };
   } catch { throw Error("Invalid indicator settings"); }
 }
 
@@ -126,6 +143,7 @@ function openSnapshot(text: string): Current {
 export function catalog(settings: History["settings"], seed: string[] = [],
     active: History["active"] = [], day?: string): Choice[] {
   const definitions = new Map<string, Map<string, Definition>>();
+  const superseded = new Map<string, string[]>();
   const marks = new Map<string, Mark>();
   function apply(operation: string, change: Change) {
     if (change.type === "activation" || change.type === "prompt" || change.type === "prompt-received") return;
@@ -143,7 +161,8 @@ export function catalog(settings: History["settings"], seed: string[] = [],
   }
   if (!(seed.length === 1 && seed[0] === preset.name)) {
     for (const encoded of seed) {
-      const { indicator, versions, order, mark } = openSnapshot(encoded);
+      const { indicator, versions, order, mark, superseded: prior } = openSnapshot(encoded);
+      if (prior) superseded.set(indicator.id, prior);
       for (const version of versions) apply(version, { type: "define", indicator, versions: [], order });
       if (mark) apply(mark.operation, { type: "favorite", key: indicator.id, ...mark });
     }
@@ -153,7 +172,9 @@ export function catalog(settings: History["settings"], seed: string[] = [],
     .map(entry => [entry.indicator!.id, entry]));
   const items: Choice[] = [], names = new Map<string, Choice>();
   for (const [id, edits] of definitions) {
-    const replaced = new Set<string>();
+    // A replay of the current definition can overwrite its snapshot row.
+    // Keep the approved replacements independent of the delivery order.
+    const replaced = new Set(superseded.get(id));
     for (const edit of edits.values()) for (const version of edit.versions) replaced.add(version);
     const versions = [...edits.keys()].filter(key => !replaced.has(key)).sort();
     if (!versions.length) throw Error("Invalid indicator versions");

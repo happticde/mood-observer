@@ -14,13 +14,17 @@ assert.deepEqual(readEdit(one).indicator, original, "Capture retains its own mea
 const { indicators: { catalog, define, star, snapshot, recordChoice } } = await import("./revision-client.mjs");
 const config = (key, change, day = clock.day) =>
   row(key, { ...clock, day, observation: JSON.stringify({ kind: "setting", change }) });
+const approval = records => {
+  const { settings } = activeBreaks({ records, pending: 0 });
+  return snapshot(settings, clock.day);
+};
 const state = (records, seed) => {
   const { settings, active } = activeBreaks({ records, pending: 0 });
   return catalog(settings, seed, active, clock.day);
 };
 const add = config("c", define([], original, [], 1), "2031-06-07");
 const initial = state([add]);
-const seed = snapshot(initial);
+const seed = approval([add]);
 assert.deepEqual(state([], seed), initial);
 const update = config("d", define(initial, revised, [add.operation], 2));
 const stretch = config("e", define(initial, other, [], 3));
@@ -43,9 +47,47 @@ for (const replay of [records, [...records].reverse(), [...phone, ...phone]]) {
 }
 const unstar = config("5", star(expected, other.id, false, 6));
 assert.deepEqual(state([...records, unstar, eventStar]).map(item => item.favorite), [true, false]);
-const current = snapshot(expected);
+const current = approval(records);
 assert.ok(!JSON.stringify(current).includes("Short break"), "No old indicator text in the current snapshot");
 assert.deepEqual(state(phone, current), expected);
+
+// Before pairing, one writer can cross the phone's future first day in either direction.
+const green = config("1", define([], original, [], 1));
+const previousDay = "2031-06-07";
+const second = define(state([green]), revised, [green.operation], 2);
+const red = config("2", second, previousDay);
+const sameDay = config("2", second);
+const yellow = { ...original, name: "Walk", color: "yellow" };
+const latest = define(state([green, red]), yellow, [red.operation], 3);
+for (const history of [[green, red], [green, red, config("3", latest)], [green, red, config("3", latest, previousDay)],
+  [green, sameDay], [green, sameDay, config("3", latest, previousDay)]]) {
+  const paired = approval(history);
+  const visible = visibleEdits(history, clock.day);
+  const last = state(history);
+  assert.deepEqual(state([], paired), last);
+  for (const delivery of [[green], visible, [...visible, ...visible].reverse(), history]) {
+    const choices = state(delivery, paired);
+    assert.deepEqual(choices, last, "Eligible history must not revive an old definition");
+    recordChoice(choices, choices[0], time, calendar);
+  }
+  if (history.length === 3 && history[1] === red) {
+    assert.ok(!paired[0].includes(red.operation) && !paired[0].includes(revised.name),
+      "Earlier definition leaked into the approved settings");
+  }
+  // Both writers can edit the approved definition before the phone receives any history.
+  const local = config("4", define(last, original, last[0].versions, 4));
+  const remote = config("5", define(last, { ...original, color: "yellow" }, last[0].versions, 5));
+  assert.deepEqual(state([local, ...visible], paired), state([...history, local]));
+  const both = state([local, ...visible, remote], paired);
+  assert.equal(both[0].alternatives.length, 2);
+  assert.throws(() => recordChoice(both, both[0], time, calendar));
+  const chosen = config("6", define(both, original, both[0].versions, 6));
+  assert.deepEqual(state([chosen, local, remote, ...visible], paired), state([...history, local, remote, chosen]));
+}
+for (const superseded of ["not a list", ["invalid"], [red.operation], [green.operation, green.operation]]) {
+  const [approved] = approval([green, red]);
+  assert.throws(() => state([], [JSON.stringify({ ...JSON.parse(approved), superseded })]), /Invalid indicator settings/);
+}
 const moved = row("6", moveBreak({ records: [two] }, two.operation, "2031-06-09"));
 assert.deepEqual(mergeEdits([], [moved, two]).active[0].indicator, original);
 assert.throws(() => mergeEdits([], [update, row("7", { ...clock,
@@ -61,13 +103,13 @@ const concurrent = config("7", define(initial, { ...original, color: "yellow" },
 const conflict = state([add, update, concurrent]);
 assert.equal(conflict[0].alternatives.length, 2);
 assert.deepEqual(state([concurrent, update, add]), conflict);
-assert.throws(() => snapshot(conflict));
+assert.throws(() => approval([add, update, concurrent]));
 const resolve = config("8", define(conflict, original, conflict[0].versions, 9));
 assert.deepEqual(state([resolve, add, update, concurrent])[0].alternatives, []);
 assert.equal(state([resolve, add, update, concurrent])[0].color, original.color);
 const duplicateName = config("9", define([], { ...other, name: "short break" }, [], 4));
 assert.ok(state([add, duplicateName]).every(item => item.duplicate));
-assert.throws(() => snapshot(state([add, duplicateName])));
+assert.throws(() => approval([add, duplicateName]));
 const duplicateDaily = row("9", captureBreak(time, calendar, revised));
 const selected = [daily, duplicateDaily, one, two];
 const view = activeBreaks({ records: selected, pending: 1, pendingIds: [duplicateDaily.operation] });

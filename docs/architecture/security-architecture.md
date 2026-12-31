@@ -519,8 +519,14 @@ keep their original dates. The phone gains no additional history access.
 Pairing sends only the [current settings](../../client/indicators.ts)
 in the approved encrypted snapshot. Each definition carries a random
 indicator identifier. Its version is the operation that created it.
-An edit supersedes only the versions the editor saw. A phone can apply
-that edit even when earlier versions are outside its grant.
+An edit supersedes only the versions the editor saw. A change of time
+zone before pairing can leave a superseded definition inside the grant
+and its replacement outside it. A new snapshot lists the identifiers of
+superseded versions eligible for delivery on or after the first day.
+This keeps partial delivery and replay from reviving those versions.
+The list contains no earlier identifiers or definition contents. The
+[configuration size limit](../../client/delivery.ts) still applies.
+Existing snapshots remain readable and keep their original contents.
 
 Keep concurrent definitions for explicit resolution. Coalesce identical
 definitions. If separate indicators have the same name, require a rename

@@ -14,6 +14,7 @@ import type { Grant } from "./vault.js";
 
 type Session = ReturnType<typeof createSession>;
 type Access = { firstDay: string; configuration: Configuration };
+type OfferSettings = Omit<Configuration, "indicators"> & { indicators: string[] | ((firstDay: string) => string[]) };
 export type PairState = Exchange & {
   snapshot?: Access & { sealed: string[] };
   active?: Access;
@@ -319,10 +320,12 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       check(rows.length === 1 && same(rows[0], request));
       return request;
     }),
-    offer: action(async (candidate: string[], settings: Configuration) => {
+    offer: action(async (candidate: string[], settings: OfferSettings) => {
       check(!!peer && (!state || (state.active && !state.pendingCopy && !state.pendingUpgrade) ||
         (!state.active && !state.configuration && Number(state.request[9]) <= Date.now())));
-      const request = [...candidate], configuration = structuredClone(settings);
+      const request = [...candidate];
+      const { indicators, ...base } = settings;
+      const configuration = structuredClone({ ...base, indicators: typeof indicators === "function" ? [] : indicators });
       const current = calendar();
       if (current) Object.assign(configuration, { zone: current.zone, calendar: current.calendar });
       await verifyRequest(root, request);
@@ -330,6 +333,8 @@ export function pairing(identity: ActiveIdentity | Applicant, session: Session, 
       const { rows } = await send(prefix(request, "pair-inspect"));
       check(rows.length === 1 && same(rows[0], request));
       const firstDay = today(configuration.zone);
+      // Use the same day for the limited history and the approved indicators.
+      if (typeof indicators === "function") configuration.indicators = indicators(firstDay);
       const sealed = await sealConfiguration(hpke, request, firstDay, configuration);
       const writer = await matchKey(peer.recordKey, root[9]);
       const exchange = await createOffer(hpke, request, await hash(sealed), writer);

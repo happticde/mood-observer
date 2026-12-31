@@ -416,9 +416,12 @@ day and vary only the capture instant. Use 01:00 UTC on the first permitted
 day and the following day. Berlin and New York put these instants on
 different dates in both summer and winter.
 
-1. Select Tokyo during setup. Check that the pairing notice identifies
-   the zone and first day. Switch to Berlin and sync. Disconnect the phone.
-   Change the account zone to New York on the desktop.
+1. Select Tokyo during setup. Before pairing, define a red event at
+   01:00 UTC, switch to New York and change it to green on the prior day.
+   Return to Tokyo and pair. Check the zone and first day. Switch to
+   Berlin and sync. Only the red definition arrives in history. The
+   current green button must stay enabled through sync and offline restart.
+   Disconnect the phone. Change the account zone to New York on desktop.
 2. Record three breaks on the phone, two at the same instant. Reconnect.
    Both lists must retain the Berlin dates. A fourth break uses New York.
    Reject a new capture before the grant and a move across its boundary.
