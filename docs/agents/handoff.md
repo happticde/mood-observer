@@ -5,7 +5,8 @@ break from offline capture to sync at home and an explained daily signal.
 The [milestone](https://github.com/happticde/mood-observer/milestone/2)
 tracks the [18 work packages](../architecture/implementation-plan-v0.2.0.md#work-packages),
 [R1 acceptance](https://github.com/happticde/mood-observer/issues/67),
-[its correction](https://github.com/happticde/mood-observer/issues/111) and
+the corrections [after pairing](https://github.com/happticde/mood-observer/issues/111)
+and [before pairing](https://github.com/happticde/mood-observer/issues/113), and
 [R2 manual release preparation](https://github.com/happticde/mood-observer/issues/84).
 
 **On resumption.** Check the working tree, [live project](https://github.com/orgs/happticde/projects/3),
@@ -14,13 +15,16 @@ linked pull requests and [GitHub Actions](https://github.com/happticde/mood-obse
 the [fast checks](dev-env.md#fast-checks-for-continuous-integration) in
 [PR #88](https://github.com/happticde/mood-observer/pull/88).
 
-**Current settings · [#111](https://github.com/happticde/mood-observer/issues/111#issuecomment-8237700720).**
+**Edits before pairing · [#113](https://github.com/happticde/mood-observer/issues/113#issuecomment-8239377406).**
 The [first R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8237659573)
-failed after a westward time zone change. Verify the [paired regression](dev-env.md#correct-an-assigned-day)
-on the merge before repeating R1 on the new candidate. Reuse its push
-results. Keep [physical Android](dev-env.md#desktop-and-android-together)
-and the owner's usability verdict separate. The owner deferred manual
-closed-app timing beyond v0.2.0.
+failed after a westward time zone change. [#111](https://github.com/happticde/mood-observer/issues/111#issuecomment-8237700720)
+fixed changes made after pairing. R1 found a separate failure on
+[477d301](https://github.com/happticde/mood-observer/commit/477d301106b969ab163663920820b80f32ab82ab)
+when the edits preceded pairing. Verify [both cases](dev-env.md#correct-an-assigned-day)
+on the corrective merge before repeating R1. Reuse the new push results.
+Keep [physical Android](dev-env.md#desktop-and-android-together) and the
+owner's usability verdict separate. The owner deferred manual closed-app
+timing beyond v0.2.0.
 
 **Parallel device checks · [A5 #109](https://github.com/happticde/mood-observer/issues/109#issuecomment-8236291816).**
 Before R1, verify the [two emulator groups](dev-env.md#desktop-and-android-together)

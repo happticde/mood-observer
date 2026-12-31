@@ -213,6 +213,9 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
   const applicant = { ...user, passphrase: random() };
   audit?.local(user.zone, west, event, applicant.passphrase);
   let draft, first, next, prior, boundary, twin, selected, control, moved, hidden, baseline, returned, arrival;
+  const ready = ui => ui.evaluate(`document.querySelectorAll('#events .indicator').length === 1 &&
+    document.querySelector('#events .indicator[data-name="${event}"][data-color="green"] .record-indicator:enabled')
+      ?.checkVisibility()`);
   async function isolated(ui) {
     await ui.expect("access", "Limited from " + first);
     assert.ok(JSON.stringify(await rows(ui, other.account)) === draft, "Other account's pending edit changed");
@@ -222,7 +225,19 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
   await desktop(tab => phone("first", async mobile => {
     const left = screen(tab), right = screen(mobile);
     await enroll(left, user, audit);
-    await change(left, event, "green", "event");
+    // The first version belongs to the approval day. Its replacement
+    // belongs to the previous day and can only arrive as current settings.
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: user.zone }).format(Date.now());
+    await clock(left, today, 1);
+    await change(left, event, "red", "event");
+    const definitions = async () => (await rows(left, user.account)).records.map(row => row.key.at(-1));
+    const [red] = await definitions();
+    await zone(left, west);
+    await change(left, event, "green", "event", event);
+    const green = (await definitions()).find(id => id !== red);
+    assert.ok(red && green);
+    await zone(left, user.zone);
+    await left.evaluate("window.Date = RealDate; delete window.RealDate");
     await enroll(right, other, audit);
     await right.enter("save");
     await right.expect("count", "1 pending");
@@ -232,6 +247,8 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     applicant.account = user.account;
     await pairByScan(left, right, user, applicant.passphrase, undefined, true, event);
     first = (await right.text("access")).slice(-10);
+    assert.equal(first, today);
+    assert.ok(await ready(right), "Missing current event at pairing");
     const midnight = Date.parse(first), hour = 3600000;
     const day = offset => new Date(midnight + offset * 24 * hour).toISOString().slice(0, 10);
     next = day(1);
@@ -243,6 +260,9 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     await sync(left);
     await sync(right);
     await right.expect("current-zone", berlin);
+    const delivered = (await rows(right, user.account)).records.map(row => row.key.at(-1));
+    assert.ok(delivered.includes(red) && !delivered.includes(green));
+    assert.ok(await ready(right), "Pre-pairing history disabled the current event");
     assert.ok(!await right.evaluate('!!document.querySelector("#zone")'));
     await right.page("Network.enable");
     await network(right, true);
@@ -288,6 +308,8 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
   await desktop(tab => phone("capture", async mobile => {
     const left = screen(tab), right = screen(mobile);
     await reopen(right, applicant);
+    assert.ok(await ready(right), "Offline restart lost the current event");
+    console.log("Pre-pairing settings passed across the first day, sync, capture and offline restart.");
     const all = [boundary, twin, control, moved];
     await expectList(right, all, [moved.id]);
     await retry(right, applicant, committed, baseline);
