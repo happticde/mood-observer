@@ -259,17 +259,21 @@ function comparison({ day, operation, answer }: Action): Comparison {
 // Two offline selections of the same attribute express the same state.
 // Clear only the selections the user saw, even when a replay arrives later.
 function dailyView(active: Action[], deselections: Action[]) {
-  const cleared = new Set<string>(), daily = new Map<string, Action>();
+  const unmatched = new Set<string>(), daily = new Map<string, Action>();
   for (const edit of deselections)
-    for (const key of edit.selections!) cleared.add(edit.day + edit.key + key);
+    for (const operation of edit.selections!) unmatched.add(edit.day + edit.key + operation);
   const result: Action[] = [];
   for (const row of active) {
     if (row.indicator?.mode !== "daily") { result.push(row); continue; }
     const key = row.day + row.indicator.id;
-    if (cleared.has(key + row.operation)) continue;
+    // A deselection can arrive first. Only the exact selection closes that gap.
+    if (unmatched.delete(key + row.operation)) continue;
     const previous = daily.get(key);
     if (previous) {
       previous.selections!.push(row.operation);
+      // A toggle targets every version in the group. A peer can never
+      // receive a selection from a recovered generation.
+      if (row.recovered) previous.recovered = true;
       // The attribute can change while another device is offline. Keep
       // each captured meaning visible without counting the day twice.
       const { name, color } = row.indicator;
@@ -282,7 +286,7 @@ function dailyView(active: Action[], deselections: Action[]) {
     }
   }
   for (const row of daily.values()) row.selections!.sort();
-  return result;
+  return { active: result, provisional: unmatched.size > 0 };
 }
 
 export function activeBreaks({ records, pending, pendingIds }: LocalRecords,
@@ -302,8 +306,14 @@ export function activeBreaks({ records, pending, pendingIds }: LocalRecords,
     active.sort(newestFirst);
   }
   answers.sort((a, b) => b.at.localeCompare(a.at) || a.operation.localeCompare(b.operation));
-  return { active: dailyView(active, deselections), settings, skipped: [...skipped], answers, pending, conflicts,
-    provisional: !!archive?.provisional || !!history?.provisional };
+  const daily = dailyView(active, deselections);
+  return { active: daily.active, settings, skipped: [...skipped], answers, pending, conflicts,
+    provisional: daily.provisional || !!archive?.provisional || !!history?.provisional };
+}
+
+// A read-only daily group can also contain a pending live selection.
+export function pendingBreak(row: Action, pending: ReadonlySet<string>) {
+  return (row.selections ?? [row.operation]).some(operation => pending.has(operation));
 }
 
 function selected(state: LocalRecords, target: string) {

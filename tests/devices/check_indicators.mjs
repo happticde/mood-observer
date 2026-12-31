@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { captureBreak, activeBreaks, mergeEdits, moveBreak, readEdit, undoBreak, visibleEdits } from "../../client/offline.ts";
+import { captureBreak, activeBreaks, mergeEdits, moveBreak, pendingBreak, readEdit,
+  undoBreak, visibleEdits } from "../../client/offline.ts";
 
 const calendar = { zone: "Europe/Berlin", calendar: "zone-1" };
 const time = new Date("2031-06-07T22:30:00Z");
@@ -220,6 +221,37 @@ const view = activeBreaks({ records: selected, pending: 1, pendingIds: [duplicat
 assert.equal(view.active.length, 3, "Two offline selections of the same attribute count once");
 const selection = view.active.find(row => row.indicator.mode === "daily");
 assert.deepEqual(selection.selections, [daily.operation, duplicateDaily.operation].sort());
+
+// A new phone can select a restored indicator without receiving the old
+// generation. A desktop toggle must never send a reference to that archive.
+for (const offset of [-1000, 0, 1000]) {
+  const old = row("8", captureBreak(new Date(time.getTime() + offset), calendar, revised));
+  const history = { records: [add, update, old].map(edit => ({ ...edit, generation: "old", limited: false })),
+    provisional: false };
+  const restored = activeBreaks({ records: [], pending: 0 }, history);
+  const paired = snapshot(restored.settings, clock.day);
+  const choices = state([], paired);
+  const current = row("4", recordChoice(choices, choices[0], time, calendar).value);
+  const local = { records: [current], pending: 1, pendingIds: [current.operation] };
+  const combined = activeBreaks(local, history);
+  const items = catalog(combined.settings, [], combined.active, clock.day);
+  assert.throws(() => recordChoice(items, items[0], time, calendar), /Selection changed/,
+    "A mixed daily selection cannot clear read-only history");
+  assert.equal(combined.active.length, 1);
+  assert.equal(combined.provisional, false);
+  assert.deepEqual(combined.active[0].selections, [current.operation, old.operation]);
+  assert.ok(combined.active[0].recovered);
+  assert.ok(pendingBreak(combined.active[0], new Set(local.pendingIds)));
+  assert.ok(!pendingBreak(combined.active[0], new Set([one.operation])));
+  const phone = state([current], paired);
+  const remove = row("9", recordChoice(phone, phone[0], time, calendar).value);
+  assert.deepEqual(readEdit(remove).selections, [current.operation]);
+  assert.equal(activeBreaks({ records: [remove, current], pending: 0 }).provisional, false);
+  const after = activeBreaks({ records: [current, remove], pending: 0 }, history);
+  assert.deepEqual(after.active, restored.active);
+  assert.equal(after.provisional, false);
+}
+
 const oldDaily = { ...original, mode: "daily" };
 const prior = row("9", captureBreak(time, calendar, oldDaily));
 for (const records of [[daily, prior], [prior, daily]]) {

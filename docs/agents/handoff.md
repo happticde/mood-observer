@@ -6,8 +6,9 @@ The [milestone](https://github.com/happticde/mood-observer/milestone/2)
 tracks the [18 work packages](../architecture/implementation-plan-v0.2.0.md#work-packages),
 [R1 acceptance](https://github.com/happticde/mood-observer/issues/67),
 the corrections [after pairing](https://github.com/happticde/mood-observer/issues/111),
-[before pairing](https://github.com/happticde/mood-observer/issues/113) and
-[during delivery](https://github.com/happticde/mood-observer/issues/115), and
+[before pairing](https://github.com/happticde/mood-observer/issues/113),
+[during delivery](https://github.com/happticde/mood-observer/issues/115) and
+[at check-in](https://github.com/happticde/mood-observer/issues/118), and
 [R2 manual release preparation](https://github.com/happticde/mood-observer/issues/84).
 
 **On resumption.** Check the working tree, [live project](https://github.com/orgs/happticde/projects/3),
@@ -23,11 +24,18 @@ The [first rejection](https://github.com/happticde/mood-observer/issues/67#issue
 concerned a zone change after pairing and the
 [second](https://github.com/happticde/mood-observer/issues/67#issuecomment-8239615452)
 concerned edits before pairing. [Both calendar cases](dev-env.md#correct-an-assigned-day)
-passed together on the [#113 merge](https://github.com/happticde/mood-observer/issues/113#issuecomment-8239377406).
-Verify them with [both interrupted saves](dev-env.md#interrupted-indicator-delivery)
-on the reviewed #115 merge. Reuse its passing push steps. Repeat R1 on
-that commit, including the [enrollment matrix](dev-env.md#accepting-enrollment-results),
-separately authorized [physical Android](dev-env.md#desktop-and-android-together)
+and both interrupted saves passed together on the
+[#115 merge](https://github.com/happticde/mood-observer/issues/115#issuecomment-8255598295).
+
+**Provisional result · [#118](https://github.com/happticde/mood-observer/issues/118).**
+The [fourth R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8256988890)
+lost the provisional label when a [deselection arrived first](dev-env.md#interrupted-indicator-delivery).
+The live result turns red after delivery. Both profiles must retain
+[provisional green at check-in](../product/product-decisions.md#comparing-independent-impressions).
+Track the desktop `Browser.close` timeout separately. Repeat R1 after
+the corrections are reviewed and merged, including the
+[enrollment matrix](dev-env.md#accepting-enrollment-results),
+newly authorized [physical Android](dev-env.md#desktop-and-android-together)
 and the owner's uncoached verdict. R2 stays on hold. Manual closed-app
 timing remains deferred beyond v0.2.0.
 

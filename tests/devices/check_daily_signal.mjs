@@ -13,9 +13,12 @@ const row = value => ({ operation: (++serial).toString(16).padStart(32, "0"), in
 const event = (name, color, id = "a", mode = "event", calendar = berlin) =>
   row(captureBreak(instant, calendar, { name, color, id: id.repeat(32), mode }));
 const state = records => ({ records, pending: 0 });
-const view = (records, access = full, provisional = false) => {
-  const { active, skipped } = activeBreaks(state(records));
-  return { ...access, entries: active, skipped, provisional };
+const view = (records, access = full, delivery) => {
+  const { active, skipped, provisional } = activeBreaks(state(records));
+  const receiving = access.access === "limited" && transfer.transfers({
+    identity: { enrollment: { root: [] }, request: [] }, device: { delivery, pairing: { approval: ["limited"] } },
+  }).status().provisional;
+  return { ...access, entries: active, skipped, provisional: provisional || receiving };
 };
 const green = Array.from({ length: 7 }, () => event("Pause", "green"));
 const yellow = event("Restless", "yellow", "b", "daily");
@@ -36,12 +39,13 @@ for (const edits of [all, all.toReversed(), [...all, red, ...all]]) {
 // Two devices can select the same daily attribute with different saved meanings.
 const renamed = event("Renamed", "green", "d", "daily");
 const concurrent = [renamed, another, yellow];
+const deselect = (...selected) => row({ day: first, calendar: berlin.calendar, observation: JSON.stringify({
+  kind: "deselect", key: "d".repeat(32), selections: selected.map(edit => edit.operation),
+}) });
+const both = deselect(another, renamed);
 for (const records of [concurrent, concurrent.toReversed()]) {
   assert.deepEqual(signalFor(records).names, ["No sleep"]);
-  const clear = row({ day: first, calendar: berlin.calendar, observation: JSON.stringify({
-    kind: "deselect", key: "d".repeat(32), selections: [another.operation, renamed.operation],
-  }) });
-  assert.deepEqual(signalFor([clear, ...records, another]).names, ["Restless"]);
+  assert.deepEqual(signalFor([both, ...records, another]), signalFor([yellow]));
 }
 
 const original = [before, red, yellow];
@@ -71,14 +75,14 @@ assert.deepEqual(visibleEdits([skip], "2031-04-02"), []);
 assert.throws(() => readEdit(row({ day: first, calendar: berlin.calendar,
   observation: JSON.stringify({ kind: "skip", impression: "red" }) })));
 assert.throws(() => undoBreak(state([skip]), skip.operation));
-const progress = { missing: [yellow.operation, red.operation], waiting: [] };
+const progress = { ...transfer.resume("limited"), summarized: true, missing: [yellow.operation, red.operation] };
 const records = [skip];
 for (const [batch, color, provisional] of [
   [[], "unknown", true], [green, "green", true], [[red, red], "red", true],
   [[yellow], "red", false], [[...green, skip, yellow, red], "red", false],
 ]) {
   records.push(...transfer.reconcile(records, [], progress, batch, first, false));
-  const result = dailySignal(first, view(records, phone, progress.missing.length > 0));
+  const result = dailySignal(first, view(records, phone, progress));
   assert.equal(result.color, color);
   assert.equal(result.provisional, provisional);
 }
@@ -94,8 +98,42 @@ assert.equal(recovered(true).provisional, true);
 const answer = (result, changes = {}) => row({ day: first, calendar: berlin.calendar,
   observation: JSON.stringify({ kind: "answer", at: instant.toISOString(), zone: berlin.zone,
     enrollment: "2".repeat(32), device: "Phone", impression: "yellow", result, ...changes }) });
-const initial = dailySignal(first, view(green, phone, true));
+// A direct copy can arrive on the first browser without any transfer summary.
+// The deselection covers only the original selection, never a later one.
+const clear = deselect(another);
+const reselected = event("No sleep", "red", "d", "daily");
+const partial = [green[0], clear];
+const initial = signalFor(partial);
+assert.deepEqual(initial, { color: "green", names: ["Pause"], provisional: true });
+assert.deepEqual(signalFor([both, another, both]), { color: "unknown", names: [], provisional: true });
 const saved = answer(initial);
+for (const edits of [[...partial, saved, reselected], [saved, reselected, ...partial, clear]]) {
+  assert.deepEqual(signalFor(edits), { color: "red", names: ["No sleep"], provisional: true });
+  const complete = [...edits, another, another];
+  assert.deepEqual(signalFor(complete), { color: "red", names: ["No sleep"], provisional: false });
+  assert.deepEqual(activeBreaks(state(complete)).answers[0].result, initial);
+}
+
+// Two overlapping deselections can arrive in any order. Check every
+// distinct delivery prefix once, then replay it backwards with duplicates.
+const selections = [another, renamed, reselected];
+function checkOrder(received, remaining) {
+  const removed = received.includes(both) ? [another, renamed] : received.includes(clear) ? [another] : [];
+  const missing = removed.some(edit => !received.includes(edit));
+  const active = selections.filter(edit => received.includes(edit) && !removed.includes(edit));
+  for (const batch of [[green[0], ...received], [...received, green[0], ...received.toReversed()]]) {
+    const history = view(batch);
+    const versions = history.entries.flatMap(row => row.selections ?? []);
+    assert.deepEqual(versions, active.map(edit => edit.operation).sort());
+    const signal = dailySignal(first, history);
+    assert.equal(signal.color, active.some(edit => edit !== renamed) ? "red" : "green");
+    assert.equal(signal.provisional, missing);
+  }
+  for (const next of remaining)
+    checkOrder([...received, next], remaining.filter(edit => edit !== next));
+}
+checkOrder([], [...selections, clear, both]);
+
 for (const edits of [[saved, skip, ...green], [...green, saved, red, saved], [red, saved, ...green, skip]]) {
   const { active, answers } = activeBreaks(state(edits));
   assert.deepEqual(active, activeBreaks(state(edits.filter(edit => edit !== saved))).active);
@@ -119,7 +157,7 @@ for (const evidence of [[], [red], [yellow], [red, another]]) {
 // Two independent answers in the same minute. The phone's operation sorts
 // first on an exact tie, even if the desktop sent its answer first.
 const atSecond = seconds => new Date(instant.getTime() + seconds * 1000).toISOString();
-const mobile = answer(dailySignal(first, view([green[0]], phone, true)), { at: atSecond(10) });
+const mobile = answer(dailySignal(first, view([green[0]], phone)), { at: atSecond(10) });
 function snapshot({ operation, intent }) {
   const { day, observation } = JSON.parse(intent);
   return { operation, day, ...JSON.parse(observation) };

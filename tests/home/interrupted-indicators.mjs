@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { capture, network, participants, pause } from "./daily-signal.mjs";
+import { answer, capture, comparison, hidden, network, participants, pause, question, red, result } from "./daily-signal.mjs";
 import { expectList, list } from "./day-correction.mjs";
-import { checkNetwork, observe, rows, signIn, unlock } from "./home-sync.mjs";
+import { checkNetwork, checkPublisher, observe, rows, signIn, unlock } from "./home-sync.mjs";
 import { change, group, sync } from "./indicators.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
 import { choose, record } from "./quick-capture.mjs";
@@ -9,15 +9,19 @@ import { choose, record } from "./quick-capture.mjs";
 export const interruptedHistory = fixture => interrupted(fixture, false);
 export const interruptedUpload = fixture => interrupted(fixture, true);
 
-// In the sender's disposable tab, simulate the key order that puts yellow
-// last. Move both halves of each read together. Never change stored records.
-function interrupt(account, index, fromPhone) {
+// Simulate key order in the sender's disposable tab only. Move keys and
+// values together, leaving the encrypted records and operation IDs intact.
+function interrupt(account, index, fromPhone, position = "last") {
   for (const method of ["getAllKeys", "getAll"]) {
     const read = IDBObjectStore.prototype[method];
     IDBObjectStore.prototype[method] = function (...args) {
       const request = read.apply(this, args);
       if (this.name === "records" && args[0]?.lower?.[2] === account)
-        request.addEventListener("success", () => request.result.push(...request.result.splice(index, 1)));
+        request.addEventListener("success", () => {
+          const [edit] = request.result.splice(index, 1);
+          if (position === "first") request.result.unshift(edit);
+          else request.result.push(edit);
+        });
       return request;
     };
   }
@@ -150,4 +154,138 @@ async function interrupted(fixture, fromPhone) {
     }), true);
   }
   console.log(direction + " passed. Red before yellow, offline green capture, retry, convergence and isolated draft.");
+}
+
+export async function interruptedSelection(fixture) {
+  const { phone, user, applicant, pair, isolated } = await participants(fixture, "DailyGap");
+  const firstDay = new Intl.DateTimeFormat("sv-SE", { timeZone: user.zone }).format(Date.now());
+  const ids = async ui => (await rows(ui, user.account)).records.map(row => row.key.at(-1));
+  const committed = () => fixture.committed(user.account);
+  let initial, green, clear, last, phoneEdits, decision, at;
+
+  async function operations(ui, expected) {
+    assert.ok(JSON.stringify(await ids(ui)) === JSON.stringify(expected.toSorted()), "Unexpected daily operations");
+  }
+
+  async function added(ui, save) {
+    const before = await ids(ui);
+    await save();
+    const changes = (await ids(ui)).filter(id => !before.includes(id));
+    assert.equal(changes.length, 1, "Expected exactly one new operation");
+    return changes[0];
+  }
+
+  async function observations(ui, selected) {
+    const entries = await ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => ({
+      id: row.dataset.operation, color: row.dataset.color, visible: row.checkVisibility()
+    }))`);
+    assert.ok(entries.length === (selected ? 2 : 1) && entries.every(row => row.visible) &&
+      entries.some(row => row.id === green && row.color === "green") &&
+      (!selected || entries.some(row => row.id === selected && row.color === "red")), "Wrong daily entries");
+    assert.equal(await ui.evaluate('document.querySelector("#daily .record-indicator")?.getAttribute("aria-pressed")'),
+      String(!!selected));
+  }
+
+  async function checkAnswer(ui, pending) {
+    await comparison(ui, { device: "Desktop", impression: "● Green", signal: "● Green",
+      reason: pause, provisional: true, at, zone: user.zone, pending });
+  }
+
+  await fixture.desktop(tab => phone("first", async right => {
+    const left = screen(tab);
+    await enroll(left, user, fixture.audit);
+    await change(left, pause, "green", "event");
+    await change(left, red, "red", "daily");
+    await choose(left, "tap");
+    green = await added(left, () => capture(left, pause));
+    await pair(left, right);
+    await signIn(right, applicant);
+    await right.wait("sync");
+    await observe(left);
+    await sync(left);
+    await sync(right);
+    initial = await ids(left);
+    assert.equal(initial.length, 4);
+    await operations(right, initial);
+    for (const ui of [left, right]) assert.ok(!await ui.visible("history-gap"));
+
+    await network(right, true);
+    await checkPublisher(right, false);
+    const first = await added(right, () => capture(right, red));
+    await observations(right, first);
+    clear = await added(right, () => capture(right, red, true));
+    await observations(right);
+    last = await added(right, () => capture(right, red));
+    await observations(right, last);
+    phoneEdits = [...initial, first, clear, last].sort();
+    await operations(right, phoneEdits);
+    await network(right, false);
+    await right.evaluate(`(${interrupt})("${user.account}", ${phoneEdits.indexOf(clear)}, true, "first")`);
+    await right.enter("sync");
+    await right.expect("setup-error", "Sync unconfirmed");
+    await right.expect("count", "3 pending");
+    assert.equal(await committed(), initial.length + 1);
+    await network(right, true);
+    for (let i = 0; i < 2; ++i) {
+      await sync(left);
+      await operations(left, [...initial, clear]);
+      await observations(left);
+      await hidden(left);
+    }
+    await isolated(right);
+  }));
+
+  async function reopen(check) {
+    await fixture.desktop(tab => phone("restart", async right => {
+      const left = screen(tab);
+      for (const [ui, account] of [[left, user], [right, applicant]]) {
+        await checkNetwork(ui, false);
+        await unlock(ui, account);
+      }
+      await right.expect("access", "Limited from " + firstDay);
+      await check(left, right);
+      await isolated(right);
+    }), true);
+  }
+
+  await reopen(async (left, right) => {
+    await operations(left, [...initial, clear]);
+    await right.expect("count", "3 pending");
+    await left.enter("check-in");
+    await question(left);
+    decision = await added(left, () => answer(left, "green"));
+    at = await left.evaluate('document.querySelector("#comparisons time").dateTime');
+    await result(left, "●", "Green", [pause], true);
+    await checkAnswer(left, true);
+    await left.wait("history-gap");
+  });
+
+  async function complete(left, right) {
+    for (const ui of [left, right]) {
+      await operations(ui, [...phoneEdits, decision]);
+      await ui.expect("count", "0 pending");
+      await observations(ui, last);
+      assert.ok(!await ui.visible("history-gap"));
+      await result(ui, "◆", "Red", [red], false);
+      await checkAnswer(ui, false);
+    }
+    assert.equal(await committed(), 8);
+  }
+
+  await reopen(async (left, right) => {
+    await operations(left, [...initial, clear, decision]);
+    await operations(right, phoneEdits);
+    await result(left, "●", "Green", [pause], true);
+    await checkAnswer(left, true);
+    for (const [ui, account] of [[right, applicant], [left, user]]) {
+      await network(ui, false);
+      await observe(ui);
+      await signIn(ui, account);
+      await ui.wait("sync");
+    }
+    for (const ui of [right, left, right, left]) await sync(ui);
+    await complete(left, right);
+  });
+  await reopen(complete);
+  console.log("Daily deselection passed. Provisional green at check-in, live red after retry and offline restart.");
 }
