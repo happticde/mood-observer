@@ -145,7 +145,7 @@ async function invitePhone(left, user, root, audit) {
 // Follow the same-origin scan link in the phone browser. No camera or
 // external scanner is involved. Keep the invitation out of diagnostics.
 export async function pairByScan(left, right, user, passphrase, audit, newDocument,
-    expectedIndicator = "Short break", cancel = newDocument ? "desktop" : "interrupted") {
+    expectedIndicator, cancel = newDocument ? "desktop" : "interrupted") {
   const zone = user.zone ?? "Europe/Berlin";
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(Date.now());
   const root = await right.evaluate("location.origin + '/'");
@@ -340,9 +340,12 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
   await right.expect("count", "0 pending");
   await right.wait("history-gap");
   const configuration = await right.configuration();
-  assert.ok(configuration.includes(expectedIndicator) && configuration.includes(zone));
-  if (expectedIndicator === "Short break") await right.wait("save");
-  else assert.ok(!configuration.includes("Short break") && !await right.visible("save"), "Preset replaced personal settings");
+  assert.ok(configuration.includes(expectedIndicator ?? "Short break") && configuration.includes(zone));
+  if (!expectedIndicator) await right.wait("save");
+  else {
+    assert.ok(!await right.visible("save"), "Preset replaced personal settings");
+    if (expectedIndicator !== "Short break") assert.ok(!configuration.includes("Short break"));
+  }
   assert.ok(!await right.visible("entries"));
   if (resume) await right.wait("sync");
   else {

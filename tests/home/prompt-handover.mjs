@@ -67,11 +67,6 @@ async function handover(fixture, target) {
 
     await showDay(chosen, { at: at(1) });
     await quiet(chosen);
-    await chosen.evaluate(`{
-      const input = document.getElementById("daily-prompt");
-      input.closest("details").open = true;
-      input.scrollIntoView({ block: "center", behavior: "instant" });
-    }`);
     await select(chosen, target);
     await notice(chosen, previous, true);
     await chosen.page("Network.enable");

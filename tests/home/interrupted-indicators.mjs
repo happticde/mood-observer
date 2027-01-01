@@ -40,9 +40,13 @@ function interrupt(account, index, fromPhone, position = "last") {
 }
 
 async function ready(ui, color) {
-  assert.ok(await ui.evaluate(`document.querySelector("#events .record-indicator:enabled")?.checkVisibility() &&
-    document.querySelector("#events .edit-indicator").innerText === "Edit"`),
-    "Successive edits must not disable recording or offer Resolve");
+  assert.ok(await ui.evaluate(`document.querySelector("#events .record-indicator:enabled")?.checkVisibility()`),
+    "Successive edits must not disable recording");
+  await ui.enter("settings");
+  await ui.enter("manage-indicators");
+  assert.equal(await ui.evaluate('document.querySelector(".configured-indicator .edit-indicator").innerText'), "Edit",
+    "Successive edits must not offer Resolve");
+  await ui.enter("close-settings");
   assert.deepEqual(await group(ui, "events"), [
     { name: pause, mode: "event", color, star: "false", visible: true },
   ]);

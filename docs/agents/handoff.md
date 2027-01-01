@@ -29,6 +29,13 @@ After UI1–UI6 merge, repeat R1 on one reviewed candidate, including the
 authorized [physical Android run](dev-env.md#desktop-and-android-together)
 and the owner's uncoached trial. R2 stays on hold.
 
+**Today · [UI2 #123](https://github.com/happticde/mood-observer/issues/123#issuecomment-8287487323).**
+Use the [favorite among ten choices](dev-env.md#offer-the-daily-check-in)
+for the next lake comparisons. Keep the question open and the signal
+hidden during capture. [Edit indicators and favorites](dev-env.md#personal-indicators)
+through Settings. Carry this layout into the [question](https://github.com/happticde/mood-observer/issues/124)
+and [history](https://github.com/happticde/mood-observer/issues/125) changes.
+
 **Interrupted edits · [#115](https://github.com/happticde/mood-observer/issues/115).**
 The [third R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8240622739)
 blocked recording when one writer's last edit arrived before its predecessor.

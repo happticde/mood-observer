@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { interrupt } from "../offline/interrupt.mjs";
-import { answer, clock, comparison, hidden, network, participants, pause, question, result, showDay }
+import { answer, clock, comparison, hidden, network, participants, question, result, showDay }
   from "./daily-signal.mjs";
 import { checkNetwork, checkPublisher, observe, rows, signIn, unlock } from "./home-sync.mjs";
-import { change, sync } from "./indicators.mjs";
+import { change, favorite, sync } from "./indicators.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
 import { choose, record } from "./quick-capture.mjs";
 import { chooseAppearance, retained, visualStates } from "./appearance.mjs";
 
 export const phonePrompt = fixture => dailyPrompt(fixture, "phone");
 export const desktopPrompt = fixture => dailyPrompt(fixture, "desktop");
+const pause = "Short break";
 
 export { preference, quiet, readyToRecord, select };
 
@@ -37,7 +38,7 @@ async function preference(ui, expected) {
 }
 
 async function select(ui, target, pending = 1) {
-  await ui.evaluate('document.querySelector("#daily-prompt").closest("details").open = true');
+  await ui.enter("settings");
   await ui.wait("daily-prompt");
   await ui.evaluate(`{
     const input = document.getElementById("daily-prompt");
@@ -46,6 +47,7 @@ async function select(ui, target, pending = 1) {
   }`);
   await ui.expect("count", pending + " pending");
   await preference(ui, target);
+  await ui.enter("close-settings");
 }
 
 async function dailyPrompt(fixture, target) {
@@ -65,13 +67,13 @@ async function dailyPrompt(fixture, target) {
   await fixture.desktop(tab => phone("first", async right => {
     const left = screen(tab);
     await enroll(left, user, fixture.audit);
-    await change(left, pause, "green", "event");
-    if (mobile) {
-      for (let i = 1; i < 6; ++i) await change(left, "Event " + i, "green", "event");
-      for (let i = 1; i <= 4; ++i) await change(left, "Attribute " + i, "green", "daily");
-    }
+    for (const name of ["Walk", "Stretch", "Restless", "Time pressure", "Overload", pause])
+      await change(left, name, name === "Overload" ? "red" : ["Restless", "Time pressure"].includes(name) ? "yellow" : "green", "event");
+    for (const name of ["Slept well", "Lunch break", "Overtime", "Headache"])
+      await change(left, name, name === "Headache" ? "red" : "green", "daily");
+    await favorite(left, pause);
     await choose(left, "tap");
-    await pair(left, right);
+    await pair(left, right, pause);
     await signIn(right, applicant);
     await observe(left);
     for (const ui of [left, right]) {
@@ -81,8 +83,10 @@ async function dailyPrompt(fixture, target) {
     }
     if (fixture.audit) {
       const before = JSON.stringify(await rows(left, user.account));
+      await left.enter("settings");
       assert.ok(await left.evaluate(`(${interrupt})("quota", "#daily-prompt", "desktop")`));
       await left.expect("setup-error", "Storage full");
+      await left.enter("close-settings");
       assert.ok(JSON.stringify(await rows(left, user.account)) === before, "Failed preference changed storage");
       await preference(left, "off");
       await quiet(left);
@@ -171,6 +175,9 @@ async function dailyPrompt(fixture, target) {
   await reopen(midnight, async (chosen, away) => {
     await question(chosen);
     await quiet(away);
+    const first = '#events .indicator:first-child';
+    assert.ok(await chosen.evaluate(`document.querySelector('${first}[data-favorite="true"][data-name="Short break"]')
+      ?.checkVisibility() && !document.querySelector('${first} .repeat')`), "Expected today's favorite with no prior count");
     for (const offline of [false, true]) {
       await network(chosen, offline);
       await checkPublisher(chosen, !offline);
@@ -178,6 +185,7 @@ async function dailyPrompt(fixture, target) {
       await record(chosen, selected, mobile, target + (offline ? " offline" : " online") + " during daily prompt",
         pause, { scroll: false });
       await question(chosen);
+      assert.equal(await chosen.evaluate(`document.querySelector('${first} .repeat')?.innerText`), offline ? "2" : "1");
     }
     await chosen.expect("count", "2 pending");
     if (mobile) {

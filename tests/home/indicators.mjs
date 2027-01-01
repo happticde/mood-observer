@@ -8,6 +8,8 @@ const events = ["Short break", "Read a page", "Short walk", "Gentle stretch", "M
 const daily = ["Well rested", "Focused day", "Time outdoors", "Quiet evening"];
 const otherName = "Separate routine";
 const earlierName = "Earlier reading", pairedName = "Read a page";
+const longNames = ["A", "B"].map(end => "Quiet walk along the lake before the afternoon meeting " + end);
+const additions = ["Quiet morning", "Quiet afternoon"];
 const random = () => randomBytes(24).toString("hex");
 const tile = name => `.indicator[data-name="${name}"]`;
 
@@ -18,9 +20,20 @@ async function click(ui, selector) {
   await ui.evaluate(`${button}.click()`);
 }
 
-export async function change(ui, name, color, mode, previous) {
-  if (previous) await click(ui, tile(previous) + " .edit-indicator");
+async function edit(ui, previous) {
+  await ui.enter("settings");
+  await ui.enter("manage-indicators");
+  if (previous) await click(ui, `.configured-indicator[data-name="${previous}"] .edit-indicator`);
   else await ui.enter("add-indicator");
+}
+
+export async function change(ui, name, color, mode, previous) {
+  await edit(ui, previous);
+  await saveIndicator(ui, name, color, mode);
+  await ui.enter("close-settings");
+}
+
+async function saveIndicator(ui, name, color, mode) {
   await ui.fill("indicator-name", name);
   for (const [field, value] of [["color", color], ["mode", mode]]) {
     await ui.evaluate(`{
@@ -31,6 +44,7 @@ export async function change(ui, name, color, mode, previous) {
   }
   await ui.enter("save-indicator");
   await ui.expect("save-result", "Indicator saved locally.");
+  await ui.wait("add-indicator");
   assert.ok(!await ui.visible("indicator-name"), "Indicator editor still open after saving");
 }
 
@@ -69,25 +83,45 @@ async function duplicate(ui, account) {
   await ui.enter("add-indicator");
   await ui.fill("indicator-name", " SHORT BREAK ");
   await ui.accessible("alert");
+  assert.equal(await ui.text("save-result"), "", "Previous success remained on an invalid draft");
   assert.ok(await ui.evaluate(`document.getElementById("save-indicator").disabled &&
     document.getElementById("indicator-name").getAttribute("aria-invalid") === "true"`));
   await ui.enter("cancel-indicator");
   await ui.wait("add-indicator");
+  await ui.enter("close-settings");
   assert.ok(JSON.stringify(await rows(ui, account)) === before, "Duplicate name changed local settings");
 }
 
-export async function favorite(ui, name) {
-  if (name === "Short break" && !await ui.evaluate(`!!document.querySelector('${tile(name)}')?.checkVisibility()`))
-    await click(ui, "#daily .next-page");
-  await click(ui, tile(name) + " .favorite-indicator");
+export async function favorite(ui, name, overflow = "daily") {
+  await ui.enter("settings");
+  await ui.enter("favorites");
+  await ui.wait("edit-favorites");
+  assert.ok(!await ui.evaluate('!!document.querySelector(".record-indicator, #save")'),
+    "Recording still available during favorites editing");
+  if (!await ui.evaluate(`!!document.querySelector('${tile(name)}')?.checkVisibility()`))
+    await click(ui, "#" + overflow + " .next-page");
+  const order = () => ui.evaluate('Array.from(document.querySelectorAll(".indicator"), item => item.dataset.name)');
+  const before = await order();
+  const selector = tile(name) + " .favorite-indicator";
+  const pressed = () => ui.evaluate(`document.querySelector('${selector}').ariaPressed`);
+  const wasFavorite = await pressed();
+  await click(ui, selector);
   await ui.expect("save-result", "Favorite saved locally.");
+  assert.equal(await pressed(), wasFavorite === "true" ? "false" : "true");
+  assert.deepEqual(await order(), before, "Favorite moved before editing finished");
+  if (name === "Tea break") {
+    await ui.enter("settings");
+    await ui.enter("favorites");
+    assert.deepEqual(await order(), before, "Reopening favorites moved a choice before Done");
+  }
+  await ui.enter("edit-favorites");
 }
 
 // Drive real pointer events in the desktop fixture. A horizontal drag
 // begins over the same button as a hold but must only turn the page.
-async function pointer(ui, swipe) {
+async function pointer(ui, gesture, name = "Short break") {
   const { x, y } = await ui.evaluate(`(() => {
-    const button = document.querySelector('${tile("Short break")} .record-indicator');
+    const button = document.querySelector('${tile(name)} .record-indicator');
     button.scrollIntoView({ block: "center", behavior: "instant" });
     const box = button.getBoundingClientRect();
     return { x: box.right - 12, y: box.top + box.height / 2 };
@@ -96,13 +130,22 @@ async function pointer(ui, swipe) {
     type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1,
   });
   await send("mousePressed", x);
-  if (swipe) await send("mouseMoved", x - 60);
+  if (gesture === "swipe") await send("mouseMoved", x - 60);
   else await until(() => ui.evaluate('!!document.querySelector(".record-indicator.ready")'), "No release cue");
-  await send("mouseReleased", swipe ? x - 60 : x);
+  if (gesture === "scroll") {
+    // Cancelling the gesture also removes the old confirmation. Scroll
+    // anchoring can then reduce scrollY again before the next poll.
+    await ui.evaluate(`window.scrolled = false;
+      window.addEventListener("scroll", () => { window.scrolled = true; }, { once: true })`);
+    await ui.page("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: 16 });
+    await until(() => ui.evaluate("window.scrolled"), "Stationary pointer did not scroll");
+    assert.ok(!await ui.evaluate('!!document.querySelector(".record-indicator.ready")'), "Scroll left the hold active");
+  }
+  await send("mouseReleased", gesture === "swipe" ? x - 60 : x);
 }
 
 async function capture(ui, hold = false) {
-  if (hold) await pointer(ui, false);
+  if (hold) await pointer(ui, "hold");
   else await click(ui, tile("Short break") + " .record-indicator");
   await ui.expect("save-result", "Short break saved locally.");
 }
@@ -120,9 +163,12 @@ export async function group(ui, id) {
   return ui.evaluate(`Array.from(document.querySelectorAll("#${id} .indicator"))
     .filter(item => item.checkVisibility())
     .map(item => {
-      const { name, mode, color } = item.dataset;
-      const star = item.querySelector(".favorite-indicator").getAttribute("aria-pressed");
-      return { name, mode, color, star, visible: item.innerText.includes(name) && item.innerText.includes(color) };
+      const { name, mode, color, favorite: star } = item.dataset;
+      const button = item.querySelector(".record-indicator");
+      const visible = button.checkVisibility() && button.innerText.includes(name) &&
+        button.querySelector(".color").textContent.includes(color) &&
+        button.scrollWidth <= button.clientWidth + 1 && button.scrollHeight <= button.clientHeight + 1;
+      return { name, mode, color, star, visible };
     })`);
 }
 
@@ -138,7 +184,7 @@ async function settings(ui, { revised = false, eventStar = false, swipe = false 
   if (revised) assert.equal(second[0].name, "Short break");
   const all = [...first, ...second];
   if (revised) {
-    if (swipe) await pointer(ui, true);
+    if (swipe) await pointer(ui, "swipe");
     else await click(ui, "#daily .next-page");
     const page = await group(ui, "daily");
     assert.equal(page.length, 1);
@@ -158,6 +204,62 @@ async function settings(ui, { revised = false, eventStar = false, swipe = false 
     assert.equal(star, String(favorite));
   }
   assert.ok(await ui.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Indicator layout overflows");
+}
+
+// The phone already has five events and five daily choices. Add two events
+// distinguished only by their final letter and overflow both groups at once.
+async function overflow(ui) {
+  await ui.page("Emulation.setDeviceMetricsOverride",
+    { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
+  for (const name of longNames) await change(ui, name, "green", "event");
+  const first = await group(ui, "events"), attributes = await group(ui, "daily");
+  assert.equal(first.length, 6);
+  assert.equal(first.at(-1).name, longNames[0]);
+  assert.equal(attributes.length, 4);
+  await pointer(ui, "scroll", first[0].name);
+  assert.ok(await ui.evaluate('!document.querySelector(".record-indicator:disabled")'), "Scroll started a save");
+  await ui.expect("count", "2 pending");
+  await pointer(ui, "swipe", first[0].name);
+  const last = await group(ui, "events");
+  assert.deepEqual(last.map(item => item.name), [longNames[1]]);
+  assert.deepEqual(await group(ui, "daily"), attributes);
+  await pointer(ui, "swipe");
+  assert.deepEqual(await group(ui, "events"), last);
+  const fifth = await group(ui, "daily");
+  assert.equal(fifth.length, 1);
+  await click(ui, "#events .previous-page");
+  assert.deepEqual(await group(ui, "events"), first);
+  assert.deepEqual(await group(ui, "daily"), fifth);
+  await click(ui, "#daily .previous-page");
+  for (const name of longNames) await favorite(ui, name, "events");
+  const reordered = await group(ui, "events");
+  assert.deepEqual(reordered.slice(0, 2).map(item => item.name), [...longNames].reverse());
+  assert.ok(reordered.every(item => item.visible), "Long names must be readable side by side");
+  assert.deepEqual(await group(ui, "daily"), attributes);
+  await ui.expect("count", "4 pending");
+
+  // Two new choices can arrive from settings or sync while stars are open.
+  await ui.enter("settings");
+  await ui.enter("favorites");
+  for (const name of additions) await change(ui, name, "green", "daily");
+  await favorite(ui, additions[1]);
+  assert.equal((await group(ui, "daily"))[0].name, additions[1]);
+  await ui.expect("count", "7 pending");
+}
+
+async function lockDuringEdit(ui) {
+  await edit(ui, pairedName);
+  await ui.fill("indicator-name", "Unfinished change");
+  await ui.evaluate(`{
+    const now = Date.now;
+    Date.now = () => now() + 301000;
+    document.dispatchEvent(new Event("visibilitychange"));
+    Date.now = now;
+    void 0;
+  }`);
+  await ui.wait("unlock");
+  assert.ok(!await ui.evaluate('!!document.querySelector("dialog[open], #indicator-name, .configured-indicator, .indicator")'),
+    "Idle lock left account choices or an unfinished edit open");
 }
 
 async function history(ui, expected, earlier) {
@@ -194,7 +296,7 @@ export async function indicators({ desktop, phone, quit, invitation, committed, 
   const applicant = { ...user, passphrase: random() };
   const green = "green event confirmed", red = "red daily confirmed";
   let draft, original, final, earlier;
-  audit?.local(applicant.passphrase, ...events, ...daily, otherName, earlierName);
+  audit?.local(applicant.passphrase, ...events, ...daily, otherName, earlierName, ...longNames, ...additions);
 
   async function isolated(ui) {
     assert.ok(JSON.stringify(await rows(ui, other.account)) === draft, "Other account's settings changed");
@@ -223,7 +325,11 @@ export async function indicators({ desktop, phone, quit, invitation, committed, 
     await observe(left);
     // Supersede the version in the pairing snapshot without sending its history.
     for (const name of events) await change(left, name, "green", "event", name === pairedName ? pairedName : undefined);
-    for (const name of daily) await change(left, name, "yellow", "daily");
+    await edit(left);
+    for (const name of daily) {
+      if (name !== daily[0]) await left.enter("add-indicator");
+      await saveIndicator(left, name, "yellow", "daily");
+    }
     await duplicate(left, user.account);
     await settings(left);
     await history(left, [], earlier);
@@ -294,9 +400,15 @@ export async function indicators({ desktop, phone, quit, invitation, committed, 
       assert.deepEqual(await history(ui, [green, green, red], ui === left ? earlier : undefined), final);
       await ui.expect("count", "0 pending");
     }
+    if (audit) {
+      await overflow(right);
+      assert.deepEqual(await history(right, [green, green, red]), final);
+    }
     await isolated(right);
-    await right.enter("lock");
+    await lockDuringEdit(right);
     await unlock(right, other);
+    await right.expect("count", "1 pending");
+    await isolated(right);
     assert.deepEqual(await group(right, "events"), [
       { name: otherName, mode: "event", color: "yellow", star: "false", visible: true },
     ]);

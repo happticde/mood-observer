@@ -6,6 +6,7 @@
   import AppHeader from "./AppHeader.svelte";
   import Lake from "./Lake.svelte";
   import Indicators from "./Indicators.svelte";
+  import IndicatorSettings from "./IndicatorSettings.svelte";
   import LocalHistory from "./LocalHistory.svelte";
   import DailySignal from "./DailySignal.svelte";
   import PhonePairing from "./PhonePairing.svelte";
@@ -41,6 +42,26 @@
     if (history && manualDay && day !== manualDay) manualDay = "";
   });
   const indicators = $derived(history?.indicatorsFor(day) ?? []);
+  let header: ReturnType<typeof AppHeader>;
+  let picker = $state<ReturnType<typeof Indicators>>();
+  let settingsOpen = $state(false);
+  let managing = $state(false);
+  const repeats = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const entry of history?.entries ?? []) {
+      if (entry.day !== day || entry.indicator.mode !== "event") continue;
+      const id = entry.indicator.id;
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  });
+
+  function settings(open: boolean) {
+    settingsOpen = open;
+    managing = false;
+    if (open) result = "";
+  }
+
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const zones = [...new Set(["UTC", localZone, ...Intl.supportedValuesOf("timeZone")])];
   let setupZone = $state(localZone);
@@ -67,6 +88,7 @@
   }
 
   function locked() {
+    if (settingsOpen) header.close();
     generation++;
     window.clearTimeout(timer);
     deadline = 0;
@@ -318,6 +340,7 @@
       history = undefined;
       fragment = "";
     } else restart();
+    if (settingsOpen) header.close();
     selected = id;
     forSync = sync;
     startDeadline();
@@ -381,7 +404,37 @@
   }
 </script>
 
-<AppHeader pending={history?.pending} lock={history ? () => browser.lock() : undefined} />
+{#snippet feedback()}
+  {#if busy}<p role="status">Working…</p>{/if}
+  {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
+  <p id="save-result" role="status">{result}</p>
+{/snippet}
+<AppHeader bind:this={header} pending={history?.pending} lock={history ? () => browser.lock() : undefined}
+  onSettings={settings} {managing}>
+  {#if history}
+    {#if settingsOpen}<div class="settings-feedback">{@render feedback()}</div>{/if}
+    <IndicatorSettings items={indicators} activation={history.activation} prompt={history.prompt} paired={history.paired}
+      {busy} bind:managing favorites={() => { header.close(); picker?.editFavorites(); }}
+      clearFeedback={() => { result = failure = ""; }}
+      changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", "setting")}
+      changePrompt={choice => write(() => browser.setPrompt(choice), "Daily check-in preference saved locally.", "setting")}
+      configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", "setting")}>
+      {#if history.canChangeZone}
+        <details>
+          <summary>Account time zone · <span id="current-zone">{history.configuration.zone}</span></summary>
+          <p>New entries use this zone. Existing dates and the phone’s history access stay the same.</p>
+          <label for="zone">New time zone</label>
+          <select id="zone" disabled={busy} bind:value={newZone}>
+            {#each zones as zone}<option>{zone}</option>{/each}
+          </select>
+          <button id="apply-zone" class="secondary" disabled={busy || !newZone || newZone === history.configuration.zone}
+            onclick={() => write(() => browser.changeZone(newZone),
+              "Time zone saved locally. Sync both devices to share it.", "zone")}>Change time zone</button>
+        </details>
+      {/if}
+    </IndicatorSettings>
+  {/if}
+</AppHeader>
 
 <article class={{ setup: step !== "active" }} aria-labelledby="setup-title">
   <div class="hero">
@@ -476,7 +529,7 @@
       <input id="invitation" type="password" autocomplete="off" disabled={busy} bind:value={invitation} />
     {:else if step === "active" && history}
       <div class="feedback">
-        {@render feedback()}
+        {#if !settingsOpen}{@render feedback()}{/if}
         {#if history.handover}
           <p id="prompt-handover" role="status">
             {#if history.handover.toPeer}
@@ -497,26 +550,9 @@
           ask={() => { refresh(); manualDay = day; result = failure = ""; }}
           dismiss={() => { refresh(); manualDay = ""; }} />
         <div class="capture">
-          <Indicators items={indicators} activation={history.activation} prompt={history.prompt} paired={history.paired}
-            {busy} record={save}
-            clearResult={() => { result = ""; }}
-            changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", "setting")}
-            changePrompt={choice => write(() => browser.setPrompt(choice), "Daily check-in preference saved locally.", "setting")}
-            configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", "setting")}
+          <Indicators bind:this={picker} items={indicators} activation={history.activation} {repeats}
+            {busy} record={save} clearResult={() => { result = ""; }}
             favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", "setting")} />
-          {#if history.canChangeZone}
-            <details>
-              <summary>Account time zone · <span id="current-zone">{history.configuration.zone}</span></summary>
-              <p>New entries use this zone. Existing dates and the phone’s history access stay the same.</p>
-              <label for="zone">New time zone</label>
-              <select id="zone" disabled={busy} bind:value={newZone}>
-                {#each zones as zone}<option>{zone}</option>{/each}
-              </select>
-              <button id="apply-zone" class="secondary" disabled={busy || !newZone || newZone === history.configuration.zone}
-                onclick={() => write(() => browser.changeZone(newZone),
-                  "Time zone saved locally. Sync both devices to share it.", "zone")}>Change time zone</button>
-            </details>
-          {/if}
         </div>
         <div class="history">
           <LocalHistory {history} {busy} undo={id => write(() => browser.undo(id), "Event undone locally.")}
@@ -585,11 +621,6 @@
         {/if}
       </div>
     {/if}
-    {#snippet feedback()}
-      {#if busy}<p role="status">Working…</p>{/if}
-      {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
-      <p id="save-result" role="status">{result}</p>
-    {/snippet}
     <footer>
       <div>
         <strong id="access">{step === "pair" && forSync ? "History hidden" : !history ? "History locked" : history.access === "limited"
@@ -600,8 +631,8 @@
           <div id="count">0 pending for this setup</div>
         {/if}
       </div>
-      {#if step !== "locked" && step !== "opening" && step !== "pair" && !indicators.length}
-        <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={() => save()}>Save short break</button>
+      {#if step !== "locked" && step !== "opening" && step !== "pair" && step !== "active"}
+        <button id="save" class="secondary" disabled={busy} onclick={() => save()}>Save short break</button>
       {/if}
     </footer>
     {#if step !== "active"}{@render feedback()}{/if}
@@ -631,7 +662,8 @@
   #sync-actions > strong { display: block; margin-bottom: .75rem; }
   #save-result { margin-bottom: 0; }
   .feedback { position: sticky; top: 0; z-index: 1; background: var(--page); }
-  .feedback :is(p, #save-result) { margin: 0; }
+  .settings-feedback { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+  .feedback p, .settings-feedback p { margin: 0; }
   .feedback p:not(:empty) { padding-block: .4rem; }
   #prompt-handover { font-size: .9rem; font-weight: 600; color: var(--accent); }
   @media (max-width: 720px) {
