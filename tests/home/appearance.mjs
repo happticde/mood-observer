@@ -29,7 +29,15 @@ async function scene(ui, name, mode) {
     const x = lake.left + lake.width * 451 / 640, y = lake.top + lake.height * 113 / 330;
     return [...context.getImageData(x, y, 1, 1).data];
   })()`);
-  assert.deepEqual(pixel, mode === "dark" ? [236, 237, 218, 255] : [255, 220, 155, 255], name + " moon or sun");
+  checkPaint(pixel, mode, name);
+}
+
+export function checkPaint(pixel, mode, name) {
+  const expected = mode === "dark" ? [236, 237, 218] : [255, 220, 155];
+  // Linux Chrome painted the moon's red channel at 235 instead of 236.
+  // Allow rounding only in the screenshot. Computed palette colors stay exact.
+  assert.ok(pixel[3] === 255 && expected.every((value, i) => Math.abs(pixel[i] - value) <= 1),
+    name + " moon or sun, got " + pixel);
 }
 
 function layout(setup) {
