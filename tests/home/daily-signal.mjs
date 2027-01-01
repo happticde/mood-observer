@@ -5,6 +5,7 @@ import { checkNetwork, checkPublisher, observe, pairByScan, rows, signIn, unlock
 import { change, sync } from "./indicators.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
 import { choose, record } from "./quick-capture.mjs";
+import { signalViews } from "./appearance.mjs";
 
 export { answer, capture, clock, comparison, hidden, network, participants, pause, question, red, result, showDay, undo };
 
@@ -26,20 +27,22 @@ async function announcements(ui) {
     .map(content);
 }
 
-async function hidden(ui) {
-  await ui.accessible("button", "Skip for today");
+async function hidden(ui, action = "Skip for today") {
+  await ui.accessible("button", action);
+  assert.equal(await ui.text("skip-today"), action);
   assert.ok(await ui.evaluate('!document.querySelector("#signal")?.textContent.trim()'));
   assert.ok(!await ui.visible("comparisons"));
   const confirmation = await ui.text("save-result");
   assert.doesNotMatch([confirmation, ...await announcements(ui)].join(" "), /\b(green|yellow|red|unknown|provisional)\b/i);
 }
 
-async function question(ui) {
+async function question(ui, action) {
   await ui.expect("question", "How does today feel?");
-  assert.ok(await ui.evaluate(`["green", "yellow", "red"].every(color =>
-    document.querySelector('#answer-' + color + ':enabled:not([aria-pressed="true"])')?.checkVisibility())`),
-    "Expected three available answers without a selection");
-  await hidden(ui);
+  assert.deepEqual(await ui.evaluate(`Array.from(document.querySelectorAll(
+    '.answers button:enabled:not([aria-pressed="true"])'), button =>
+    button.querySelector('svg')?.checkVisibility() && button.innerText.trim())`),
+    ["Green", "Yellow", "Red"], "Expected three labeled faces without a selection");
+  await hidden(ui, action);
 }
 
 async function answer(ui, impression, competing) {
@@ -60,13 +63,20 @@ async function comparison(ui, ...expected) {
   const items = await ui.evaluate(`Array.from(document.querySelectorAll("#comparisons li"), item => {
     const time = item.querySelector("time");
     const previous = item.previousElementSibling ?? document.querySelector("#signal");
-    return { text: item.innerText, at: time?.dateTime,
+    const summary = item.querySelector("summary");
+    const reason = item.querySelector("details p");
+    if (!summary?.checkVisibility() || reason?.checkVisibility()) return {};
+    summary.click();
+    const explanation = reason?.checkVisibility() && reason.innerText;
+    summary.click();
+    return { text: item.innerText, explanation, at: time?.dateTime,
       gap: item.getBoundingClientRect().top - previous.getBoundingClientRect().bottom,
       visible: item.checkVisibility() && time?.checkVisibility() && /\\d{1,2}:\\d{2}/.test(time.innerText) };
   })`);
   assert.equal(items.length, expected.length);
   for (const [i, { device, impression, signal, reason, provisional, at, zone, pending }] of expected.entries()) {
     const row = items[i];
+    assert.ok(row.explanation, "Expected an expandable explanation for each saved result");
     assert.ok(row.visible, "Check-in or capture time hidden");
     assert.ok(row.text.includes(device), "Wrong check-in device or order");
     // At 2.625x Chrome reported a 0.000016 CSS px overlap for touching edges.
@@ -80,8 +90,9 @@ async function comparison(ui, ...expected) {
     if (pending !== undefined) assert.ok(row.text.includes(pending ? "Pending sync" : "On home server"));
     assert.ok(includes("My impression " + impression), "Wrong personal impression");
     assert.ok(includes("Result at check-in " + signal), "Wrong saved result");
-    assert.ok(row.text.includes(reason), "Original explanation lost");
-    for (const name of [pause, yellow, red, second, "Short break"]) assert.equal(row.text.includes(name), name === reason);
+    assert.ok(row.explanation.includes(reason), "Original explanation lost");
+    for (const name of [pause, yellow, red, second, "Short break"])
+      assert.equal(row.explanation.includes(name), name === reason);
     assert.equal(row.text.includes("Provisional"), provisional);
   }
 }
@@ -150,10 +161,11 @@ async function participants({ phone: visit, invitation, committed, audit }, name
     assert.ok(JSON.stringify(await rows(ui, other.account)) === draft, "Other account's pending edit changed");
     assert.equal(await committed(other.account), 0);
   }
-  async function pair(left, right, expected = pause) {
+  async function pair(left, right, expected = pause, prepareOther) {
     await enroll(right, other, audit);
     await right.enter("save");
     await right.expect("count", "1 pending");
+    if (prepareOther) await prepareOther(right);
     draft = JSON.stringify(await rows(right, other.account));
     await right.enter("lock");
     await right.wait("unlock");
@@ -244,7 +256,7 @@ export async function dailySignal(fixture) {
     await result(right, "●", "Green", [pause]);
     // A skip allows a later manual answer. Hide the result again while asking.
     await right.enter("check-in");
-    await question(right);
+    await question(right, "Close");
     await right.evaluate(clock(now) + "void 0");
     await answer(right, "yellow");
     await result(right, "●", "Green", [pause]);
@@ -275,7 +287,7 @@ export async function dailySignal(fixture) {
     await question(left);
     await sync(left);
     // Today's decision arrived, but the local question must stay open.
-    await question(left);
+    await question(left, "Close");
     const received = JSON.stringify(await rows(left, user.account));
     await left.enter("skip-today");
     await result(left, "◆", "Red", [red], false);
@@ -284,7 +296,7 @@ export async function dailySignal(fixture) {
     // With a decision already known, skipping closes the question without
     // a write. Cross midnight just before the click, ahead of the timer.
     await left.enter("check-in");
-    await question(left);
+    await question(left, "Close");
     assert.ok(await left.evaluate(clock(now + 86400000) + `(async () => {
       document.getElementById("skip-today").click();
       await Promise.resolve();
@@ -395,6 +407,7 @@ async function independentChecks(fixture, mobileFirst) {
     reason: pause, provisional: true, pending: false };
   const later = { device: "Desktop", at: at(30000), zone, impression: "● Green", signal: "◆ Red",
     reason: red, provisional: false, pending: false };
+  const otherDay = { at: at(2 * 86400000) };
   const operations = async ui => (await rows(ui, user.account)).records.map(row => row.key.at(-1));
   async function saveAnswer(ui, color) {
     const before = await operations(ui);
@@ -414,7 +427,14 @@ async function independentChecks(fixture, mobileFirst) {
     excluded = await saveAnswer(left, "red");
     await showDay(left, later);
     await hidden(left);
-    await pair(left, right);
+    await pair(left, right, pause, async ui => {
+      // This separate account has a pending break and a skip on a different day.
+      await showDay(ui, otherDay);
+      await ui.enter("skip-today");
+      await ui.expect("count", "2 pending");
+      await result(ui, "?", "Unknown", [], false);
+      await ui.evaluate("window.Date = RealDate; delete window.RealDate");
+    });
     for (const ui of [left, right]) {
       await ui.page("Network.enable");
       await network(ui, true);
@@ -498,6 +518,7 @@ async function independentChecks(fixture, mobileFirst) {
       await reconnect(ui, who);
       await sync(ui);
       if (round === 2) await both(ui, false);
+      if (audit && !mobileFirst && round === 2 && who === user) await signalViews(ui, "comparisons");
     });
   }
   for (const who of [user, applicant]) await visit(who, async ui => {
@@ -527,7 +548,10 @@ async function independentChecks(fixture, mobileFirst) {
       await ui.evaluate("window.Date = RealDate; delete window.RealDate");
       await unlock(ui, other);
       await hidden(ui);
-      await ui.expect("count", "1 pending");
+      await ui.expect("count", "2 pending");
+      await showDay(ui, otherDay);
+      await result(ui, "?", "Unknown", [], false);
+      assert.ok(!await ui.visible("comparisons"));
     }
   }, true);
   console.log("Independent impressions passed (" + name + "). Lost answer reply, retry, undo, cold restart and limited history.");

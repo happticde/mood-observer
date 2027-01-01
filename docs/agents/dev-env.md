@@ -201,8 +201,8 @@ the shared layout and colors. The fast suite reproduces all six pages.
 The [home test instance](#home-test-instance) runs the separate
 [integrated checks](../../tests/home/appearance.mjs) in Chrome. Use
 `sh tests/postgres/check-isolation.sh 18 --home` for both setup and Today.
-For local visual comparison, save the same twelve synthetic screenshots
-to a fresh directory outside the checkout.
+For local visual comparison, save all 30 synthetic screenshots to a
+fresh directory outside the checkout.
 
 ```sh
 preview=$(mktemp -d)
@@ -236,6 +236,15 @@ stays dark, including after Android force-stops Chrome. Both the
 simulated phone and the Android check-ins job
 exercise separate choices. The fixed viewport checks use desktop Chrome.
 Keep the physical phone and owner verdict for [R1](https://github.com/happticde/mood-observer/issues/67).
+
+Compare five states in each size and palette. Start with `setup` and
+`today` (the unanswered question). In `answered` and `skipped`, one
+**Overload** and three **Short break** entries give the same red signal.
+Only the answer adds a green impression. In `comparisons`, the newer
+desktop check-in appears above the phone's earlier provisional green
+result. **Reason at check-in** expands each saved explanation separately.
+The [paired checks](../../tests/home/daily-signal.mjs) open each reason
+and check the deciding names again after a correction and offline restart.
 
 ### Home update and restore
 
@@ -596,8 +605,8 @@ Use **Check in** on either device with automatic prompting off.
    again. Give a yellow impression. Verify **Result at check-in** with
    provisional green, the original reason, time and device. Restart offline.
    On the desktop open the question before signing in. Sync the phone and
-   desktop. The question stays open on the desktop until a deliberate skip.
-   This adds no second decision. Repeat the dismissal just across midnight
+   desktop. The manual question stays open. **Close** reveals the received
+   decision without writing a second one. Repeat just across midnight
    before the timer refreshes. Yesterday's result must not appear. After
    replay and offline restart both devices show live red and the same
    earlier comparison on the original day.
@@ -638,7 +647,8 @@ each sync order.
 3. Undo red on desktop offline, sync twice on each device and reopen
    offline. Expect one green pause and both original comparisons. The
    next day starts empty. The phone must never receive the earlier
-   desktop check-in. The other account keeps its pending draft.
+   desktop check-in. The other account keeps its pending break and a
+   separate day's skip. Unlock it to check both days.
 
 The [daily model](../../tests/devices/check_daily_signal.mjs) also
 reverses capture order, ties timestamps, replays batches and checks
@@ -667,7 +677,7 @@ and disposable profiles. Repeat with a new pair for each selection.
    one break in under five seconds and leave the question open.
 3. Answer yellow. Reopen offline and verify the original green result.
    The disconnected peer stays quiet. Open **Check in** there and sync.
-   The manual question stays open. Dismiss it and check one comparison
+   The manual question stays open. Choose **Close** and check one comparison
    on both devices. On another day skip, reopen and sync. Expect an
    unknown signal with no impression. On a fresh day, skip on the peer.
    Sync closes the automatic question and shows the same unknown result.
@@ -680,7 +690,11 @@ and disposable profiles. Repeat with a new pair for each selection.
 
 Desktop Chrome also simulates a failed setting write and an interrupted
 local marker. Check storage before and after each failure. The next
-unlock can retry the interrupted offer. Separate the 320-pixel layout,
+unlock can retry the interrupted offer. On two more days, record the
+[same four events](#lake-appearance) offline before answering. Reopen
+unanswered and give a green impression manually on one day. Skip on the
+other. Reopen both offline to check the red result without a new prompt.
+Separate the 320-pixel layout,
 Android emulator and physical phone results.
 
 ### Switch the daily prompt device
@@ -693,7 +707,8 @@ pair per direction and keep an unrelated draft on the phone.
 
 1. Sync the old choice, disconnect that browser and start a new account
    day. Choose the current device. Check the named warning, question
-   and first break without scrolling. While this choice is still local,
+   and first break without scrolling. Check the warning in Settings and
+   again after closing the dialog. While this choice is still local,
    the notice asks you to sync here first. Time one action online and offline.
    The signal stays hidden in the page and announcements.
 2. Sync twice and reopen offline. The notice stays until the previous
