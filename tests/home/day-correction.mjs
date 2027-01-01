@@ -14,6 +14,7 @@ const network = (ui, offline) => ui.page("Network.emulateNetworkConditions", {
 const button = id => `#entries li[data-operation="${id}"] .move`;
 
 async function zone(ui, name) {
+  await ui.enter("settings");
   await ui.evaluate('document.querySelector("#zone").closest("details").open = true');
   await ui.wait("zone");
   await ui.evaluate(`{
@@ -24,6 +25,7 @@ async function zone(ui, name) {
   await ui.enter("apply-zone");
   await ui.expect("current-zone", name);
   await ui.expect("save-result", "Time zone saved locally.");
+  await ui.enter("close-settings");
 }
 
 export async function list(ui) {
@@ -279,7 +281,9 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     await network(right, false);
     for (const ui of [right, right, left]) {
       await sync(ui);
+      if (ui === left) await ui.enter("settings");
       await ui.expect("current-zone", west);
+      if (ui === left) await ui.enter("close-settings");
       await expectList(ui, [boundary, selected, twin]);
     }
     const restricted = (await list(right)).find(row => row.id === boundary.id);

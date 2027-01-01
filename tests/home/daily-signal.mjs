@@ -81,7 +81,7 @@ async function comparison(ui, ...expected) {
     assert.ok(includes("My impression " + impression), "Wrong personal impression");
     assert.ok(includes("Result at check-in " + signal), "Wrong saved result");
     assert.ok(row.text.includes(reason), "Original explanation lost");
-    for (const name of [pause, yellow, red, second]) assert.equal(row.text.includes(name), name === reason);
+    for (const name of [pause, yellow, red, second, "Short break"]) assert.equal(row.text.includes(name), name === reason);
     assert.equal(row.text.includes("Provisional"), provisional);
   }
 }
@@ -112,7 +112,7 @@ async function result(ui, symbol, color, names, provisional = true) {
   for (const value of [text, live]) {
     assert.ok(value.includes(color));
     assert.equal(value.includes("Provisional"), provisional);
-    for (const name of [pause, yellow, red, second]) assert.equal(value.includes(name), names.includes(name));
+    for (const name of [pause, yellow, red, second, "Short break"]) assert.equal(value.includes(name), names.includes(name));
     if (!names.length) assert.ok(value.includes("No entries here for today."));
   }
   assert.ok(!await ui.visible("skip-today"));
@@ -150,7 +150,7 @@ async function participants({ phone: visit, invitation, committed, audit }, name
     assert.ok(JSON.stringify(await rows(ui, other.account)) === draft, "Other account's pending edit changed");
     assert.equal(await committed(other.account), 0);
   }
-  async function pair(left, right) {
+  async function pair(left, right, expected = pause) {
     await enroll(right, other, audit);
     await right.enter("save");
     await right.expect("count", "1 pending");
@@ -158,7 +158,7 @@ async function participants({ phone: visit, invitation, committed, audit }, name
     await right.enter("lock");
     await right.wait("unlock");
     applicant.account = user.account;
-    await pairByScan(left, right, user, applicant.passphrase, undefined, true, pause);
+    await pairByScan(left, right, user, applicant.passphrase, undefined, true, expected);
   }
   return { phone, user, applicant, other, pair, isolated };
 }

@@ -1,8 +1,14 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { applyAppearance, saveAppearance, type Appearance } from "../../appearance";
 
-  let { pending, lock }: { pending?: number; lock?: () => void } = $props();
+  let { pending, lock, children, onSettings, managing = false }: {
+    pending?: number;
+    lock?: () => void;
+    children?: Snippet;
+    onSettings?: (open: boolean) => void;
+    managing?: boolean;
+  } = $props();
   const options = [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as const;
   let dialog: HTMLDialogElement;
   let mode = $state<Appearance>("system");
@@ -11,6 +17,11 @@
   let temporary = $state(false);
   let saving = $state(false);
   let revision = 0;
+
+  export function close() {
+    dialog.close();
+    onSettings?.(false);
+  }
 
   onMount(() => {
     const saved = document.documentElement.dataset.appearance;
@@ -77,7 +88,7 @@
       {@render icon(dark ? "light" : "dark")}
     </button>
     <button id="settings" title="Settings" aria-label="Settings" aria-haspopup="dialog"
-      onclick={() => dialog.showModal()}>{@render icon("settings")}</button>
+      onclick={() => { onSettings?.(true); dialog.showModal(); }}>{@render icon("settings")}</button>
     {#if lock}
       <button id="lock" title="Lock browser" aria-label="Lock browser" onclick={lock}>{@render icon("lock")}</button>
     {/if}
@@ -85,20 +96,23 @@
 </header>
 {#if temporary}<p role="status">Appearance changed for this visit only. Check browser storage.</p>{/if}
 
-<dialog id="appearance" bind:this={dialog} aria-labelledby="settings-title">
+<dialog id="appearance" bind:this={dialog} aria-labelledby="settings-title" oncancel={close}>
   <div class="heading">
-    <h2 id="settings-title">Settings</h2>
-    <button id="close-settings" aria-label="Close settings" onclick={() => dialog.close()}>{@render icon("close")}</button>
+    <h2 id="settings-title">{managing ? "Indicators" : "Settings"}</h2>
+    <button id="close-settings" aria-label="Close settings" onclick={close}>{@render icon("close")}</button>
   </div>
-  <p id="look">Appearance on this device</p>
-  <div class="looks" role="group" aria-labelledby="look">
-    {#each options as [value, label]}
-      <button id={"appearance-" + value} aria-pressed={mode === value} onclick={() => choose(value)}>
-        {@render icon(value)}{label}
-      </button>
-    {/each}
-  </div>
-  {#if temporary}<p role="status">This choice could only be applied for this visit.</p>{/if}
+  {#if !managing}
+    <p id="look">Appearance on this device</p>
+    <div class="looks" role="group" aria-labelledby="look">
+      {#each options as [value, label]}
+        <button id={"appearance-" + value} aria-pressed={mode === value} onclick={() => choose(value)}>
+          {@render icon(value)}{label}
+        </button>
+      {/each}
+    </div>
+    {#if temporary}<p role="status">This choice could only be applied for this visit.</p>{/if}
+  {/if}
+  {@render children?.()}
 </dialog>
 
 <style>

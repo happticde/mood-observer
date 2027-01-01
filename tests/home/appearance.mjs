@@ -69,6 +69,37 @@ function layout(setup) {
   };
 }
 
+function todayLayout() {
+  const box = selector => document.querySelector(selector).getBoundingClientRect();
+  const history = box(".history"), capture = box(".capture"), question = box(".daily");
+  function grid(group, columns) {
+    const buttons = [...document.querySelectorAll(group + " .record-indicator")];
+    const rects = buttons.map(button => button.getBoundingClientRect());
+    return buttons.length === columns * 2 && buttons.every((button, i) =>
+      button.checkVisibility() && button.querySelector("svg")?.checkVisibility() &&
+      button.innerText.includes(button.parentElement.dataset.name) &&
+      rects[i].top === rects[i < columns ? 0 : columns].top &&
+      (i % columns === 0 || rects[i].left > rects[i - 1].right) &&
+      (i < columns || rects[i].top > rects[i - columns].bottom));
+  }
+  const first = document.querySelector("#events .indicator");
+  return {
+    favorite: first.dataset.name === "Short break" && first.dataset.favorite === "true" &&
+      first.querySelector(".repeat")?.innerText === "2",
+    events: grid("#events", 3), daily: grid("#daily", 2),
+    history: innerWidth > 720 ? history.left === question.left && history.top >= question.bottom
+      : history.top >= capture.bottom,
+    separate: ![...document.querySelectorAll("#save, #invitation, #add-indicator, #activation, .edit-indicator, .favorite-indicator, table")]
+      .some(element => element.checkVisibility()),
+    reachable: ["#question", "#answer-green", "#answer-yellow", "#answer-red", "#skip-today", "#events .record-indicator"]
+      .every(selector => {
+        const node = document.querySelector(selector), rect = box(selector);
+        return rect.top >= 0 && rect.bottom <= innerHeight &&
+          node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }),
+  };
+}
+
 export async function visualStates(ui, state) {
   const setup = state === "setup";
   for (const [width, height, area] of sizes) {
@@ -84,6 +115,9 @@ export async function visualStates(ui, state) {
         title: setup ? desktop ? "40px" : "32px" : desktop ? "56px" : "36px",
         question: setup ? null : wash, overflow: false, cropped: [], icons: true, details: false,
       }, name);
+      if (!setup) assert.deepEqual(await ui.evaluate(`(${todayLayout})()`), {
+        favorite: true, events: true, daily: true, history: true, separate: true, reachable: true,
+      }, name + " quick capture");
       await scene(ui, name, mode);
       await ui.enter("settings");
       await ui.wait("appearance-system");

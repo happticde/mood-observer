@@ -15,8 +15,7 @@ const network = (ui, offline) => ui.page("Network.emulateNetworkConditions", {
 });
 
 async function openPreferences(ui) {
-  if (!await ui.visible("activation"))
-    await ui.evaluate('document.querySelector("#activation").closest("details").querySelector("summary").click()');
+  if (!await ui.visible("activation")) await ui.enter("settings");
   await ui.wait("activation");
 }
 
@@ -33,7 +32,9 @@ export async function choose(ui, mode) {
 }
 
 async function preference(ui, mode) {
+  await openPreferences(ui);
   assert.equal(await ui.evaluate('document.querySelector("#activation")?.value'), mode, "Wrong recording preference");
+  await ui.enter("close-settings");
 }
 
 async function list(ui) {
@@ -56,10 +57,29 @@ async function events(ui, expected, state) {
   assert.ok(await ui.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Capture page overflows");
 }
 
+async function repeats(ui, count) {
+  const actual = await ui.evaluate(`(() => {
+    const badge = document.querySelector('${button(event)} .repeat');
+    return badge?.checkVisibility() ? badge.innerText.trim() : null;
+  })()`);
+  assert.equal(actual, count ? String(count) : null, "Incorrect visible repeat count");
+}
+
+async function selected(ui, name, active) {
+  assert.ok(await ui.evaluate(`(() => {
+    const tile = document.querySelector('${button(name)}');
+    return tile.ariaPressed === "${active}" && (!${active} || tile.querySelector("svg")?.checkVisibility());
+  })()`), "Incorrect daily selection mark");
+}
+
 async function point(ui, selector, scroll) {
-  return ui.evaluate(`(() => {
+  return ui.evaluate(`(async () => {
     const target = document.querySelector('${selector}');
-    if (${scroll}) target.scrollIntoView({ block: "center", behavior: "instant" });
+    if (${scroll}) {
+      target.scrollIntoView({ block: "center", behavior: "instant" });
+      // Let Chrome paint the scroll and any viewport adjustment before aiming the single input.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
     const box = target.getBoundingClientRect();
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
     if (target.disabled || !target.contains(document.elementFromPoint(x, y))) throw Error("Input target unavailable");
@@ -74,10 +94,19 @@ async function press(ui, selector, touch, gesture = "tap", scroll = true) {
   const started = performance.now();
   if (touch) {
     await ui.page("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    if (gesture === "hold") await until(() => ui.evaluate('!!document.querySelector(".record-indicator.ready")'),
-      "Missing hold cue");
+    if (gesture === "hold" || gesture === "cancel-hold") {
+      await until(() => ui.evaluate(`!!document.querySelector('${selector}.ready')`), "Missing hold cue");
+      assert.ok(performance.now() - started >= 500, "Release cue appeared before half a second");
+      assert.ok(await ui.evaluate(`!document.querySelector('${selector}').disabled &&
+        !document.querySelector("#entries li")`), "Hold started saving before release");
+    }
+    if (gesture === "scroll") {
+      const before = await ui.evaluate("scrollY");
+      await ui.page("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 80 }] });
+      await until(() => ui.evaluate(`scrollY > ${before}`), "Vertical touch did not scroll");
+    }
     await ui.page("Input.dispatchTouchEvent", {
-      type: gesture === "cancel" ? "touchCancel" : "touchEnd", touchPoints: [],
+      type: gesture.startsWith("cancel") ? "touchCancel" : "touchEnd", touchPoints: [],
     });
   } else {
     const send = (type, x) => ui.page("Input.dispatchMouseEvent", {
@@ -88,6 +117,23 @@ async function press(ui, selector, touch, gesture = "tap", scroll = true) {
     await send("mouseReleased", gesture === "swipe" ? x + 48 : x);
   }
   return started;
+}
+
+async function heldEnter(ui) {
+  const target = `document.querySelector('${button(event)}')`;
+  const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+  await ui.evaluate(target + ".focus()");
+  await ui.page("Input.dispatchKeyEvent", { ...key, type: "keyDown", text: "\r" });
+  await ui.expect("save-result", event + " saved locally.");
+  // Saving temporarily disables the button. Exercise repeat after it is enabled again.
+  await ui.evaluate(target + ".focus()");
+  assert.ok(await ui.evaluate("document.activeElement === " + target));
+  await ui.page("Input.dispatchKeyEvent", { ...key, type: "keyDown", text: "\r", autoRepeat: true });
+  await ui.page("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
+  await until(() => ui.evaluate("!" + target + ".disabled"), "Keyboard capture still busy");
+  const entries = await list(ui);
+  assert.equal(entries.length, 1, "Held Enter created more than one break");
+  await remove(ui, entries[0]);
 }
 
 export async function record(ui, user, touch, label, name = event, { scroll = true } = {}) {
@@ -115,9 +161,24 @@ export async function record(ui, user, touch, label, name = event, { scroll = tr
 }
 
 async function remove(ui, entry, touch = false) {
-  await press(ui, undo(entry.id), touch);
-  await until(() => ui.evaluate(`!document.querySelector('${undo(entry.id)}') &&
-    document.querySelector("#events .record-indicator:enabled") !== null`), "Undo did not finish");
+  const selector = undo(entry.id);
+  await ui.evaluate(`document.querySelector('${selector}').addEventListener("click", function () {
+    this.dataset.clicked = "yes";
+  }, { once: true })`);
+  await press(ui, selector, touch);
+  try {
+    await until(() => ui.evaluate(`!document.querySelector('${selector}') &&
+      document.querySelector("#events .record-indicator:enabled") !== null`), "Undo did not finish");
+  } catch (error) {
+    const state = await ui.evaluate(`(() => {
+      const target = document.querySelector('${selector}');
+      return { present: !!target, clicked: target ? target.dataset.clicked === "yes" : null,
+        enabled: !!document.querySelector("#events .record-indicator:enabled"),
+        alert: !!document.querySelector("#setup-error")?.checkVisibility() };
+    })()`).catch(() => null);
+    console.error("Undo controls after failure", state);
+    throw error;
+  }
   await ui.expect("save-result", "Event undone locally.");
   assert.ok(!(await list(ui)).some(row => row.id === entry.id));
 }
@@ -214,10 +275,15 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     await sync(right);
     await sync(left);
     await preference(left, "hold");
+    const beforeHold = JSON.stringify(await rows(right, user.account));
+    await press(right, button(event), true, "cancel-hold");
+    await events(right, [], "pending");
+    assert.ok(JSON.stringify(await rows(right, user.account)) === beforeHold, "Cancelled hold changed storage");
     await press(right, button(event), true, "hold");
     await right.expect("save-result", event + " saved locally.");
     const held = await list(right);
     assert.equal(held.length, 1);
+    await repeats(right, 1);
     const saved = JSON.stringify(await rows(right, user.account));
     await press(right, button(event), true);
     assert.equal(await right.text("save-result"), "", "Short press repeated an earlier success message");
@@ -226,13 +292,16 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     await events(right, held, "pending");
     assert.ok(JSON.stringify(await rows(right, user.account)) === saved, "Brief tap changed storage");
     await remove(right, held[0], true);
+    await repeats(right, 0);
     await choose(left, "tap");
     await sync(left);
     await sync(right);
     await preference(right, "tap");
     await press(left, button(event), false, "swipe");
     await press(right, button(event), true, "cancel");
+    if (audit) await press(right, button(event), true, "scroll");
     for (const ui of [left, right]) await events(ui, [], "pending");
+    await heldEnter(left);
 
     await remove(left, await record(left, user, false, "desktop online"));
     const online = await record(right, user, true, "phone online");
@@ -290,6 +359,17 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     await reconnect(right, applicant);
     await sync(right);
     await events(right, [three[0], three[2]], "confirmed");
+    if (audit) {
+      // Simulate a phone correcting the viewport after the driver centered the first undo.
+      await right.evaluate(`(() => {
+        const target = document.querySelector('${undo(three[0].id)}');
+        target.scrollIntoView = function (options) {
+          delete this.scrollIntoView;
+          this.scrollIntoView(options);
+          queueMicrotask(() => scrollBy(0, 64));
+        };
+      })()`);
+    }
     for (const entry of [three[0], three[2]]) await remove(right, entry, true);
     await sync(right);
     baseline = await committed(user.account);
@@ -305,8 +385,10 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     const target = seven[audit ? 3 : 2];
     await failed(right, user, button(event), "quota");
     for (const name of [attribute, second]) {
+      await selected(right, name, false);
       await press(right, button(name), true);
       await right.expect("save-result", name + " saved locally.");
+      await selected(right, name, true);
     }
     const daily = (await list(right)).filter(row => row.name === attribute);
     assert.ok(daily.length === 1 && daily[0].visible && !daily[0].undo);
@@ -315,10 +397,13 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     assert.ok((await list(right)).some(row => row.id === daily[0].id), "Undo removed a daily attribute");
     await press(right, button(second), true);
     await right.expect("save-result", "Daily selection removed locally.");
+    await selected(right, second, false);
+    await selected(right, attribute, true);
     assert.ok((await list(right)).some(row => row.id === daily[0].id), "Other daily selection lost");
     await press(right, button(attribute), true);
     await until(async () => (await list(right)).length === 6, "Daily selections did not clear");
     await right.expect("save-result", "Daily selection removed locally.");
+    await selected(right, attribute, false);
     survivors = seven.filter(row => row.id !== target.id);
     await events(right, survivors, "pending");
     await right.expect("count", "12 pending");

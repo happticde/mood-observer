@@ -183,6 +183,9 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
       async function save(user, count) {
         await ui.expect("access", "Full history");
         await ui.expect("count", "0 pending");
+        assert.ok(await evaluate(`document.querySelector("#events #save.record-indicator")?.checkVisibility() &&
+          !document.querySelector("footer #save") && !document.querySelector("#add-indicator")?.checkVisibility()`),
+          "The preset break belongs in Events with editing in Settings");
         committed(user);
         await network(true);
         await ui.enter("save");

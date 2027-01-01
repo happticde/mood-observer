@@ -224,8 +224,13 @@ Only the explicit light or dark choice belongs in the separate
 Web storage and cookies stay free of appearance data.
 
 The [daily prompt check](../../tests/home/daily-prompt.mjs) opens offline
-with ten indicators and records twice. Keep the question open, the signal
-hidden and the same two edits pending across appearance changes. Reopen
+with ten indicators and records the favorite **Short break** twice. Compare
+the three-column event grid and two-column daily grid with the lake example.
+The question and history belong on the right on desktop. On phones the
+question precedes capture and history follows it. At every size, check
+that the first break, all three answers and skip accept input without
+scrolling. Keep the question open, the signal hidden and the same two
+edits pending across appearance changes. Reopen
 locked and sync both devices. The desktop stays light and the phone
 stays dark, including after Android force-stops Chrome. Both the
 simulated phone and the Android check-ins job
@@ -385,9 +390,12 @@ The [integrated check](../../tests/home/indicators.mjs) runs with
 1. On the prior Berlin day, create a red event, record it and change its
    name and color. Pair a phone today. Expect the current yellow event
    immediately. Earlier versions and the prior observation stay on desktop.
-2. Set up six **Events** and four **Daily attributes**. Reject a duplicate
-   name without a write. Sync. Record a green Short break on the phone and
-   sync it. Record another offline and star an event.
+2. In **Settings** open **Manage indicators**. Set up six **Events** and
+   four **Daily attributes**. Reject a duplicate name without a write or
+   a stale confirmation from the previous save. Sync. Record a green
+   Short break on the phone and sync it. Record another offline. In
+   **Settings** choose **Edit favorites** and star an event. The tiles
+   stay in place until **Done**, even if you reopen the same controls.
 3. On desktop change Short break to a red daily attribute and star it.
    The daily group gains a second page. Paging it leaves events in place.
    The disconnected phone still shows two green events, one pending.
@@ -397,9 +405,12 @@ The [integrated check](../../tests/home/indicators.mjs) runs with
    green events and the red selection. Only the daily star remains.
    Compare the other account's encrypted pending setting throughout.
 
-Desktop Chrome also drives a pointer hold and swipe. The two-device
-driver activates the controls through their click handlers. The Android
-emulator cannot establish physical touch behavior or the C2 speed target.
+Desktop Chrome also checks seven events and five daily choices together
+at 320 pixels. Swipe and page each group independently, then star two
+long names that differ only at the end. Verify both names in the new
+order. Scrolling with the mouse held down must cancel a ready hold.
+In both drivers, lock with an indicator draft open, then unlock a
+different account. Only its choices and pending edits may appear.
 
 ### Interrupted indicator delivery
 
@@ -448,11 +459,14 @@ The [paired example](../../tests/home/quick-capture.mjs) runs after the
 [indicator example](#personal-indicators) in both home checks. Use disposable
 profiles and synthetic data only.
 
-1. Configure a repeatable green event. Under **Personal preferences**,
+1. Configure a repeatable green event. In **Settings**,
    change **How to record** to **Tap or click once**. Pair the phone.
    Change back to **Hold for ½ s and release** on the phone and sync.
    A hold adds one event. A short press adds none and clears the old
-   confirmation. Enable single tap on desktop and sync both devices.
+   confirmation. Cancel a ready hold before release. Check that the repeat
+   count changes only on save or undo. Enable single tap on desktop and
+   sync both devices. A swipe, a cancelled tap and a simulated touch
+   scroll save nothing. Holding Enter records just once.
 2. Measure one click or touch with the app open, online and offline.
    A monotonic timer includes input dispatch and polling until a new
    row and local confirmation appear. Each must take under five seconds.
@@ -460,7 +474,9 @@ profiles and synthetic data only.
 3. Record three breaks offline. Reopen offline and sync twice at home
    with the desktop closed. Undo the middle break on desktop with the
    phone closed. Both lists must converge to the first and third breaks.
-   Clear these examples before the next series.
+   Clear these examples with one tap each. The simulated phone shifts
+   the viewport after scrolling to the first undo. Measure the button
+   after the next paint and verify the intended entry disappears.
 4. Record seven offline breaks. Give two the same capture instant.
    Simulate a full store on capture and abort an undo. Check that neither
    leaves a partial edit or success message. Select two daily attributes.
@@ -636,14 +652,17 @@ run in `sh tests/postgres/check-isolation.sh 18 --home` and the
 [two-device check](#desktop-and-android-together). Use synthetic accounts
 and disposable profiles. Repeat with a new pair for each selection.
 
-1. Enable one tap. Under **Personal preferences**, set **Daily check-in on**
+1. Create six events on desktop with **Short break** last. Add four
+   daily attributes, star **Short break** and enable one tap. Pair the
+   phone. In **Settings**, set **Daily check-in on**
    to **Phone** or **Desktop**. Sync both twice. Only the selected browser
    asks. Record once and leave the question unanswered. Reopen offline
    before account midnight. Both browsers offer manual access and hide
    the signal. Passing midnight alone does not interrupt recording.
 2. Unlock offline on the new account day. Check the question, three
-   answers, skip and first break in the viewport. The phone has six
-   events and four daily attributes. Use the [capture timer](#quick-capture-and-undo)
+   answers, skip and first break in the viewport. On both layouts
+   **Short break** must appear first with no count from yesterday.
+   Use the [capture timer](#quick-capture-and-undo)
    without scrolling, once online and once offline. Each input must save
    one break in under five seconds and leave the question open.
 3. Answer yellow. Reopen offline and verify the original green result.
