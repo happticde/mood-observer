@@ -408,6 +408,17 @@
   {#if busy}<p role="status">Working…</p>{/if}
   {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
   <p id="save-result" role="status">{result}</p>
+  {#if step === "active" && history?.handover}
+    <p id="prompt-handover" role="status">
+      {#if history.handover.toPeer}
+        {history.handover.peer} may not ask yet. Sync both devices at home.
+      {:else}
+        {history.prompt === "off" ? "Prompts are off here." : "Prompts are on here."}
+        {history.handover.peer} may still ask until it syncs at home.
+        {history.handover.local ? "Sync here first." : ""}
+      {/if}
+    </p>
+  {/if}
 {/snippet}
 <AppHeader bind:this={header} pending={history?.pending} lock={history ? () => browser.lock() : undefined}
   onSettings={settings} {managing}>
@@ -530,17 +541,6 @@
     {:else if step === "active" && history}
       <div class="feedback">
         {#if !settingsOpen}{@render feedback()}{/if}
-        {#if history.handover}
-          <p id="prompt-handover" role="status">
-            {#if history.handover.toPeer}
-              {history.handover.peer} may not ask yet. Sync both devices at home.
-            {:else}
-              {history.prompt === "off" ? "Prompts are off here." : "Prompts are on here."}
-              {history.handover.peer} may still ask until it syncs at home.
-              {history.handover.local ? "Sync here first." : ""}
-            {/if}
-          </p>
-        {/if}
       </div>
       {#if history.promptWarning}
         <p id="prompt-warning" role="status">Could not save today’s prompt status. Check browser storage. You can still check in manually.</p>

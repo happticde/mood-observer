@@ -100,6 +100,34 @@ function todayLayout() {
   };
 }
 
+function signalLayout() {
+  const live = document.querySelector("#signal");
+  const saved = [...document.querySelectorAll("#comparisons li")];
+  const inside = element => {
+    const box = element.getBoundingClientRect();
+    return element.checkVisibility() && box.left >= 0 && box.right <= innerWidth &&
+      element.scrollWidth <= element.clientWidth + 1;
+  };
+  return {
+    red: inside(live) && live.innerText.includes("◆ Red") && live.innerText.includes("Overload"),
+    comparisons: saved.map((item, index) => {
+      const previous = index ? saved[index - 1] : live;
+      return inside(item) && item.getBoundingClientRect().top >= previous.getBoundingClientRect().bottom &&
+        inside(item.querySelector("summary")) &&
+        [...item.querySelectorAll(":scope > p")].map(row => row.innerText.replace(/\s+/g, " ").trim());
+    }),
+    manual: !!document.querySelector("#check-in")?.checkVisibility(),
+  };
+}
+
+export async function signalViews(ui, state) {
+  // The earlier prompt journey leaves this desktop with an explicit Light choice.
+  await ui.enter("settings");
+  await ui.enter("appearance-system");
+  await ui.enter("close-settings");
+  await visualStates(ui, state);
+}
+
 export async function visualStates(ui, state) {
   const setup = state === "setup";
   for (const [width, height, area] of sizes) {
@@ -115,9 +143,17 @@ export async function visualStates(ui, state) {
         title: setup ? desktop ? "40px" : "32px" : desktop ? "56px" : "36px",
         question: setup ? null : wash, overflow: false, cropped: [], icons: true, details: false,
       }, name);
-      if (!setup) assert.deepEqual(await ui.evaluate(`(${todayLayout})()`), {
+      if (state === "today") assert.deepEqual(await ui.evaluate(`(${todayLayout})()`), {
         favorite: true, events: true, daily: true, history: true, separate: true, reachable: true,
       }, name + " quick capture");
+      else if (!setup) {
+        const desktopAnswer = ["My impression ● Green", "Result at check-in ◆ Red"];
+        const phoneAnswer = ["My impression ▲ Yellow", "Result at check-in ● Green · Provisional"];
+        assert.deepEqual(await ui.evaluate(`(${signalLayout})()`), {
+          red: true, manual: state === "skipped",
+          comparisons: { skipped: [], answered: [desktopAnswer], comparisons: [desktopAnswer, phoneAnswer] }[state],
+        }, name + " live and saved results");
+      }
       await scene(ui, name, mode);
       await ui.enter("settings");
       await ui.wait("appearance-system");

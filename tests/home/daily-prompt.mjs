@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { interrupt } from "../offline/interrupt.mjs";
-import { answer, clock, comparison, hidden, network, participants, question, result, showDay }
+import { answer, capture, clock, comparison, hidden, network, participants, question, red, result, showDay }
   from "./daily-signal.mjs";
 import { checkNetwork, checkPublisher, observe, rows, signIn, unlock } from "./home-sync.mjs";
 import { change, favorite, sync } from "./indicators.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
 import { choose, record } from "./quick-capture.mjs";
-import { chooseAppearance, retained, visualStates } from "./appearance.mjs";
+import { chooseAppearance, retained, signalViews, visualStates } from "./appearance.mjs";
 
 export const phonePrompt = fixture => dailyPrompt(fixture, "phone");
 export const desktopPrompt = fixture => dailyPrompt(fixture, "desktop");
@@ -47,7 +47,14 @@ async function select(ui, target, pending = 1) {
   }`);
   await ui.expect("count", pending + " pending");
   await preference(ui, target);
+  assert.ok(await ui.evaluate('document.querySelector("dialog[open] #daily-prompt")?.checkVisibility()'));
+  const warning = await ui.evaluate(`(() => {
+    const notice = document.querySelector("dialog[open] #prompt-handover");
+    return notice?.checkVisibility() ? notice.innerText : "";
+  })()`);
   await ui.enter("close-settings");
+  assert.equal(warning, await ui.evaluate('document.getElementById("prompt-handover")?.innerText ?? ""'),
+    "Show the same handover warning in Settings and on Today");
 }
 
 async function dailyPrompt(fixture, target) {
@@ -67,8 +74,8 @@ async function dailyPrompt(fixture, target) {
   await fixture.desktop(tab => phone("first", async right => {
     const left = screen(tab);
     await enroll(left, user, fixture.audit);
-    for (const name of ["Walk", "Stretch", "Restless", "Time pressure", "Overload", pause])
-      await change(left, name, name === "Overload" ? "red" : ["Restless", "Time pressure"].includes(name) ? "yellow" : "green", "event");
+    for (const name of ["Walk", "Stretch", "Restless", "Time pressure", red, pause])
+      await change(left, name, name === red ? "red" : ["Restless", "Time pressure"].includes(name) ? "yellow" : "green", "event");
     for (const name of ["Slept well", "Lunch break", "Overtime", "Headache"])
       await change(left, name, name === "Headache" ? "red" : "green", "daily");
     await favorite(left, pause);
@@ -220,7 +227,7 @@ async function dailyPrompt(fixture, target) {
       await sync(ui);
     }
     // The chosen device's answer arrives while the peer asks manually.
-    await question(away);
+    await question(away, "Close");
     await away.enter("skip-today");
     await away.expect("count", "0 pending");
     for (const ui of [chosen, away]) {
@@ -271,7 +278,49 @@ async function dailyPrompt(fixture, target) {
       assert.ok(!await ui.visible("comparisons"));
     }
   });
-  const later = tomorrow + 2 * 86400000;
+  let later = tomorrow + 2 * 86400000;
+  let expectedEntries = 3;
+  if (!mobile && fixture.audit) {
+    // Repeat the same offline observations on two days. Only the answer
+    // creates a comparison, and neither choice changes the live signal.
+    const observations = [red, pause, pause, pause];
+    for (const state of ["answered", "skipped"]) {
+      const sample = { at: new Date(later).toISOString(), zone, device, impression: "● Green",
+        signal: "◆ Red", reason: red, provisional: false, pending: true };
+      await reopen(later, async chosen => {
+        await question(chosen);
+        for (const name of observations) {
+          await capture(chosen, name);
+          await question(chosen);
+        }
+        if (state === "skipped") {
+          await chosen.enter("skip-today");
+          await chosen.expect("save-result", "Check-in skipped for ");
+          await result(chosen, "◆", "Red", [red], false);
+          assert.ok(!await chosen.visible("comparisons"));
+        }
+      });
+      if (state === "answered") await reopen(later, async chosen => {
+        await quiet(chosen);
+        await chosen.enter("check-in");
+        await question(chosen);
+        await answer(chosen, "green");
+        await result(chosen, "◆", "Red", [red], false);
+        await comparison(chosen, sample);
+      });
+      expectedEntries += observations.length;
+      await reopen(later, async chosen => {
+        assert.ok(!await chosen.visible("question"));
+        assert.equal(await chosen.evaluate('document.querySelectorAll("#entries li").length'), expectedEntries);
+        await result(chosen, "◆", "Red", [red], false);
+        if (state === "answered") await comparison(chosen, sample);
+        else assert.ok(!await chosen.visible("comparisons"));
+        await signalViews(chosen, state);
+      });
+      later += 86400000;
+    }
+    console.log("Matching offline days passed. One red and three green entries, green answer versus skip and cold restart.");
+  }
   await reopen(later, async (chosen, away) => {
     await question(chosen);
     await quiet(away);
@@ -297,7 +346,7 @@ async function dailyPrompt(fixture, target) {
     }
     await question(away);
     await quiet(chosen);
-    assert.equal(await chosen.evaluate('document.querySelectorAll("#entries li").length'), 3);
+    assert.equal(await chosen.evaluate('document.querySelectorAll("#entries li").length'), expectedEntries);
   });
   await reopen(later + 86400000, async (chosen, away) => {
     for (const ui of [chosen, away]) {

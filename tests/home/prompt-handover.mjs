@@ -159,15 +159,15 @@ async function handover(fixture, target) {
     await result(old, "●", "Green", [pause], false);
     await old.enter("check-in");
     await select(old, target, 3);
-    await question(old);
+    await question(old, "Close");
     await old.expect("prompt-handover", (mobile ? "Phone" : "Desktop") + " may not ask yet");
     await sync(old);
-    await question(old);
+    await question(old, "Close");
     await sync(chosen);
     await result(chosen, "●", "Green", [pause], false);
     await sync(old);
     await notice(old);
-    await question(old);
+    await question(old, "Close");
   });
 
   const earlier = { device: "Phone", at: at(2), zone, impression: "▲ Yellow", signal: "● Green",

@@ -33,8 +33,15 @@ and the owner's uncoached trial. R2 stays on hold.
 Use the [favorite among ten choices](dev-env.md#offer-the-daily-check-in)
 for the next lake comparisons. Keep the question open and the signal
 hidden during capture. [Edit indicators and favorites](dev-env.md#personal-indicators)
-through Settings. Carry this layout into the [question](https://github.com/happticde/mood-observer/issues/124)
-and [history](https://github.com/happticde/mood-observer/issues/125) changes.
+through Settings.
+
+**Daily comparison · [UI3 #124](https://github.com/happticde/mood-observer/issues/124#issuecomment-8289479588).**
+Compare [matching days](dev-env.md#lake-appearance) after a green answer
+and a skip. Both show red from **Overload**. Only the answer records
+an impression. Open **Reason at check-in** to see why the earlier phone
+result was provisional green. For [UI4 #125](https://github.com/happticde/mood-observer/issues/125),
+undo the red event and sync twice. Verify the [live signal changes while
+both comparisons stay intact](dev-env.md#compare-two-independent-check-ins).
 
 **Interrupted edits · [#115](https://github.com/happticde/mood-observer/issues/115).**
 The [third R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8240622739)
