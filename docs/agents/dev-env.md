@@ -474,7 +474,9 @@ profiles and synthetic data only.
 3. Record three breaks offline. Reopen offline and sync twice at home
    with the desktop closed. Undo the middle break on desktop with the
    phone closed. Both lists must converge to the first and third breaks.
-   Clear these examples before the next series.
+   Clear these examples with one tap each. The simulated phone shifts
+   the viewport after scrolling to the first undo. Measure the button
+   after the next paint and verify the intended entry disappears.
 4. Record seven offline breaks. Give two the same capture instant.
    Simulate a full store on capture and abort an undo. Check that neither
    leaves a partial edit or success message. Select two daily attributes.

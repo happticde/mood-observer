@@ -73,9 +73,13 @@ async function selected(ui, name, active) {
 }
 
 async function point(ui, selector, scroll) {
-  return ui.evaluate(`(() => {
+  return ui.evaluate(`(async () => {
     const target = document.querySelector('${selector}');
-    if (${scroll}) target.scrollIntoView({ block: "center", behavior: "instant" });
+    if (${scroll}) {
+      target.scrollIntoView({ block: "center", behavior: "instant" });
+      // Let Chrome paint the scroll and any viewport adjustment before aiming the single input.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
     const box = target.getBoundingClientRect();
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
     if (target.disabled || !target.contains(document.elementFromPoint(x, y))) throw Error("Input target unavailable");
@@ -157,9 +161,24 @@ export async function record(ui, user, touch, label, name = event, { scroll = tr
 }
 
 async function remove(ui, entry, touch = false) {
-  await press(ui, undo(entry.id), touch);
-  await until(() => ui.evaluate(`!document.querySelector('${undo(entry.id)}') &&
-    document.querySelector("#events .record-indicator:enabled") !== null`), "Undo did not finish");
+  const selector = undo(entry.id);
+  await ui.evaluate(`document.querySelector('${selector}').addEventListener("click", function () {
+    this.dataset.clicked = "yes";
+  }, { once: true })`);
+  await press(ui, selector, touch);
+  try {
+    await until(() => ui.evaluate(`!document.querySelector('${selector}') &&
+      document.querySelector("#events .record-indicator:enabled") !== null`), "Undo did not finish");
+  } catch (error) {
+    const state = await ui.evaluate(`(() => {
+      const target = document.querySelector('${selector}');
+      return { present: !!target, clicked: target ? target.dataset.clicked === "yes" : null,
+        enabled: !!document.querySelector("#events .record-indicator:enabled"),
+        alert: !!document.querySelector("#setup-error")?.checkVisibility() };
+    })()`).catch(() => null);
+    console.error("Undo controls after failure", state);
+    throw error;
+  }
   await ui.expect("save-result", "Event undone locally.");
   assert.ok(!(await list(ui)).some(row => row.id === entry.id));
 }
@@ -340,6 +359,17 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     await reconnect(right, applicant);
     await sync(right);
     await events(right, [three[0], three[2]], "confirmed");
+    if (audit) {
+      // Simulate a phone correcting the viewport after the driver centered the first undo.
+      await right.evaluate(`(() => {
+        const target = document.querySelector('${undo(three[0].id)}');
+        target.scrollIntoView = function (options) {
+          delete this.scrollIntoView;
+          this.scrollIntoView(options);
+          queueMicrotask(() => scrollBy(0, 64));
+        };
+      })()`);
+    }
     for (const entry of [three[0], three[2]]) await remove(right, entry, true);
     await sync(right);
     baseline = await committed(user.account);
