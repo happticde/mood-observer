@@ -66,6 +66,25 @@ Continue with the
 
 Repeat on the paired desktop under [D-053](product-decisions.md#signing-in-after-local-unlock).
 
+## Change appearance on one device
+
+1. Open setup in a fresh browser. **System** follows changes to the device's
+   appearance. While filling in a form, use the sun or moon to switch in
+   one action. The lake and controls change together. Keep the draft and
+   focus. No records become accessible.
+2. On the paired phone, unlock offline. **Today** shows the account date.
+   Record a break with the question open. Choose **Dark** in settings and
+   switch the system to light. The app stays dark. The question stays open,
+   the signal stays hidden and the same break is pending.
+3. Lock and restart offline. The lake appears in dark mode before unlock.
+   Unlock and sync both devices at home. The desktop receives the break
+   and keeps **Light**. Choose **System** on the phone to follow live
+   changes again.
+
+Under [D-055](product-decisions.md#lake-design-and-appearance), changing
+appearance never queues an account edit or changes scoring. If the browser
+cannot remember the choice, recording and unlock still work.
+
 ## Take more breaks without waiting for a warning
 
 1. A user opens a desktop browser and configures “Short break” as a repeatable

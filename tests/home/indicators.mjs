@@ -60,7 +60,7 @@ async function pairedSettings(ui) {
   ]);
   assert.deepEqual(await group(ui, "daily"), []);
   assert.ok(!await ui.visible("save") && !await ui.visible("entries"));
-  const summary = await ui.text("configuration");
+  const summary = await ui.configuration();
   assert.ok(summary.includes(pairedName) && !summary.includes(earlierName) && !summary.includes("Short break"));
 }
 

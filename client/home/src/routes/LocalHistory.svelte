@@ -31,9 +31,6 @@
   onMount(() => { void check(false); });
 </script>
 
-{#if history.access === "limited"}
-  <p id="configuration">Verified settings · {history.configuration.indicators.join(", ")} · <span id="current-zone">{history.configuration.zone}</span></p>
-{/if}
 {#if history.entries.length}
   <h2>History</h2>
   <ul id="entries" aria-label="Local observations">
@@ -71,6 +68,12 @@
 {:else if history.access === "full"}
   <p>This browser has full access to your history. This does not give you administrator rights.</p>
 {/if}
+{#if history.access === "limited"}
+  <details id="configuration">
+    <summary>Verified settings · <span id="current-zone">{history.configuration.zone}</span></summary>
+    <p>{history.configuration.indicators.join(", ")}</p>
+  </details>
+{/if}
 {#if history.provisional}<p id="history-gap" role="status">Some history may still be missing. You can record within your access.</p>{/if}
 {#if history.conflict}<p role="status">An entry changed elsewhere. A pending edit needs review.</p>{/if}
 <p id="persistence" role="status">{persistence} Clearing site data can erase pending edits.</p>
@@ -80,7 +83,7 @@
 <small>Test encryption only. Use synthetic data.</small>
 
 <style>
-  h2 { margin: 1.5rem 0 0; font-size: 1.05rem; }
+  h2 { margin: 0; }
   ul { margin-top: .25rem; padding: 0; list-style: none; }
   li { border-bottom: 1px solid var(--line); padding: .65rem 0; display: flex; flex-wrap: wrap; gap: .25rem .75rem; justify-content: space-between; }
   b { flex-basis: 100%; font-weight: 600; overflow-wrap: anywhere; }

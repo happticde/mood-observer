@@ -183,3 +183,16 @@ the same account and history. Keep existing checks for first setup,
 Keep the existing automated checks and the text and symbols that explain
 daily results. Further manual accessibility testing is outside B4 and
 [v0.2.0 acceptance](https://github.com/happticde/mood-observer/issues/67).
+
+### Lake design and appearance
+
+| ID | Direction | Reason |
+| --- | --- | --- |
+| D-055 | Use the [lake design](../../prototype/lake-design/README.md) on desktop and Android. Keep setup and pairing separate from **Today**. Let each browser follow the system or keep its own light or dark appearance, even before unlock and offline. | The owner [stopped the fifth candidate trial](https://github.com/happticde/mood-observer/issues/67#issuecomment-8261652963) and wanted daily use to focus on recording a break and understanding the day. |
+
+On 2027-01-01 UTC the owner chose the [revised example](https://github.com/happticde/mood-observer/issues/122)
+for v0.2.0. Keep the A2 interactions, including [hold by default](#a2-feedback-on-ten-indicators)
+and the [hidden signal](#when-to-show-the-daily-signal). The example shows
+the optional single tap and simulates accounts and sync. Repeat the
+[appearance journey](user-journeys.md#change-appearance-on-one-device)
+and both daily journeys on the integrated app for a separate [owner verdict](https://github.com/happticde/mood-observer/issues/67).

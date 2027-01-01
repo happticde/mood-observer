@@ -139,7 +139,7 @@ export async function checkReopening({ visit, stop, restore, user, other, before
 
   // Internet is available again, but the publisher and home service are still stopped.
   await visit(false, async ui => {
-    await ui.expect("status", "Service unavailable");
+    await ui.connection("Service unavailable");
     await locked(ui);
     await unchanged(ui, after);
     await unlock(ui, user);

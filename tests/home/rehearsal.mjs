@@ -88,7 +88,7 @@ async function journey(fixture, visit) {
     await visit("desktop", tab => phone("first", async right => {
       const left = screen(tab);
       for (const ui of [left, right]) {
-        await ui.expect("status", "Instance reachable");
+        await ui.connection("Instance reachable");
         assert.equal(await ui.evaluate("document.documentElement.dataset.build"), build, "Wrong cached client");
       }
       await run(left, right);
@@ -131,8 +131,7 @@ async function journey(fixture, visit) {
     total = committed(user.account);
     invalid = await session();
     stop();
-    await right.enter("retry");
-    await right.expect("status", "Service unavailable");
+    await right.connection("Service unavailable", true);
     await capture(right, pause);
     unsent = (await entries(right)).find(row => row.state === "pending");
     assert.ok(unsent?.visible && unsent.name === pause && unsent.day === today && unsent.id !== confirmed.id);

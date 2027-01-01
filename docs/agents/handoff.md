@@ -3,7 +3,8 @@
 **[v0.2.0 pilot](../architecture/implementation-plan-v0.2.0.md).** Follow one
 break from offline capture to sync at home and an explained daily signal.
 The [milestone](https://github.com/happticde/mood-observer/milestone/2)
-tracks the [18 work packages](../architecture/implementation-plan-v0.2.0.md#work-packages),
+tracks the [original 18 work packages](../architecture/implementation-plan-v0.2.0.md#work-packages),
+[six design changes](../architecture/implementation-plan-v0.2.0.md#lake-design-after-the-fifth-candidate),
 [R1 acceptance](https://github.com/happticde/mood-observer/issues/67),
 the corrections [after pairing](https://github.com/happticde/mood-observer/issues/111),
 [before pairing](https://github.com/happticde/mood-observer/issues/113),
@@ -17,6 +18,16 @@ linked pull requests and [GitHub Actions](https://github.com/happticde/mood-obse
 [A1 #68](https://github.com/happticde/mood-observer/issues/68) introduced
 the [fast checks](dev-env.md#fast-checks-for-continuous-integration) in
 [PR #88](https://github.com/happticde/mood-observer/pull/88).
+
+**Lake design · [UI1 #122](https://github.com/happticde/mood-observer/issues/122).**
+The owner [rejected the fifth candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8261652963)
+and [chose the revised design](../product/product-decisions.md#lake-design-and-appearance)
+on 2027-01-01 UTC. Use the [lake reference](../../prototype/lake-design/README.md)
+for both palettes and separate setup. Keep A2 for interaction checks.
+After UI1–UI6 merge, repeat R1 on one reviewed candidate, including the
+[enrollment matrix](dev-env.md#accepting-enrollment-results), a newly
+authorized [physical Android run](dev-env.md#desktop-and-android-together)
+and the owner's uncoached trial. R2 stays on hold.
 
 **Interrupted edits · [#115](https://github.com/happticde/mood-observer/issues/115).**
 The [third R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8240622739)
@@ -39,11 +50,7 @@ verified that comparison together with both earlier interrupted saves.
 **Desktop shutdown · [#120](https://github.com/happticde/mood-observer/issues/120).**
 The [desktop probe](dev-env.md#desktop-shutdown) reproduces the timeout
 by closing the test tab. The original trigger in R1 remains unknown.
-Require both the browser reply and a confirmed process exit. Repeat R1 after
-the corrections are reviewed and merged, including the
-[enrollment matrix](dev-env.md#accepting-enrollment-results),
-newly authorized [physical Android](dev-env.md#desktop-and-android-together)
-and the owner's uncoached verdict. R2 stays on hold. Manual closed-app
+Require both the browser reply and a confirmed process exit. Manual closed-app
 timing remains deferred beyond v0.2.0.
 
 **Parallel device checks · [A5 #109](https://github.com/happticde/mood-observer/issues/109#issuecomment-8236291816).**

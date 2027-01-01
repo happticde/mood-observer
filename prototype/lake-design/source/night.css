@@ -1,0 +1,62 @@
+/* Appearance remains independent of the example account. */
+:root{color-scheme:light}
+#theme{color:var(--soft)}
+#theme svg{width:21px;height:21px}
+.lookTitle{font-size:14px;font-weight:550;margin:0 0 7px}
+.looks{display:flex;align-items:stretch;gap:3px;background:#edf3f9;padding:4px;border-radius:14px;margin-bottom:20px}
+.looks button{min-width:0;flex:1;gap:6px;border-radius:10px;font-size:14px;color:#496782;font-weight:500;line-height:1.2}
+.looks svg{width:17px;height:17px}
+.looks button[aria-pressed=true]{color:#1f537d;background:#fff;box-shadow:0 1px 5px #1f40661f;font-weight:620}
+#connection,.brand{white-space:nowrap}
+@container(max-width:365px){#connection{gap:4px;padding-inline:3px}#connection>svg{width:18px}.brand{gap:4px}.brand svg{width:23px}#connection:not(.unsent) span{display:none}}
+@media(max-width:380px){.looks button{flex-direction:column;gap:4px;font-size:13px;min-height:54px}}
+:root[data-theme=dark]{
+ color-scheme:dark;--soft:#a8bed3;--line:#304357;--blue:#a5d6ff;--wash:#2e4661;
+ --base:#101b28;--text:#e5eff9;--panel:#1a293a;--subtle:#20354b;
+ --sky:#1b324c;--sky-fade:#1b324c00;--secondary:#c1d4e6;
+ color:var(--text);background:var(--base)
+}
+:root[data-theme=dark] #frame.phone{background:var(--base);box-shadow:0 16px 70px #0003}
+:root[data-theme=dark] body:has(.phone){background:#0b141f}
+@media(max-width:520px){:root[data-theme=dark] body:has(.phone){background:var(--base)}}
+[data-theme=dark] .hero,[data-theme=dark] .setupArt{background-image:url('/*NIGHT_LAKE*/');background-color:var(--sky)}
+[data-theme=dark] .hero:before,[data-theme=dark] .setupArt:before{background:linear-gradient(90deg,var(--sky) 35%,var(--sky-fade) 65%)}
+@container(max-width:720px){
+ [data-theme=dark] .hero:before{background:linear-gradient(90deg,var(--sky) 32%,var(--sky-fade) 69%)}
+ [data-theme=dark] .setupArt:before{background:linear-gradient(90deg,var(--sky) 36%,var(--sky-fade) 88%)}
+}
+[data-theme=dark] :is(.hero p,.setupArt p){color:#c7ddf1}
+[data-theme=dark] .brand circle{fill:#fff0c8}
+[data-theme=dark] .brand g{color:#92bee2}
+[data-theme=dark] #connection,[data-theme=dark] #skip,[data-theme=dark] :is(.entry .state,.reason,.stepHint,.rights,.paper p,.notice,.exampleField span,.custom,.unknown){color:var(--secondary)}
+[data-theme=dark] #connection.unsent{color:var(--blue)}
+[data-theme=dark] .indicator{background:var(--panel);color:var(--text);box-shadow:none}
+[data-theme=dark] :is(.indicator svg,.indicator em,.indicator .fav,.choice svg,.scanMark){color:#a7cef1}
+[data-theme=dark] #daily .indicator svg{color:#93b5d3}
+[data-theme=dark] #daily .indicator[aria-pressed=true]{color:#d9ecfd;background:#254662;border-color:#5280a8}
+[data-theme=dark] #daily .indicator[aria-pressed=true] svg{color:#b4dcff}
+[data-theme=dark] #reflection{background:#1b3148}
+[data-theme=dark] .answer{background:#122335;border-color:#344d64}
+[data-theme=dark] .green{color:#7cdeba}
+[data-theme=dark] .yellow{color:#f4cd83}
+[data-theme=dark] .red{color:#ffa7a9}
+[data-theme=dark] .saved{border-color:#37516b}
+[data-theme=dark] :is(.setup,dialog){background:var(--panel);color:var(--text)}
+[data-theme=dark] dialog{box-shadow:0 14px 80px #030c1c80;outline:1px solid var(--line)}
+[data-theme=dark] dialog::backdrop{background:#030d18a1}
+[data-theme=dark] :is(select,.exampleField span,.looks){background:var(--base);border-color:#415971}
+[data-theme=dark] :is(.paper,.match,.scanMark){background:var(--subtle);border-color:#38536c}
+[data-theme=dark] :is(.option,.secondary){background:var(--subtle);color:#cfe8ff}
+[data-theme=dark] .looks button{color:var(--soft)}
+[data-theme=dark] .looks button[aria-pressed=true]{color:var(--text);background:#304d69;box-shadow:none}
+[data-theme=dark] .primary,[data-theme=dark] #edit-favorites{background:#99cbf5;color:#0b2740}
+[data-theme=dark] .toast{background:#d9eafb;color:#10273d;box-shadow:0 5px 25px #0a162840}
+[data-theme=dark] :focus-visible{outline-color:#95cffd}
+@media(hover:hover){
+ [data-theme=dark] :is(.indicator,.answer,.choice,.secondary,.option):hover{background:#28425c;border-color:#587b9e}
+ [data-theme=dark] #connection:hover,[data-theme=dark] #settings:hover,[data-theme=dark] :is(.round,.undo):hover{background:#25394f}
+ [data-theme=dark] .primary:hover{background:#b4ddff}
+}
+[data-theme=dark] .indicator.holding{background:var(--wash)}
+[data-theme=dark] .indicator.ready,[data-theme=dark] .indicator:active{border-color:#84b6e2;background:#325371}
+[data-theme=dark] .indicator.holding:after{background:#99cbf5}

@@ -231,14 +231,11 @@
   a, summary { color: var(--accent); }
   summary { cursor: pointer; }
   strong { display: block; margin: .75rem 0; padding: 1rem; text-align: center; border-radius: .75rem;
-    background: light-dark(#e8f1ed, #223637); font-size: 1.35rem; letter-spacing: .04em; }
+    background: var(--wash); font-size: 1.35rem; letter-spacing: .04em; }
   code { overflow-wrap: anywhere; }
   label { display: block; font-weight: 600; margin-top: .75rem; }
   .match { display: flex; align-items: center; gap: .55rem; min-height: 44px; }
   input[type="checkbox"] { width: 1.4rem; height: 1.4rem; accent-color: var(--accent); }
-  input[type="password"] { width: 100%; box-sizing: border-box; padding: .65rem; margin: .25rem 0;
-    font: inherit; border: 1px solid var(--accent); border-radius: .5rem; }
   button { display: block; width: 100%; min-height: 44px; margin-top: .8rem; }
   .secondary { color: var(--accent); border: 1px solid currentColor; background: transparent; }
-  [role="alert"] { color: light-dark(#962d20, #ffb6a3); }
 </style>

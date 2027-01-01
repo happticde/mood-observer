@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { probe, type Instance } from "../../probe";
   import FirstBrowser from "./FirstBrowser.svelte";
+  import AppHeader from "./AppHeader.svelte";
   import "../../home.css";
 
   let setup = $state<Instance>();
@@ -56,27 +57,34 @@
 </script>
 
 <svelte:head>
-  <title>Home connection · Mood Observer</title>
+  <title>Mood Observer</title>
 </svelte:head>
 
 <main>
-  <header>Mood Observer <span>Test instance</span></header>
   {#if setup?.origin.startsWith("https://") && ready}
     <FirstBrowser home={setup} checkHome={check} bind:scan />
-    <h2>Home connection</h2>
   {:else}
+    <AppHeader />
     <h1>Home connection</h1>
   {/if}
-  <section aria-label="Connection check">
-    <p role="status" id="status">{status}</p>
-    <button id="retry" disabled={status === "Checking…"} onclick={check}>Retry</button>
-  </section>
-  <dl>
-    <dt>Expected instance</dt>
-    <dd id="instance">{setup?.instance}</dd>
-    <dt>Service address</dt>
-    <dd id="service">{setup?.origin}</dd>
-  </dl>
-  <p role="status" id="preparation" data-ready={ready || undefined}>{preparation}</p>
+  <aside>
+    <small>Test instance · Use synthetic data only.</small>
+    {#if status === "Unexpected instance"}
+      <p role="alert">Unexpected instance. Check your home connection before retrying.</p>
+    {/if}
+    {#if !ready}<p role="status">{preparation}</p>{/if}
+    <details id="connection">
+      <summary id="connection-toggle">Home connection</summary>
+      <p role="status" id="status">{status}</p>
+      <button id="retry" disabled={status === "Checking…"} onclick={check}>Retry</button>
+      <dl>
+        <dt>Expected instance</dt>
+        <dd id="instance">{setup?.instance}</dd>
+        <dt>Service address</dt>
+        <dd id="service">{setup?.origin}</dd>
+      </dl>
+      <p role="status" id="preparation" data-ready={ready || undefined}>{preparation}</p>
+    </details>
+  </aside>
   <noscript>Enable JavaScript to check the connection.</noscript>
 </main>

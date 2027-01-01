@@ -25,7 +25,10 @@
   function showQuestion(title: HTMLElement) {
     if (!automatic) return;
     title.focus({ preventScroll: true });
-    title.scrollIntoView({ block: "start" });
+    // Keep the lake and controls in view when the question and first row already fit.
+    const first = document.querySelector(".record-indicator")?.getBoundingClientRect();
+    if (title.getBoundingClientRect().top < 0 || !first || first.bottom > innerHeight)
+      title.scrollIntoView({ block: "start" });
   }
   const causes = ({ names, more }: Signal) => names.join(" and ") + (more ? ` and ${more} more` : "");
 </script>
@@ -54,10 +57,16 @@
       {#if asking}
         <small>Optional check-in</small>
         <h2 id="question" class={{ handover: !!history.handover }} tabindex="-1" {@attach showQuestion}>How does today feel?</h2>
-        <div class="choices">
+        <div class="choices answers">
           {#each impressions as color}
-            <button id={"answer-" + color} disabled={busy} onclick={() => checkIn(day, color)}>
-              {@render badge(color)}
+            <button id={"answer-" + color} class={color} disabled={busy} onclick={() => checkIn(day, color)}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.65" stroke-linecap="round">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M8 10h.3M16 10h.3" />
+                <path d={color === "green" ? "M8 14q4 5 8 0" : color === "yellow" ? "M9 15h6" : "M8 16q4-5 8 0"} />
+              </svg>
+              {labels[color][1]}
             </button>
           {/each}
         </div>
@@ -109,9 +118,10 @@
 {/if}
 
 <style>
-  .daily { margin: 1rem 0; padding: 1rem; border-radius: .75rem; background: light-dark(#e8f1ed, #223637); }
+  .daily { padding: clamp(16px, 2vw, 25px); border-radius: 20px; background: var(--wash); }
+  small { display: block; color: var(--soft); margin-bottom: 6px; }
   .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .15rem 1rem; font-size: .9rem; }
-  h2 { font-size: 1.05rem; margin: 0; }
+  h2 { font-size: 21px; margin: 0; }
   #question { scroll-margin-top: 6rem; }
   /* Leave room for the sticky save confirmation and the pending switch. */
   #question.handover { scroll-margin-top: 10.5rem; }
@@ -119,13 +129,23 @@
   h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
   ol { margin: 0; padding: 0; list-style: none; }
   li { border-top: 1px solid var(--line); padding: .6rem 0; }
-  .choices { display: flex; flex-wrap: wrap; gap: 0 .45rem; }
+  .choices { display: flex; justify-content: center; flex-wrap: wrap; gap: 0 .45rem; }
   p { margin: .25rem 0 0; overflow-wrap: anywhere; }
-  button { margin-top: .75rem; padding: .55rem .65rem; font-size: .95rem; min-height: 44px;
-    background: transparent; color: var(--accent); border: 1px solid currentColor; }
-  #check-in { background: var(--accent); color: light-dark(white, #132225); border-color: var(--accent); }
+  button { margin-top: .75rem; padding: .55rem .65rem; font-size: 14px; }
+  #skip-today { background: transparent; color: var(--accent); margin-bottom: -10px; }
+  .answers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .answers button { display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 4px; background: light-dark(white, #122335); border: 1px solid var(--line); gap: 5px; min-height: 79px; }
+  svg { width: 28px; }
   .green, .yellow, .red, .unknown { font-weight: 650; }
-  .green { color: light-dark(#166544, #82ddb2); }
-  .yellow { color: light-dark(#835700, #ffd764); }
-  .red { color: light-dark(#a22934, #ffa1a6); }
+  .green { color: light-dark(#227357, #7cdeba); }
+  .yellow { color: light-dark(#895912, #f4cd83); }
+  .red { color: light-dark(#a24546, #ffa7a9); }
+  @media (max-width: 720px) {
+    .daily { padding: 12px; border-radius: 16px; }
+    h2 { font-size: 17px; }
+    .answers button { min-height: 48px; margin-top: 10px; flex-direction: row; font-size: 13px; gap: 4px; }
+    svg { width: 18px; }
+    #skip-today { margin-top: 0; }
+  }
 </style>

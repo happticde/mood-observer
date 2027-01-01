@@ -11,6 +11,14 @@ export function screen({ evaluate, page }) {
     await ui.wait(id);
     return evaluate('document.getElementById("' + id + '").innerText');
   }
+  async function configuration() {
+    await ui.wait("configuration");
+    const toggle = 'document.querySelector("#configuration summary").click()';
+    await evaluate(toggle);
+    const settings = await text("configuration");
+    await evaluate(toggle);
+    return settings;
+  }
   async function login(user, action, code) {
     await ui.enter(action);
     if (code) await ui.fill("pair-code", code);
@@ -26,7 +34,7 @@ export function screen({ evaluate, page }) {
     for (const id of ["save", "count", "entries", "configuration"])
       assert.ok(!await ui.visible(id), "Unexpected access before verification");
   }
-  return { ...ui, text, login, denied, evaluate, page };
+  return { ...ui, text, configuration, login, denied, evaluate, page };
 }
 
 // B1 verifies a real download separately. Read this disposable desktop's
@@ -247,7 +255,7 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
   await right.expect("access", "Limited from " + day);
   await right.expect("count", "0 pending");
   await right.wait("history-gap");
-  assert.ok((await right.text("configuration")).includes("Europe/Berlin"));
+  assert.ok((await right.configuration()).includes("Europe/Berlin"));
   assert.ok(!await right.visible("entries") && !await right.evaluate('document.body.innerText.includes("full access")'));
   return { invitation, interrupt, selectDesktop, approvals };
 }

@@ -12,6 +12,7 @@ COPYFILE_DISABLE=1 tar -cf - \
     client/home/package.json client/home/package-lock.json client/home/tsconfig.json \
     client/home/vite.config.js client/home/src/app.html client/home/src/routes/+page.ts \
     client/home/src/routes/+page.svelte client/home/src/routes/FirstBrowser.svelte \
+    client/home/src/routes/AppHeader.svelte client/home/src/routes/Lake.svelte \
     client/home/src/routes/DailySignal.svelte client/home/src/routes/LocalHistory.svelte client/home/src/routes/PhonePairing.svelte \
     client/home/src/routes/QrPairing.svelte client/home/src/routes/Indicators.svelte client/home/qr-license.txt \
     tests/devices/argon.mjs tests/interop/web/hpke.mjs |
