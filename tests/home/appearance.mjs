@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { storage, until } from "./controls.mjs";
 
 // Measurements and colors from the reviewed desktop, phone and setup pages.
 const sizes = [[1280, 890, 980], [390, 844, 358], [320, 640, 296]];
@@ -109,6 +110,12 @@ export async function chooseAppearance(ui, mode) {
 }
 
 export async function retained(ui, mode) {
-  assert.deepEqual(await ui.evaluate(`[localStorage.getItem("mood-observer:appearance"),
+  assert.equal(await savedAppearance(ui), mode);
+  assert.deepEqual(await ui.evaluate(`[document.documentElement.dataset.appearance,
     getComputedStyle(document.documentElement).backgroundColor]`), [mode, palettes[mode][0]]);
+}
+
+export async function savedAppearance(ui) {
+  await until(() => ui.evaluate('document.getElementById("theme")?.ariaBusy !== "true"'), "Appearance still saving");
+  return ui.evaluate(`(${storage})(true, true)`);
 }

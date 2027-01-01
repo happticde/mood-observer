@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { applyAppearance, readAppearance, type Appearance } from "../../appearance";
   import { probe, type Instance } from "../../probe";
   import FirstBrowser from "./FirstBrowser.svelte";
   import AppHeader from "./AppHeader.svelte";
@@ -10,7 +11,16 @@
   let status = $state("Checking…");
   let latest = 0;
   let ready = $state(false);
+  let styled = $state(false);
+  let delayed = $state(false);
   let preparation = $state("Preparing for offline use…");
+
+  function start(mode: Appearance) {
+    // A late read must never overwrite a choice made while it was pending.
+    if (styled) return;
+    applyAppearance(mode);
+    styled = true;
+  }
 
   async function check() {
     if (!setup) return false;
@@ -41,6 +51,8 @@
       window.history.replaceState(window.history.state, "", "/");
     }
     readLink();
+    const loading = setTimeout(() => { delayed = true; }, 1500);
+    void readAppearance().then(start).finally(() => clearTimeout(loading));
     const { instance, service } = document.documentElement.dataset;
     if (!instance || !service) return;
     setup = { instance, origin: service };
@@ -50,6 +62,7 @@
     prepare().catch(incomplete).finally(() => clearTimeout(timer));
     window.addEventListener("hashchange", readLink);
     return () => {
+      clearTimeout(loading);
       clearTimeout(timer);
       window.removeEventListener("hashchange", readLink);
     };
@@ -61,11 +74,14 @@
 </svelte:head>
 
 <main>
-  {#if setup?.origin.startsWith("https://") && ready}
+  {#if styled && setup?.origin.startsWith("https://") && ready}
     <FirstBrowser home={setup} checkHome={check} bind:scan />
-  {:else}
+  {:else if styled}
     <AppHeader />
     <h1>Home connection</h1>
+  {:else if delayed}
+    <p role="status">Still loading your appearance…</p>
+    <button id="continue-system" onclick={() => start("system")}>Continue with system appearance</button>
   {/if}
   <aside>
     <small>Test instance · Use synthetic data only.</small>
@@ -83,7 +99,7 @@
         <dt>Service address</dt>
         <dd id="service">{setup?.origin}</dd>
       </dl>
-      <p role="status" id="preparation" data-ready={ready || undefined}>{preparation}</p>
+      <p role="status" id="preparation" data-ready={ready && styled || undefined}>{preparation}</p>
     </details>
   </aside>
   <noscript>Enable JavaScript to check the connection.</noscript>

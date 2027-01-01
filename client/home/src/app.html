@@ -1,18 +1,10 @@
 <!doctype html>
-<html lang="en" data-instance="__HOME_ID__" data-service="__HOME_ORIGIN__">
+<html lang="en" data-instance="__HOME_ID__" data-service="__HOME_ORIGIN__" data-appearance="pending">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     %sveltekit.head%
-    <script>
-      try {
-        const mode = localStorage.getItem("mood-observer:appearance");
-        if (mode === "light" || mode === "dark") document.documentElement.dataset.appearance = mode;
-      } catch {
-        // Storage can be unavailable. CSS follows the system by default.
-      }
-    </script>
   </head>
   <body>
     <div>%sveltekit.body%</div>

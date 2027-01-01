@@ -15,6 +15,11 @@
   background: var(--page);
   font: 1rem/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
 }
+/* Keep the launch surface dark until the browser has read its choice. */
+@media (scripting: enabled) {
+  :root[data-appearance=pending] { color-scheme: dark; }
+  :root[data-appearance=pending] aside { display: none; }
+}
 :root[data-appearance=light] { color-scheme: light; }
 :root[data-appearance=dark] { color-scheme: dark; }
 :root[data-appearance=dark] .daylight, :root[data-appearance=light] .night { display: none; }

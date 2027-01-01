@@ -213,16 +213,22 @@ echo "$preview"
 Compare 1280 × 890, 390 × 844 and 320 × 640 in light and dark. Check
 the centered layout, title, controls, dialog focus, colors and the painted
 sun or moon. The [setup check](../../tests/home/setup-appearance.mjs)
-keeps an invalid draft through live system, mouse and touch changes,
-simulates a failed preference write and checks the first frames of a
-dark offline reload. Only the explicit light or dark choice belongs in
-local storage. System removes that choice.
+keeps an invalid draft through live system, mouse and touch changes.
+Abort a preference transaction after its write succeeds. The previous
+choice must survive and the new one must still work for this visit.
+Check rapid switches and the first frames of a dark offline reload.
+Delay the read. Waiting must restore Dark. Continuing with System must
+keep System for this visit even when the previous choice arrives later.
+Only the explicit light or dark choice belongs in the separate
+`mood-observer-appearance` IndexedDB database. System removes that choice.
+Web storage and cookies stay free of appearance data.
 
 The [daily prompt check](../../tests/home/daily-prompt.mjs) opens offline
 with ten indicators and records twice. Keep the question open, the signal
 hidden and the same two edits pending across appearance changes. Reopen
 locked and sync both devices. The desktop stays light and the phone
-stays dark. Both the simulated phone and the Android check-ins job
+stays dark, including after Android force-stops Chrome. Both the
+simulated phone and the Android check-ins job
 exercise separate choices. The fixed viewport checks use desktop Chrome.
 Keep the physical phone and owner verdict for [R1](https://github.com/happticde/mood-observer/issues/67).
 

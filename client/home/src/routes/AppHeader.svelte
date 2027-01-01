@@ -1,14 +1,16 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { applyAppearance, saveAppearance, type Appearance } from "../../appearance";
 
   let { pending, lock }: { pending?: number; lock?: () => void } = $props();
   const options = [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as const;
-  type Appearance = typeof options[number][0];
   let dialog: HTMLDialogElement;
   let mode = $state<Appearance>("system");
   let systemDark = $state(false);
   let dark = $derived(mode === "system" ? systemDark : mode === "dark");
   let temporary = $state(false);
+  let saving = $state(false);
+  let revision = 0;
 
   onMount(() => {
     const saved = document.documentElement.dataset.appearance;
@@ -20,17 +22,18 @@
     return () => media.removeEventListener("change", follow);
   });
 
-  function choose(next: Appearance) {
+  async function choose(next: Appearance) {
+    const current = ++revision;
     mode = next;
-    const root = document.documentElement;
-    if (next === "system") delete root.dataset.appearance;
-    else root.dataset.appearance = next;
+    applyAppearance(mode);
+    saving = true;
     try {
-      if (next === "system") localStorage.removeItem("mood-observer:appearance");
-      else localStorage.setItem("mood-observer:appearance", next);
-      temporary = false;
+      await saveAppearance(mode);
+      if (current === revision) temporary = false;
     } catch {
-      temporary = true;
+      if (current === revision) temporary = true;
+    } finally {
+      if (current === revision) saving = false;
     }
   }
 
@@ -68,7 +71,7 @@
         {@render icon("sync")}<span>{pending ? pending + " pending" : "Sync"}</span>
       </button>
     {/if}
-    <button id="theme" title={dark ? "Switch to light" : "Switch to dark"}
+    <button id="theme" aria-busy={saving} title={dark ? "Switch to light" : "Switch to dark"}
       aria-label={dark ? "Switch to light" : "Switch to dark"}
       onmousedown={event => event.preventDefault()} onclick={() => choose(dark ? "light" : "dark")}>
       {@render icon(dark ? "light" : "dark")}

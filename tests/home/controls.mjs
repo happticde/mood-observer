@@ -77,7 +77,7 @@ export function controls(evaluate, page) {
 }
 
 // Run in the disposable browser. Never open a missing database just to inspect it.
-export async function storage(navigated = false) {
+export async function storage(navigated = false, appearanceOnly = false) {
   const names = await indexedDB.databases();
   // SvelteKit saves scroll positions when a scan replaces a document.
   // No application values, snapshots, credentials or URLs may be stored.
@@ -97,17 +97,35 @@ export async function storage(navigated = false) {
     }
     return false;
   });
-  const unexpectedPreference = Object.entries(localStorage).some(([key, value]) =>
-    key !== "mood-observer:appearance" || !["light", "dark"].includes(value));
-  if (unexpectedPreference || unexpected || document.cookie ||
-      names.some(entry => entry.name !== "mood-observer")) throw Error("Unexpected storage");
+  const appearance = "mood-observer-appearance";
+  if (localStorage.length || unexpected || document.cookie ||
+      names.some(entry => entry.name !== "mood-observer" && entry.name !== appearance))
+    throw Error("Unexpected storage");
+  function existing(name) {
+    const open = indexedDB.open(name);
+    return new Promise((resolve, reject) => {
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = reject;
+    });
+  }
+  let choice = null;
+  if (names.some(entry => entry.name === appearance)) {
+    const db = await existing(appearance);
+    const tx = db.transaction(db.objectStoreNames);
+    db.close();
+    const store = tx.objectStore("settings");
+    const keys = store.getAllKeys(), values = store.getAll();
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+    if (db.version !== 1 || tx.objectStoreNames.length !== 1 || store.indexNames.length ||
+        keys.result.length > 1 || (keys.result.length && (keys.result[0] !== "appearance" ||
+          !["light", "dark"].includes(values.result[0])))) throw Error("Unexpected appearance data");
+    choice = values.result[0] ?? null;
+  }
+  if (appearanceOnly) return choice;
   const result = { vaults: [], records: [], attempts: [] };
-  if (!names.length) return result;
-  const open = indexedDB.open("mood-observer");
-  const db = await new Promise((resolve, reject) => {
-    open.onsuccess = () => resolve(open.result);
-    open.onerror = reject;
-  });
+  if (!names.some(entry => entry.name === "mood-observer")) return result;
+  const db = await existing("mood-observer");
   const tx = db.transaction(db.objectStoreNames);
   db.close();
   const requests = Array.from(tx.objectStoreNames, name => {
