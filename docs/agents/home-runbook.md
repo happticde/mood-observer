@@ -55,12 +55,14 @@ The automated run also [pairs the phone](dev-env.md#home-phone-pairing)
 before shutdown in step 2. It checks the ordinary list after local unlock
 while both hosts are down, before switching instances in step 3.
 
-1. Open the same client root address on both devices. Check that the
+1. Open the same client root address on both devices. Expand **Home
+   connection** below the test notice on each device. Check that the
    service address and expected identifier agree. Wait for **Instance
    reachable** and **Ready to reopen offline**.
 2. Press Enter in the runner to stop both hosts. Fully quit the desktop
    test browser and force stop Chrome in the dedicated Android test profile.
-   Reopen the same root address in each original profile. Expect
+   Reopen the same root address in each original profile. Expand
+   **Home connection** again. Expect
    **Service unavailable**. The expected identifier, service address and
    **Ready to reopen offline** must stay unchanged through every retry.
 3. Press Enter to start a different instance at the same service address.
@@ -113,8 +115,9 @@ take over without clearing site data.
 
 1. **Baseline.** Start the service, pair the limited phone profile and
    switch the prompt to it. Confirm one shared break. The earlier break
-   stays on desktop. Stop the service and record on the phone. Expect
-   **Service unavailable**, **Sync unconfirmed** and **1 pending sync**.
+   stays on desktop. Stop the service. Expand **Home connection** on the
+   phone and retry. Expect **Service unavailable**. Record on the phone
+   and try to sync. Expect **Sync unconfirmed** and **1 pending sync**.
    Keep both profiles intact, including another account's draft.
 2. **Back up.** Retain the previous builds and configuration. Store the
    server's data protection keys separately. Follow the [snapshot fixture](../../tests/postgres/sessions/backup.mjs)

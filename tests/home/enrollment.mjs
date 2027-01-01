@@ -16,6 +16,7 @@ import { pairDevices } from "./phone-pairing.mjs";
 import { inBrowser } from "../interop/chrome.mjs";
 import { createIdentity } from "../../client/identity.ts";
 import { checkReopening } from "./reopen.mjs";
+import { setupAppearance } from "./setup-appearance.mjs";
 
 const json = JSON.stringify;
 const same = (left, right) => json(left) === json(right);
@@ -100,8 +101,8 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         await ui.accessible("button", "Save short break");
         await ui.blocked();
       }
-      async function rows(vaults, edits) {
-        const data = await evaluate(`(${storage})()`);
+      async function rows(vaults, edits, navigated = false) {
+        const data = await evaluate(`(${storage})(${navigated})`);
         const serialized = json(data);
         assert.ok(secrets.every(value => !serialized.includes(value)), "Setup secret in IndexedDB");
         assert.equal(data.vaults.length, vaults);
@@ -191,13 +192,14 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         inspect(data, user, api, "active", true, secrets);
         return data;
       }
-      await run({ ...ui, network, challenge, verify, save, rows, evaluate, until });
+      await run({ ...ui, network, challenge, verify, save, rows, evaluate, page, until });
       assert.ok(secrets.every(value => !diagnostics.includes(value)), "Setup secret in browser diagnostics");
       assert.equal((await page("Network.getCookies", { urls: [origin, api] })).cookies.length, 0);
     }, { pin, readySelector: "#preparation[data-ready]", observe: data => { diagnostics += data; } });
 
   try {
     const other = account("Control"), user = account("Pilot");
+    await visit(false, setupAppearance);
     // A real, pending break for another account in the same profile must survive every step.
     await visit(false, async ui => {
       const parts = await ui.challenge(other);
@@ -263,8 +265,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
     await visit(true, async ui => {
       await ui.rows(2, 1);
       await ui.network(false);
-      await ui.enter("retry");
-      await ui.expect("status", "Instance reachable");
+      await ui.connection("Instance reachable", true);
       await ui.enter("continue");
       await ui.blocked();
       drop("/register");
@@ -294,8 +295,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
     let before;
     await visit(true, async ui => {
       await ui.network(false);
-      await ui.enter("retry");
-      await ui.expect("status", "Instance reachable");
+      await ui.connection("Instance reachable", true);
       await ui.enter("continue");
       await ui.credentials(user, "resume");
       await ui.expect("access", "Full history");

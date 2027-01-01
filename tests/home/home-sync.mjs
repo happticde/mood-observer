@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { storage, until } from "./controls.mjs";
+import { storage, toggleConnection, until } from "./controls.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
 
 const random = () => randomBytes(24).toString("hex");
 const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" });
 
 export async function checkNetwork(ui, online) {
-  await ui.expect("status", "Service unavailable");
+  await ui.connection("Service unavailable");
   await checkPublisher(ui, online);
 }
 
@@ -339,7 +339,7 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
   await left.expect("save-result", "Phone approved");
   await right.expect("count", "0 pending");
   await right.wait("history-gap");
-  const configuration = await right.text("configuration");
+  const configuration = await right.configuration();
   assert.ok(configuration.includes(expectedIndicator) && configuration.includes(zone));
   if (expectedIndicator === "Short break") await right.wait("save");
   else assert.ok(!configuration.includes("Short break") && !await right.visible("save"), "Preset replaced personal settings");
@@ -463,9 +463,11 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
       await ui.enter("lock");
       await ui.wait("unlock");
       await ui.denied();
+      await toggleConnection(ui.evaluate, true);
       assert.deepEqual(await ui.evaluate(`[document.getElementById("status").innerText,
         !document.getElementById("account").disabled]`), ["Instance reachable", true],
         "Check current reachability and release local unlock after interruption");
+      await toggleConnection(ui.evaluate, false);
       await unlock(ui, applicant);
       await list(ui, saved, true);
       await signIn(ui, applicant);
@@ -474,7 +476,7 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
       await ui.expect("setup-error", "Sync unconfirmed");
       await ui.accessible("alert");
     }
-    await ui.expect("status", "Instance reachable");
+    await ui.connection("Instance reachable");
     assert.equal(await ui.evaluate("results.uploads"), 1);
     assert.equal(await committed(user.account), 1);
     await list(ui, saved, true);

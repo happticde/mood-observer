@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { pageClient, withPageSocket } from "../postgres/sessions/android.mjs";
 import { navigateHome, waitForPage, withPhone } from "./android.mjs";
+import { toggleConnection } from "./controls.mjs";
 import { indicators } from "./indicators.mjs";
 import { quickCapture } from "./quick-capture.mjs";
 import { dayCorrection } from "./day-correction.mjs";
@@ -82,6 +83,7 @@ export async function deliveries({ signal, sync }, desktop, visit, quit) {
 export function observer({ origin, api, instance, signal }, name, evaluate) {
   let count = 0;
   return async (status, retry) => {
+    await toggleConnection(evaluate, true);
     // The marker and resource timing count belong to this document only.
     // A previous success or a second tab's request cannot satisfy a retry.
     const started = retry ? await evaluate(`(() => {
@@ -116,6 +118,7 @@ export function observer({ origin, api, instance, signal }, name, evaluate) {
         assert.ok(state.same && state.fresh && state.requests === count, name + " changed tabs or lost a fresh probe");
         assert.ok(state.ready, name + " lost the visible original reference or offline readiness");
         assert.ok(state.matches, name + " expected " + status);
+        await toggleConnection(evaluate, false);
         console.log(name + " passed: " + status + (retry ? " (retry " + (count - 1) + ")" : ""));
         return;
       }

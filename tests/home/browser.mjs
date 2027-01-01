@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { inBrowser } from "../interop/chrome.mjs";
+import { toggleConnection } from "./controls.mjs";
 
 export async function desktop({ origin, instance, api, pin, stop, replace, restore, requests }) {
   const profile = mkdtempSync(join(tmpdir(), "mood-home-"));
@@ -42,7 +43,9 @@ export async function desktop({ origin, instance, api, pin, stop, replace, resto
       await expect(status);
       assert.ok(requests() > before, "Each retry needs a fresh probe");
     }
+    await toggleConnection(evaluate, true);
     await run(expect, retry, page);
+    await toggleConnection(evaluate, false);
   }, { pin, readySelector: "#preparation[data-ready]" });
   try {
     await visit(async expect => {

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f9fc">
+<script>/*THEME*/</script>
+<title>Mood Observer · Heute</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<div id="frame">
+<main>
+<header>
+ <div class="brand"><svg viewBox="0 0 34 32" width="32" height="32" fill="none" aria-hidden="true"><circle cx="18" cy="12" r="8" fill="#f3be66"/><g stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M2 17c7-6 14 6 29-3M5 22c8-4 12 5 23-1M11 27c4-1 6 2 11 0"/></g></svg>Mood Observer</div>
+ <div class="headerActions"><button id="connection" aria-label="Synchronisierung"></button><button id="theme" class="round" aria-label="Darstellung"></button><button id="settings" aria-label="Einstellungen" title="Einstellungen"></button></div>
+</header>
+<section class="hero"><div><h1>Heute</h1><p id="date"></p></div></section>
+<div class="journal">
+ <section id="capture" aria-label="Einträge erfassen">
+  <div id="repeat">
+   <div class="sectionHead"><h2>Ereignisse</h2><span class="hint" role="status"></span><button class="prev" aria-label="Vorige Ereignisse">‹</button><span class="position"></span><button class="next" aria-label="Weitere Ereignisse">›</button></div>
+   <div class="strip"></div>
+  </div>
+  <div id="daily">
+   <div class="sectionHead"><h2>Tagesmerkmale</h2><button class="prev" aria-label="Vorige Tagesmerkmale">‹</button><span class="position"></span><button class="next" aria-label="Weitere Tagesmerkmale">›</button></div>
+   <div class="strip"></div>
+  </div>
+  <button id="edit-favorites" hidden>Favoriten bearbeiten</button>
+ </section>
+ <div class="column">
+  <section id="reflection" aria-label="Persönliche Einschätzung"></section>
+  <section id="history"><div class="sectionHead"><h2>Einträge</h2><span id="amount"></span></div><ul id="rows"></ul></section>
+ </div>
+</div>
+<div class="toast" id="confirmation" role="status"></div>
+<footer><span>Entwurf · Beispieldaten</span><button id="demo">Vorschau anpassen</button></footer>
+</main></div>
+<dialog id="sheet" aria-labelledby="name"></dialog>
+<script>/*MODEL*/
+/*PICKER*/
+/*INTERACTIONS*/</script>
+</body></html>

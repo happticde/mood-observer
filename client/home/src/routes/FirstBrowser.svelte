@@ -3,6 +3,8 @@
   import { firstBrowser, localAccounts, recoveryFile } from "../../first-browser";
   import type { Choice, Indicator } from "../../../indicators";
   import { assignedDay } from "../../../offline";
+  import AppHeader from "./AppHeader.svelte";
+  import Lake from "./Lake.svelte";
   import Indicators from "./Indicators.svelte";
   import LocalHistory from "./LocalHistory.svelte";
   import DailySignal from "./DailySignal.svelte";
@@ -379,244 +381,265 @@
   }
 </script>
 
-<article aria-labelledby="setup-title">
-  {#if steps.includes(step) && !resuming}
-    <ol aria-label="First browser setup">
-      {#each ["Invitation", "Save", "Check", "Access"] as label, i}
-        <li aria-current={steps[i] === step ? "step" : undefined}>
-          {steps.indexOf(step) > i ? "✓" : i + 1} {label}
-        </li>
-      {/each}
-    </ol>
-  {/if}
-  <h1 id="setup-title" bind:this={title} tabindex="-1">
-    {#if step === "opening"}Opening local storage…
-    {:else if step === "invite"}Set up your first browser
-    {:else if step === "document"}Save your recovery document
-    {:else if step === "check"}Check your saved copy
-    {:else if step === "finish"}{resuming ? "Continue setup at home" : "Both parts checked locally"}
-    {:else if step === "locked"}Browser locked
-    {:else if step === "pair"}{fragment ? "Pair this phone" : forSync ? "Sync at home" : "Pair a phone"}
-    {:else if indicators.length}Your indicators
-    {:else if history?.access === "limited"}Short breaks
-    {:else}{history?.entries.length ? "Short breaks" : "Your first browser is ready"}{/if}
-  </h1>
-  {#if step === "invite"}
-    <p>Use a test invitation and synthetic data only. To start over after an interrupted check, discard the unverified copy and save a new one.</p>
-    <label for="invitation">Single-use invitation</label>
-    <input id="invitation" type="password" autocomplete="off" disabled={busy} bind:value={invitation} />
-    <div class="actions">
-      <button id="begin" disabled={busy} onclick={begin}>Check invitation</button>
-      <button id="join-phone" class="secondary" disabled={busy} onclick={() => pair()}>Join on this phone</button>
-      <button id="continue" class="secondary" disabled={busy}
-        onclick={() => { resuming = true; void go("finish"); }}>Continue verified setup</button>
-      {#if accounts.length}
-        <button class="secondary" disabled={busy} onclick={() => browser.lock()}>Back to local unlock</button>
-      {/if}
-    </div>
-  {:else if step === "pair" && fragment}
-    {#key browser}
-      <QrPairing {browser} {fragment} {checkIdle} {remember} finish={paired} />
-    {/key}
-  {:else if step === "pair"}
-    <PhonePairing {browser} {selected} {forSync} {checkIdle} {remember} finish={paired} />
-  {:else if step === "document"}
-    <p>Keep this file somewhere safe outside this browser. Anyone with the file has both secrets.</p>
-    <dl>
-      <dt>Account code</dt><dd>Reset your account password. This does not open your history.</dd>
-      <dt>Content key</dt><dd>Restore your encrypted content. This cannot reset your account password.</dd>
-    </dl>
-    <div class="actions">
-      <button id="download" disabled={busy} onclick={download}>Download document</button>
-      <button id="kept" class="secondary" disabled={!requested || busy}
-        onclick={() => { copy = undefined; void go("check"); }}>Check saved copy</button>
-    </div>
-  {:else if step === "check"}
-    <p>Find each numbered group in your downloaded file. Both answers are checked here, even offline.</p>
-    <label for="account-part">Account code · group {groups[0]} in accountGroups</label>
-    <input id="account-part" type="password" data-group={groups[0]} autocomplete="off" disabled={busy} bind:value={code} />
-    <label for="content-part">Content key · group {groups[1]} in contentGroups</label>
-    <input id="content-part" type="password" data-group={groups[1]} autocomplete="off" disabled={busy} bind:value={key} />
-    <label for="setup-zone">Account time zone</label>
-    <select id="setup-zone" disabled={busy} bind:value={setupZone}>
-      {#each zones as zone}<option>{zone}</option>{/each}
-    </select>
-    <small>All devices use this zone to assign entries to days. You can change it later on this browser.</small>
-  {:else if step === "finish"}
-    <p>Finish at home to give this browser full history. Registration uses the invitation once. If a reply was lost, try signing in first.</p>
-    {#if resuming}
-      <p>You need a copy already checked on this browser. If you stopped before that check, start again with your invitation.</p>
-      <button id="back" class="secondary" disabled={busy}
-        onclick={() => { clearSecrets(); username = ""; resuming = false; void go("invite"); }}>Back to invitation</button>
+<AppHeader pending={history?.pending} lock={history ? () => browser.lock() : undefined} />
+
+<article class={{ setup: step !== "active" }} aria-labelledby="setup-title">
+  <div class="hero">
+    <Lake />
+    <h1 id="setup-title" bind:this={title} tabindex="-1">
+      {#if step === "active"}Today
+      {:else if step === "locked"}Unlock
+      {:else if step === "pair"}{forSync ? "Home sync" : "Connect"}
+      {:else}Setup{/if}
+    </h1>
+    {#if day}
+      <time datetime={day}>{new Date(day).toLocaleDateString(undefined,
+        { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })}</time>
     {/if}
-    <label for="username">Account username</label>
-    <input id="username" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} bind:value={username} />
-    <label for="password">Account password</label>
-    <input id="password" type="password" autocomplete="off" disabled={busy} bind:value={password} />
-    <small>For registration, use at least six characters with upper and lower case, a number and a symbol.</small>
-    <label for="invitation">Same invitation · only for registration</label>
-    <input id="invitation" type="password" autocomplete="off" disabled={busy} bind:value={invitation} />
-  {:else if step === "active" && history}
-    <div class="actions">
-      <span>Local account {accountLabel(history.account)}</span>
-      <button id="lock" class="secondary" onclick={() => browser.lock()}>Lock browser</button>
-    </div>
-    <div class="feedback">
-      {@render feedback()}
-      {#if history.handover}
-        <p id="prompt-handover" role="status">
-          {#if history.handover.toPeer}
-            {history.handover.peer} may not ask yet. Sync both devices at home.
-          {:else}
-            {history.prompt === "off" ? "Prompts are off here." : "Prompts are on here."}
-            {history.handover.peer} may still ask until it syncs at home.
-            {history.handover.local ? "Sync here first." : ""}
-          {/if}
-        </p>
-      {/if}
-    </div>
-    {#snippet daily(view: History)}
-      <DailySignal history={view} {day} {busy} {checkIn} asking={manualDay === day || automatic}
-        ask={() => { refresh(); manualDay = day; result = failure = ""; }}
-        dismiss={() => { refresh(); manualDay = ""; }} />
-    {/snippet}
-    {#if automatic}
-      {@render daily(history)}
-    {/if}
-    <Indicators items={indicators} activation={history.activation} prompt={history.prompt} paired={history.paired}
-      {busy} record={save}
-      clearResult={() => { result = ""; }}
-      changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", "setting")}
-      changePrompt={choice => write(() => browser.setPrompt(choice), "Daily check-in preference saved locally.", "setting")}
-      configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", "setting")}
-      favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", "setting")} />
-    {#if history.promptWarning}
-      <p id="prompt-warning" role="status">Could not save today’s prompt status. Check browser storage. You can still check in manually.</p>
-    {/if}
-    {#if !automatic}
-      {@render daily(history)}
-    {/if}
-    {#if history.canChangeZone}
-      <details>
-        <summary>Account time zone · <span id="current-zone">{history.configuration.zone}</span></summary>
-        <p>New entries use this zone. Existing dates and the phone’s history access stay the same.</p>
-        <label for="zone">New time zone</label>
-        <select id="zone" disabled={busy} bind:value={newZone}>
-          {#each zones as zone}<option>{zone}</option>{/each}
-        </select>
-        <button id="apply-zone" class="secondary" disabled={busy || !newZone || newZone === history.configuration.zone}
-          onclick={() => write(() => browser.changeZone(newZone),
-            "Time zone saved locally. Sync both devices to share it.", "zone")}>Change time zone</button>
-      </details>
-    {/if}
-    <LocalHistory {history} {busy} undo={id => write(() => browser.undo(id), "Event undone locally.")}
-      move={(id, day) => write(() => browser.correct(id, day), "Event moved to " + day + " locally.")} />
-    {#if history.connected}
-      <div class="actions">
-        <button id="sync" disabled={busy} onclick={() => transfer("sync")}>Sync now</button>
-        <button id="reconnect" class="secondary" disabled={busy}
-          onclick={() => pair(history?.account, true)}>Sign in again</button>
-      </div>
-      {#if history.access === "limited"}
-        <button id="receive-history" class="secondary" disabled={busy}
-          onclick={() => transfer("history")}>Check for history</button>
-      {:else}
-        <p>Upload pending desktop changes and send only eligible history to the approved phone.</p>
-        <button id="send-history" class="secondary" disabled={busy}
-          onclick={() => transfer("history")}>Send eligible history</button>
-      {/if}
-    {:else}
-      <button id="pair-local" class={{ secondary: !history.paired }} disabled={busy}
-        onclick={() => pair(history?.account, history?.paired)}>
-        {history.paired ? "Sign in to sync" : "Pair a phone or resume delivery"}
-      </button>
-    {/if}
-  {:else if step === "locked"}
-    {#if accounts.length}
-      <p>Use your local password, even when the home server is offline.</p>
-      <label for="account">Local account</label>
-      <select id="account" bind:value={account} disabled={busy} onchange={() => { passphrase = failure = ""; }}>
-        {#if accounts.length > 1}<option value="">Choose an account</option>{/if}
-        {#each accounts as id}
-          <option value={id}>{accountLabel(id)}</option>
+  </div>
+  <div class={{ step: step !== "active" }}>
+    {#if steps.includes(step) && !resuming}
+      <ol aria-label="First browser setup">
+        {#each ["Invitation", "Save", "Check", "Access"] as label, i}
+          <li aria-current={steps[i] === step ? "step" : undefined}>
+            {steps.indexOf(step) > i ? "✓" : i + 1} {label}
+          </li>
         {/each}
+      </ol>
+    {/if}
+    {#if step !== "active"}
+      <h2>
+        {#if step === "opening"}Opening local storage…
+        {:else if step === "invite"}Set up your first browser
+        {:else if step === "document"}Save your recovery document
+        {:else if step === "check"}Check your saved copy
+        {:else if step === "finish"}{resuming ? "Continue setup at home" : "Both parts checked locally"}
+        {:else if step === "locked"}Browser locked
+        {:else if step === "pair"}{fragment ? "Pair this phone" : forSync ? "Sync at home" : "Pair a phone"}
+        {/if}
+      </h2>
+    {/if}
+    {#if step === "invite"}
+      <p>Use a test invitation and synthetic data only. To start over after an interrupted check, discard the unverified copy and save a new one.</p>
+      <label for="invitation">Single-use invitation</label>
+      <input id="invitation" type="password" autocomplete="off" disabled={busy} bind:value={invitation} />
+      <div class="actions">
+        <button id="begin" disabled={busy} onclick={begin}>Check invitation</button>
+        <button id="join-phone" class="secondary" disabled={busy} onclick={() => pair()}>Join on this phone</button>
+        <button id="continue" class="secondary" disabled={busy}
+          onclick={() => { resuming = true; void go("finish"); }}>Continue verified setup</button>
+        {#if accounts.length}
+          <button class="secondary" disabled={busy} onclick={() => browser.lock()}>Back to local unlock</button>
+        {/if}
+      </div>
+    {:else if step === "pair" && fragment}
+      {#key browser}
+        <QrPairing {browser} {fragment} {checkIdle} {remember} finish={paired} />
+      {/key}
+    {:else if step === "pair"}
+      <PhonePairing {browser} {selected} {forSync} {checkIdle} {remember} finish={paired} />
+    {:else if step === "document"}
+      <p>Keep this file somewhere safe outside this browser. Anyone with the file has both secrets.</p>
+      <dl>
+        <dt>Account code</dt><dd>Reset your account password. This does not open your history.</dd>
+        <dt>Content key</dt><dd>Restore your encrypted content. This cannot reset your account password.</dd>
+      </dl>
+      <div class="actions">
+        <button id="download" disabled={busy} onclick={download}>Download document</button>
+        <button id="kept" class="secondary" disabled={!requested || busy}
+          onclick={() => { copy = undefined; void go("check"); }}>Check saved copy</button>
+      </div>
+    {:else if step === "check"}
+      <p>Find each numbered group in your downloaded file. Both answers are checked here, even offline.</p>
+      <label for="account-part">Account code · group {groups[0]} in accountGroups</label>
+      <input id="account-part" type="password" data-group={groups[0]} autocomplete="off" disabled={busy} bind:value={code} />
+      <label for="content-part">Content key · group {groups[1]} in contentGroups</label>
+      <input id="content-part" type="password" data-group={groups[1]} autocomplete="off" disabled={busy} bind:value={key} />
+      <label for="setup-zone">Account time zone</label>
+      <select id="setup-zone" disabled={busy} bind:value={setupZone}>
+        {#each zones as zone}<option>{zone}</option>{/each}
       </select>
+      <small>All devices use this zone to assign entries to days. You can change it later on this browser.</small>
+    {:else if step === "finish"}
+      <p>Finish at home to give this browser full history. Registration uses the invitation once. If a reply was lost, try signing in first.</p>
+      {#if resuming}
+        <p>You need a copy already checked on this browser. If you stopped before that check, start again with your invitation.</p>
+        <button id="back" class="secondary" disabled={busy}
+          onclick={() => { clearSecrets(); username = ""; resuming = false; void go("invite"); }}>Back to invitation</button>
+      {/if}
+      <label for="username">Account username</label>
+      <input id="username" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} bind:value={username} />
+      <label for="password">Account password</label>
+      <input id="password" type="password" autocomplete="off" disabled={busy} bind:value={password} />
+      <small>For registration, use at least six characters with upper and lower case, a number and a symbol.</small>
+      <label for="invitation">Same invitation · only for registration</label>
+      <input id="invitation" type="password" autocomplete="off" disabled={busy} bind:value={invitation} />
+    {:else if step === "active" && history}
+      <div class="feedback">
+        {@render feedback()}
+        {#if history.handover}
+          <p id="prompt-handover" role="status">
+            {#if history.handover.toPeer}
+              {history.handover.peer} may not ask yet. Sync both devices at home.
+            {:else}
+              {history.prompt === "off" ? "Prompts are off here." : "Prompts are on here."}
+              {history.handover.peer} may still ask until it syncs at home.
+              {history.handover.local ? "Sync here first." : ""}
+            {/if}
+          </p>
+        {/if}
+      </div>
+      {#if history.promptWarning}
+        <p id="prompt-warning" role="status">Could not save today’s prompt status. Check browser storage. You can still check in manually.</p>
+      {/if}
+      <div class="journal">
+        <DailySignal {history} {day} {busy} {checkIn} asking={manualDay === day || automatic}
+          ask={() => { refresh(); manualDay = day; result = failure = ""; }}
+          dismiss={() => { refresh(); manualDay = ""; }} />
+        <div class="capture">
+          <Indicators items={indicators} activation={history.activation} prompt={history.prompt} paired={history.paired}
+            {busy} record={save}
+            clearResult={() => { result = ""; }}
+            changeMode={mode => write(() => browser.setActivation(mode), "Recording preference saved locally.", "setting")}
+            changePrompt={choice => write(() => browser.setPrompt(choice), "Daily check-in preference saved locally.", "setting")}
+            configure={(item, versions) => write(() => browser.configure(item, versions), "Indicator saved locally.", "setting")}
+            favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", "setting")} />
+          {#if history.canChangeZone}
+            <details>
+              <summary>Account time zone · <span id="current-zone">{history.configuration.zone}</span></summary>
+              <p>New entries use this zone. Existing dates and the phone’s history access stay the same.</p>
+              <label for="zone">New time zone</label>
+              <select id="zone" disabled={busy} bind:value={newZone}>
+                {#each zones as zone}<option>{zone}</option>{/each}
+              </select>
+              <button id="apply-zone" class="secondary" disabled={busy || !newZone || newZone === history.configuration.zone}
+                onclick={() => write(() => browser.changeZone(newZone),
+                  "Time zone saved locally. Sync both devices to share it.", "zone")}>Change time zone</button>
+            </details>
+          {/if}
+        </div>
+        <div class="history">
+          <LocalHistory {history} {busy} undo={id => write(() => browser.undo(id), "Event undone locally.")}
+            move={(id, day) => write(() => browser.correct(id, day), "Event moved to " + day + " locally.")} />
+        </div>
+      </div>
+      <div id="sync-actions" tabindex="-1">
+        <strong>Local account {accountLabel(history.account)}</strong>
+        {#if history.connected}
+          <div class="actions">
+            <button id="sync" disabled={busy} onclick={() => transfer("sync")}>Sync now</button>
+            <button id="reconnect" class="secondary" disabled={busy}
+              onclick={() => pair(history?.account, true)}>Sign in again</button>
+          </div>
+          {#if history.access === "limited"}
+            <button id="receive-history" class="secondary" disabled={busy}
+              onclick={() => transfer("history")}>Check for history</button>
+          {:else}
+            <p>Upload pending desktop changes and send only eligible history to the approved phone.</p>
+            <button id="send-history" class="secondary" disabled={busy}
+              onclick={() => transfer("history")}>Send eligible history</button>
+          {/if}
+        {:else}
+          <button id="pair-local" class={{ secondary: !history.paired }} disabled={busy}
+            onclick={() => pair(history?.account, history?.paired)}>
+            {history.paired ? "Sign in to sync" : "Pair a phone or resume delivery"}
+          </button>
+        {/if}
+      </div>
+    {:else if step === "locked"}
+      {#if accounts.length}
+        <p>Use your local password, even when the home server is offline.</p>
+        <label for="account">Local account</label>
+        <select id="account" bind:value={account} disabled={busy} onchange={() => { passphrase = failure = ""; }}>
+          {#if accounts.length > 1}<option value="">Choose an account</option>{/if}
+          {#each accounts as id}
+            <option value={id}>{accountLabel(id)}</option>
+          {/each}
+        </select>
+        <label for="passphrase">Local password</label>
+        <input id="passphrase" type="password" autocomplete="off" disabled={busy} bind:value={passphrase}
+          onkeydown={event => { if (event.key === "Enter") void unlock(); }} />
+        <button id="unlock" disabled={busy || !account || !passphrase} onclick={unlock}>Unlock locally</button>
+        <button id="pair-local" class="secondary" disabled={busy || !account} onclick={() => pair(account)}>Resume pairing at home</button>
+      {/if}
+      <div class="actions">
+        <button id="join-phone" class="secondary" disabled={busy} onclick={() => pair()}>Join on this phone</button>
+        <button id="setup" class="secondary" disabled={busy} onclick={() => { restart(); void go("invite"); }}>
+          Start or continue setup
+        </button>
+      </div>
+    {/if}
+    {#if step === "check" || step === "finish"}
       <label for="passphrase">Local password</label>
       <input id="passphrase" type="password" autocomplete="off" disabled={busy} bind:value={passphrase}
-        onkeydown={event => { if (event.key === "Enter") void unlock(); }} />
-      <button id="unlock" disabled={busy || !account || !passphrase} onclick={unlock}>Unlock locally</button>
-      <button id="pair-local" class="secondary" disabled={busy || !account} onclick={() => pair(account)}>Resume pairing at home</button>
+        aria-describedby="local-password-hint" />
+      <small id="local-password-hint">{step === "check"
+        ? "Choose 15 to 1024 characters to unlock Mood Observer in this browser. Use a different password for your account."
+        : "Enter the local password you chose when checking the saved copy in this browser."}</small>
+      <div class="actions">
+        {#if step === "check"}
+          <button id="verify" disabled={busy} onclick={verify}>Check both parts</button>
+        {:else}
+          <button id="finish" disabled={busy} onclick={() => finish(true)}>Register and finish</button>
+          <button id="resume" class="secondary" disabled={busy} onclick={() => finish(false)}>Sign in and finish</button>
+        {/if}
+      </div>
     {/if}
-    <div class="actions">
-      <button id="join-phone" class="secondary" disabled={busy} onclick={() => pair()}>Join on this phone</button>
-      <button id="setup" class="secondary" disabled={busy} onclick={() => { restart(); void go("invite"); }}>
-        Start or continue setup
-      </button>
-    </div>
-  {/if}
-  {#if step === "check" || step === "finish"}
-    <label for="passphrase">Local password</label>
-    <input id="passphrase" type="password" autocomplete="off" disabled={busy} bind:value={passphrase}
-      aria-describedby="local-password-hint" />
-    <small id="local-password-hint">{step === "check"
-      ? "Choose 15 to 1024 characters to unlock Mood Observer in this browser. Use a different password for your account."
-      : "Enter the local password you chose when checking the saved copy in this browser."}</small>
-    <div class="actions">
-      {#if step === "check"}
-        <button id="verify" disabled={busy} onclick={verify}>Check both parts</button>
-      {:else}
-        <button id="finish" disabled={busy} onclick={() => finish(true)}>Register and finish</button>
-        <button id="resume" class="secondary" disabled={busy} onclick={() => finish(false)}>Sign in and finish</button>
+    {#snippet feedback()}
+      {#if busy}<p role="status">Working…</p>{/if}
+      {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
+      <p id="save-result" role="status">{result}</p>
+    {/snippet}
+    <footer>
+      <div>
+        <strong id="access">{step === "pair" && forSync ? "History hidden" : !history ? "History locked" : history.access === "limited"
+          ? "Limited from " + history.firstDay : "Full history"}</strong>
+        {#if history}
+          <div id="count">{history.pending} pending sync</div>
+        {:else if steps.includes(step)}
+          <div id="count">0 pending for this setup</div>
+        {/if}
+      </div>
+      {#if step !== "locked" && step !== "opening" && step !== "pair" && !indicators.length}
+        <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={() => save()}>Save short break</button>
       {/if}
-    </div>
-  {/if}
-  {#snippet feedback()}
-    {#if busy}<p role="status">Working…</p>{/if}
-    {#if failure}<p id="setup-error" role="alert">{failure}</p>{/if}
-    <p id="save-result" role="status">{result}</p>
-  {/snippet}
-  <footer>
-    <div>
-      <strong id="access">{step === "pair" && forSync ? "History hidden" : !history ? "History locked" : history.access === "limited"
-        ? "Limited from " + history.firstDay : "Full history"}</strong>
-      {#if history}
-        <div id="count">{history.pending} pending sync</div>
-      {:else if steps.includes(step)}
-        <div id="count">0 pending for this setup</div>
-      {/if}
-    </div>
-    {#if step !== "locked" && step !== "opening" && step !== "pair" && !indicators.length}
-      <button id="save" class={{ secondary: step !== "active" }} disabled={busy} onclick={() => save()}>Save short break</button>
-    {/if}
-  </footer>
-  {#if step !== "active"}{@render feedback()}{/if}
+    </footer>
+    {#if step !== "active"}{@render feedback()}{/if}
+  </div>
 </article>
 
 <style>
-  article { margin-top: 1.5rem; border: 1px solid var(--line); border-radius: 1rem; padding: clamp(.85rem, 4vw, 1.5rem); }
-  h1 { font-size: 1.55rem; line-height: 1.2; letter-spacing: -.03em; margin: 1.25rem 0 .5rem; }
+  .setup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr); max-width: 780px;
+    margin: clamp(12px, 7vh, 65px) auto 18px; border-radius: 23px; border: 1px solid var(--line); background: var(--surface); }
+  .step { padding: 36px 32px; align-self: center; min-width: 0; }
+  .step h2 { font-size: 23px; line-height: 1.24; margin: 0 0 .75rem; }
+  .journal { display: grid; grid-template-columns: minmax(0, 1.34fr) minmax(0, 1fr); grid-template-rows: auto 1fr;
+    column-gap: clamp(36px, 5vw, 70px); row-gap: 28px; margin-top: 36px; align-items: start; }
+  .capture { grid-area: 1 / 1 / 3 / 2; }
+  .history { grid-area: 2 / 2; }
   ol { padding: 0; display: flex; gap: .4rem; list-style: none; font-size: .85rem; margin-top: 0; }
-  li { flex: 1; border-bottom: 3px solid var(--line); padding-bottom: .5rem; overflow-wrap: anywhere; }
+  li { flex: 1 1 auto; border-bottom: 3px solid var(--line); padding-bottom: .5rem; }
   [aria-current] { border-color: var(--accent); color: var(--accent); font-weight: bold; }
-  dl { background: light-dark(#e8f1ed, #223637); border-radius: .75rem; padding: 1rem; }
+  dl { background: var(--wash); border-radius: .75rem; padding: 1rem; }
   dt:first-child { margin: 0; }
-  dd { font: inherit; }
   label { display: block; font-weight: 600; margin-top: .75rem; }
-  input, select { box-sizing: border-box; width: 100%; padding: .65rem; margin: .25rem 0; font: inherit; border: 1px solid var(--accent); border-radius: .5rem; }
   #unlock { margin-top: .75rem; }
-  summary { color: var(--accent); cursor: pointer; font-weight: 600; padding-block: .6rem; overflow-wrap: anywhere; }
   details p { margin: .25rem 0; }
-  .actions span { overflow-wrap: anywhere; }
   .actions, footer { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.25rem; align-items: center; }
   footer { justify-content: space-between; padding-top: 1rem; border-top: 1px solid var(--line); }
-  button { padding: .65rem .9rem; font-size: .93rem; min-height: 44px; }
-  button.secondary { background: transparent; color: var(--accent); border: 1px solid currentColor; }
-  button:disabled { cursor: default; }
-  [role="alert"] { color: light-dark(#962d20, #ffb6a3); }
-  #save-result { margin-bottom: 0; overflow-wrap: anywhere; }
-  .feedback { position: sticky; top: 0; z-index: 1; background: light-dark(#f6f7f2, #132225); }
+  #sync-actions { margin-top: 1.75rem; border-top: 1px solid var(--line); padding-block: 1rem; }
+  #sync-actions > strong { display: block; margin-bottom: .75rem; }
+  #save-result { margin-bottom: 0; }
+  .feedback { position: sticky; top: 0; z-index: 1; background: var(--page); }
   .feedback :is(p, #save-result) { margin: 0; }
   .feedback p:not(:empty) { padding-block: .4rem; }
   #prompt-handover { font-size: .9rem; font-weight: 600; color: var(--accent); }
+  @media (max-width: 720px) {
+    .setup { grid-template-columns: minmax(0, 1fr); margin: 12px auto; }
+    .step { padding: 24px 20px; }
+    .step h2 { font-size: 21px; }
+    .journal { display: flex; flex-direction: column; align-items: stretch; gap: 20px; margin-top: 16px; }
+  }
   @media (max-width: 32rem) { button { width: 100%; } }
+  @media (max-width: 365px) { ol { font-size: .75rem; } }
 </style>

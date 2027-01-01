@@ -159,10 +159,8 @@
 
 <style>
   h2 { font-size: 1.15rem; }
-  .code { font: 1.1rem/1.6 ui-monospace, monospace; background: light-dark(#e8f1ed, #223637); border-radius: .75rem; padding: .8rem; }
+  .code { font: 1.1rem/1.6 ui-monospace, monospace; background: var(--wash); border-radius: .75rem; padding: .8rem; }
   label { display: block; font-weight: 600; margin-top: .75rem; }
-  input { box-sizing: border-box; width: 100%; padding: .65rem; margin: .25rem 0; font: inherit; border: 1px solid var(--accent); border-radius: .5rem; }
   button { display: block; margin-top: .75rem; font-size: .95rem; min-height: 44px; }
   .cancel { background: transparent; color: var(--accent); border: 1px solid currentColor; }
-  [role="alert"] { color: light-dark(#962d20, #ffb6a3); }
 </style>

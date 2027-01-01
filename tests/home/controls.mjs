@@ -11,6 +11,21 @@ export async function until(test, message) {
   throw Error(message);
 }
 
+// Exercise the disclosure without moving focus or scrolling away from the daily question.
+export async function toggleConnection(evaluate, open) {
+  await until(() => evaluate(`document.getElementById("preparation")?.hasAttribute("data-ready") &&
+    document.getElementById("connection-toggle")?.checkVisibility()`), "Missing connection control or offline readiness");
+  assert.ok(await evaluate(`(() => {
+    const details = document.getElementById("connection");
+    const fields = ["instance", "service", "preparation", "status", "retry"];
+    const matches = visible => details.open === visible &&
+      fields.every(id => document.getElementById(id).checkVisibility() === visible);
+    if (!matches(${!open})) return false;
+    document.getElementById("connection-toggle").click();
+    return matches(${open});
+  })()`), "Connection diagnostics must be hidden until opened and hidden again on close");
+}
+
 export function controls(evaluate, page) {
   const element = id => 'document.getElementById(' + json(id) + ')';
   const visible = id => evaluate(element(id) + '?.checkVisibility()');
@@ -38,6 +53,12 @@ export function controls(evaluate, page) {
     assert.ok(nodes.some(node => !node.ignored && node.role.value === role &&
       (!name || node.name?.value.includes(name))), "Missing accessible " + role);
   }
+  async function connection(status, retry = false) {
+    await toggleConnection(evaluate, true);
+    if (retry) await enter("retry");
+    await expect("status", status);
+    await toggleConnection(evaluate, false);
+  }
   async function blocked() {
     assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "Setup overflows");
     await enter("save");
@@ -52,11 +73,11 @@ export function controls(evaluate, page) {
     await fill("passphrase", user.passphrase);
     await enter(action);
   }
-  return { visible, wait, expect, fill, enter, accessible, blocked, credentials };
+  return { visible, wait, expect, fill, enter, accessible, connection, blocked, credentials };
 }
 
 // Run in the disposable browser. Never open a missing database just to inspect it.
-export async function storage(navigated = false) {
+export async function storage(navigated = false, appearanceOnly = false) {
   const names = await indexedDB.databases();
   // SvelteKit saves scroll positions when a scan replaces a document.
   // No application values, snapshots, credentials or URLs may be stored.
@@ -76,15 +97,35 @@ export async function storage(navigated = false) {
     }
     return false;
   });
+  const appearance = "mood-observer-appearance";
   if (localStorage.length || unexpected || document.cookie ||
-      names.some(entry => entry.name !== "mood-observer")) throw Error("Unexpected storage");
+      names.some(entry => entry.name !== "mood-observer" && entry.name !== appearance))
+    throw Error("Unexpected storage");
+  function existing(name) {
+    const open = indexedDB.open(name);
+    return new Promise((resolve, reject) => {
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = reject;
+    });
+  }
+  let choice = null;
+  if (names.some(entry => entry.name === appearance)) {
+    const db = await existing(appearance);
+    const tx = db.transaction(db.objectStoreNames);
+    db.close();
+    const store = tx.objectStore("settings");
+    const keys = store.getAllKeys(), values = store.getAll();
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+    if (db.version !== 1 || tx.objectStoreNames.length !== 1 || store.indexNames.length ||
+        keys.result.length > 1 || (keys.result.length && (keys.result[0] !== "appearance" ||
+          !["light", "dark"].includes(values.result[0])))) throw Error("Unexpected appearance data");
+    choice = values.result[0] ?? null;
+  }
+  if (appearanceOnly) return choice;
   const result = { vaults: [], records: [], attempts: [] };
-  if (!names.length) return result;
-  const open = indexedDB.open("mood-observer");
-  const db = await new Promise((resolve, reject) => {
-    open.onsuccess = () => resolve(open.result);
-    open.onerror = reject;
-  });
+  if (!names.some(entry => entry.name === "mood-observer")) return result;
+  const db = await existing("mood-observer");
   const tx = db.transaction(db.objectStoreNames);
   db.close();
   const requests = Array.from(tx.objectStoreNames, name => {

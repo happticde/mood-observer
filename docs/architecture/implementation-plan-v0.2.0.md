@@ -85,8 +85,9 @@ restart and a lost registration or activation reply.
 ## Work packages
 
 The [v0.2.0 milestone](https://github.com/happticde/mood-observer/milestone/2)
-covers 18 delivery issues, final acceptance and preparation for manual
-publication. Use the [project](https://github.com/orgs/happticde/projects/3)
+covers the original 18 delivery issues, corrections, the
+[six design changes](#lake-design-after-the-fifth-candidate), final acceptance
+and preparation for manual publication. Use the [project](https://github.com/orgs/happticde/projects/3)
 for live status and order. Keep [one implementation issue active](../../AGENTS.md#standard-aidlc-workflow).
 A1 starts engineering. A2 starts product validation independently. Only
 the interactions affected by an open decision need to wait for it.
@@ -154,11 +155,29 @@ The [full owner validation](#owner-validation-on-the-integrated-app)
 still covers both journeys on the release candidate, including corrections,
 the daily signal and the optional self-check.
 
+### Lake design after the fifth candidate
+
+The [owner trial](https://github.com/happticde/mood-observer/issues/67#issuecomment-8261652963)
+exposed a gap between the prototype and the integrated screens that the
+interaction checks missed. Under [D-055](../product/product-decisions.md#lake-design-and-appearance),
+compare the same synthetic states with the [reviewed example](../../prototype/lake-design/README.md)
+at 1280 × 890, 390 × 844 and 320 × 640 in both palettes. Keep the A2
+interaction checks and add visual regression checks to the integrated app.
+
+| Issue | Requires | Acceptance example |
+| --- | --- | --- |
+| [UI1 #122](https://github.com/happticde/mood-observer/issues/122) Shared design | A2–A5 | [Change appearance](../product/user-journeys.md#change-appearance-on-one-device) before and after unlock. Reopen offline with the same choice. Verify the checks reject a narrow desktop layout and a broken dark palette. |
+| [UI2 #123](https://github.com/happticde/mood-observer/issues/123) Today | UI1 | Record a favorite with the question visible. Edit indicators in settings without recording. |
+| [UI3 #124](https://github.com/happticde/mood-observer/issues/124) Self-check | UI1, UI2 | Answer or skip to reveal the live signal. A late entry leaves the saved comparison intact. |
+| [UI4 #125](https://github.com/happticde/mood-observer/issues/125) Sync and history | UI1, UI2 | Distinguish pending from confirmed breaks. Undo the middle break and check both devices and the signal with UI3. |
+| [UI5 #126](https://github.com/happticde/mood-observer/issues/126) Setup and unlock | UI1, UI2 | Set up the first browser separately. Return offline through local unlock directly to Today. |
+| [UI6 #127](https://github.com/happticde/mood-observer/issues/127) Pairing and sign-in | UI1, UI4, UI5 | Pair Android with explicit desktop approval. Sign in separately for sync without repeating local unlock. |
+
 ### Acceptance and follow-up
 
 | Issue | Requires | Outcome |
 | --- | --- | --- |
-| [R1 #67](https://github.com/happticde/mood-observer/issues/67) Final acceptance | A1–A5, B1–B4, C1–C8, D1 | Verify all 18 work packages together on [one candidate](#candidate-and-customer-validation). Record technical results and the owner's usability verdict separately. |
+| [R1 #67](https://github.com/happticde/mood-observer/issues/67) Final acceptance | A1–A5, B1–B4, C1–C8, D1, UI1–UI6 | Repeat full acceptance with all changes together on [one candidate](#candidate-and-customer-validation). Record technical results and the owner's usability verdict separately. |
 | [R2 #84](https://github.com/happticde/mood-observer/issues/84) Manual release | R1 | Prepare the workflow for the accepted source and report. The owner decides whether to publish. |
 | [P1 #85](https://github.com/happticde/mood-observer/issues/85) Personal use | D1 | Review the [independent security assessment and operating evidence](#home-operation-and-personal-use). Obtain separate owner decisions for home operation and personal data. |
 | [P2 #86](https://github.com/happticde/mood-observer/issues/86) Pilot review | P1 | After roughly two weeks of private use, [review product and process separately](#learning-from-the-pilot). Choose a concrete check for the next iteration. |
@@ -207,6 +226,7 @@ results separately. The physical phone check remains required.
 
 | Criterion | Passing result |
 | --- | --- |
+| Lake design | Compare [UI1–UI6](#lake-design-after-the-fifth-candidate) on desktop and Android in both palettes. Check separate setup, pairing, returning unlock, capture with the question open, pending and confirmed entries, and the saved comparison beside the live signal. System and manual choices stay local. |
 | Quality | All required [automated checks](#checks-before-and-after-merge) and combined regression tests pass. Independent reviews are complete and all blocking findings are resolved. |
 | Quick capture (F-001, F-002) | In the open app, one tap or click saves a configured break locally in [under five seconds](../product/product-spec.md#first-daily-use) on both devices, online and offline, including with the prompt visible. The self-check stays unanswered. The owner [deferred](https://github.com/happticde/mood-observer/issues/67#issuecomment-8237659573) the separate [closed-app baseline](overview.md#one-recording-flow) beyond v0.2.0. |
 | Offline recording and sync (F-018) | Record three breaks on the phone away from home. Try once without a network and repeat with internet access but no route to the home server. In each run, all three breaks remain visible as pending after an offline restart. At home, sign in again and sync twice with the desktop closed. Close the phone app. The ordinary desktop list later shows each break exactly once. |

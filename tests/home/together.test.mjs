@@ -59,7 +59,7 @@ test("a bad selection, interruption or failed scenario cannot pass the paired su
 test("the network check distinguishes a blocked home route from offline despite a stale online flag", async () => {
   for (const online of [true, false]) {
     const ui = {
-      expect: (id, value) => assert.deepEqual([id, value], ["status", "Service unavailable"]),
+      connection: status => assert.equal(status, "Service unavailable"),
       evaluate: expression => runInNewContext(expression, {
         navigator: { onLine: !online }, AbortSignal,
         async fetch(path, options) {
@@ -181,21 +181,38 @@ test("Android loses connectivity before loading the app and always restarts offl
   }
 });
 
-test("a background request cannot stand in for the final retry", async () => {
+test("the observer reveals hidden diagnostics and rejects a background request before retry", async () => {
   const fixture = { origin: "http://127.0.0.1:81", api: "http://127.0.0.1:82", instance: "test",
     signal: new AbortController().signal };
   const text = { status: "Instance reachable", preparation: "Ready to reopen offline",
     service: fixture.api, instance: fixture.instance };
   const requests = [{ startTime: 0, initiatorType: "fetch" }];
+  const details = { open: false };
+  const toggle = { click() { details.open = !details.open; }, checkVisibility: () => true };
   const browser = {
     window: {}, location: { href: fixture.origin + "/" }, navigator: { serviceWorker: { controller: {} } },
-    document: { querySelector: () => ({ click() {} }), getElementById: id => ({
-      innerText: text[id], hasAttribute: () => true, checkVisibility: () => true,
-    }) },
+    document: {
+      querySelector(selector) {
+        assert.equal(selector, "#retry");
+        assert.equal(details.open, true);
+        return { click() { requests.push({ startTime: 10, initiatorType: "fetch" }); } };
+      },
+      getElementById(id) {
+        if (id === "connection") return details;
+        if (id === "connection-toggle") return toggle;
+        return { innerText: text[id], hasAttribute: () => true, checkVisibility: () => details.open };
+      },
+    },
     performance: { now: () => 10, getEntriesByName: () => requests },
   };
   const check = observer(fixture, "Synthetic", expression => runInNewContext(expression, browser));
   await check("Instance reachable");
+  text.status = "Unexpected instance";
+  await check("Unexpected instance", true);
+  assert.equal(details.open, false);
+  details.open = true;
+  await assert.rejects(check("Instance reachable", true), /diagnostics/);
+  details.open = false;
   requests.push({ startTime: 5, initiatorType: "fetch" });
   await assert.rejects(check("Instance reachable", true), /before retry/);
 });

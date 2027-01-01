@@ -187,11 +187,50 @@ The [offline driver](#offline-recording-and-restart) also covers a worker,
 multiple tabs and eviction with simulated enrollment.
 
 The [connection check](../../tests/home/browser.mjs) uses a separate
-profile. Expect a cold restart, rejection of the second database's
+profile. Expand **Home connection** below the test notice to see the
+address, expected instance and retry control. Expect a cold restart, rejection of the second database's
 identity and two successful retries after restoring the original service.
 The separate isolation check covers the shared database fixture.
 The owner [deferred manual accessibility checks](../product/product-decisions.md#accessibility-priority)
 beyond the pilot.
+
+### Lake appearance
+
+The [reviewed example](../../prototype/lake-design/README.md) defines
+the shared layout and colors. The fast suite reproduces all six pages.
+The [home test instance](#home-test-instance) runs the separate
+[integrated checks](../../tests/home/appearance.mjs) in Chrome. Use
+`sh tests/postgres/check-isolation.sh 18 --home` for both setup and Today.
+For local visual comparison, save the same twelve synthetic screenshots
+to a fresh directory outside the checkout.
+
+```sh
+preview=$(mktemp -d)
+MOOD_LAKE_PREVIEWS="$preview" sh tests/postgres/check-isolation.sh 18 --home
+echo "$preview"
+```
+
+Compare 1280 × 890, 390 × 844 and 320 × 640 in light and dark. Check
+the centered layout, title, controls, dialog focus, colors and the painted
+sun or moon. The [setup check](../../tests/home/setup-appearance.mjs)
+keeps an invalid draft through live system, mouse and touch changes.
+Abort a preference transaction after its write succeeds. The previous
+choice must survive and the new one must still work for this visit.
+Check rapid switches and the first frames of a dark offline reload.
+Delay the read. Waiting must restore Dark. Continuing with System must
+keep System for this visit even when the previous choice arrives later.
+Only the explicit light or dark choice belongs in the separate
+`mood-observer-appearance` IndexedDB database. System removes that choice.
+Web storage and cookies stay free of appearance data.
+
+The [daily prompt check](../../tests/home/daily-prompt.mjs) opens offline
+with ten indicators and records twice. Keep the question open, the signal
+hidden and the same two edits pending across appearance changes. Reopen
+locked and sync both devices. The desktop stays light and the phone
+stays dark, including after Android force-stops Chrome. Both the
+simulated phone and the Android check-ins job
+exercise separate choices. The fixed viewport checks use desktop Chrome.
+Keep the physical phone and owner verdict for [R1](https://github.com/happticde/mood-observer/issues/67).
 
 ### Home update and restore
 

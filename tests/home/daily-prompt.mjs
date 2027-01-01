@@ -6,6 +6,7 @@ import { checkNetwork, checkPublisher, observe, rows, signIn, unlock } from "./h
 import { change, sync } from "./indicators.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
 import { choose, record } from "./quick-capture.mjs";
+import { chooseAppearance, retained, visualStates } from "./appearance.mjs";
 
 export const phonePrompt = fixture => dailyPrompt(fixture, "phone");
 export const desktopPrompt = fixture => dailyPrompt(fixture, "desktop");
@@ -105,6 +106,7 @@ async function dailyPrompt(fixture, target) {
 
   // Each cold visit starts with both browsers offline. Account midnight
   // falls inside a single UTC date in both test account zones.
+  let checkAppearance = false;
   async function reopen(at, check, last = false) {
     await fixture.desktop(tab => phone(last ? "restart" : "capture", async right => {
       const left = screen(tab);
@@ -116,6 +118,7 @@ async function dailyPrompt(fixture, target) {
           { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
         await ui.evaluate(clock(at) + "void 0");
         assert.ok(!await ui.visible("question"));
+        if (checkAppearance) await retained(ui, ui === left ? "light" : "dark");
         await unlock(ui, account);
         await ui.expect("access", ui === left ? "Full history" : "Limited from " + today);
         await preference(ui, last ? "off" : target);
@@ -177,6 +180,20 @@ async function dailyPrompt(fixture, target) {
       await question(chosen);
     }
     await chosen.expect("count", "2 pending");
+    if (mobile) {
+      const before = JSON.stringify(await rows(chosen, user.account));
+      const entries = await chosen.text("entries");
+      assert.equal(await chosen.evaluate('document.querySelector(".hero time").dateTime'), calendar.format(midnight));
+      if (fixture.audit) await visualStates(chosen, "today");
+      await chooseAppearance(chosen, "dark");
+      await chooseAppearance(away, "light");
+      checkAppearance = true;
+      await question(chosen);
+      assert.equal(await chosen.evaluate('document.querySelector(".hero time").dateTime'), calendar.format(midnight));
+      await chosen.expect("count", "2 pending");
+      assert.equal(await chosen.text("entries"), entries);
+      assert.ok(JSON.stringify(await rows(chosen, user.account)) === before, "Appearance changed local data");
+    }
     await answer(chosen, "yellow");
     await chosen.expect("count", "3 pending");
     await result(chosen, "●", "Green", [pause], false);
@@ -203,6 +220,7 @@ async function dailyPrompt(fixture, target) {
       await comparison(ui, { ...saved, pending: false });
       await result(ui, "●", "Green", [pause], false);
       assert.equal(await ui.evaluate('document.querySelectorAll("#entries li").length'), 3);
+      if (mobile) await retained(ui, ui === chosen ? "dark" : "light");
     }
   });
   // Use noon so even a 25-hour account day has ended.

@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { storage, until } from "./controls.mjs";
+
+// Measurements and colors from the reviewed desktop, phone and setup pages.
+const sizes = [[1280, 890, 980], [390, 844, 358], [320, 640, 296]];
+const palettes = {
+  light: ["rgb(246, 249, 252)", "rgb(25, 55, 83)", "rgb(234, 242, 250)", "rgb(255, 255, 255)"],
+  dark: ["rgb(16, 27, 40)", "rgb(229, 239, 249)", "rgb(27, 49, 72)", "rgb(26, 41, 58)"],
+};
+
+export async function system(ui, value) {
+  await ui.page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+  await ui.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+}
+
+// Only call with a blank setup or synthetic Today. Sample the painted scene,
+// independent of the SVG's structure, to catch a missing or obscured offline asset.
+async function scene(ui, name, mode) {
+  const { data } = await ui.page("Page.captureScreenshot", { format: "png" });
+  if (process.env.MOOD_LAKE_PREVIEWS)
+    writeFileSync(join(process.env.MOOD_LAKE_PREVIEWS, name + ".png"), Buffer.from(data, "base64"), { flag: "wx" });
+  const pixel = await ui.evaluate(`(async () => {
+    const bytes = Uint8Array.fromBase64("${data}");
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    context.drawImage(image, 0, 0);
+    const lake = document.querySelector(".lake").getBoundingClientRect();
+    const x = lake.left + lake.width * 451 / 640, y = lake.top + lake.height * 113 / 330;
+    return [...context.getImageData(x, y, 1, 1).data];
+  })()`);
+  checkPaint(pixel, mode, name);
+}
+
+export function checkPaint(pixel, mode, name) {
+  const expected = mode === "dark" ? [236, 237, 218] : [255, 220, 155];
+  // Linux Chrome painted the moon's red channel at 235 instead of 236.
+  // Allow rounding only in the screenshot. Computed palette colors stay exact.
+  assert.ok(pixel[3] === 255 && expected.every((value, i) => Math.abs(pixel[i] - value) <= 1),
+    name + " moon or sun, got " + pixel);
+}
+
+function layout(setup) {
+  const box = selector => document.querySelector(selector).getBoundingClientRect();
+  const style = selector => getComputedStyle(document.querySelector(selector));
+  const page = style("html"), hero = box(".hero"), shell = box("main");
+  const desktop = innerWidth > 720;
+  const controls = Array.from(document.querySelectorAll("button, input, select, summary"));
+  const cropped = controls.filter(node => {
+    if (!node.checkVisibility()) return false;
+    const rect = node.getBoundingClientRect();
+    return rect.left < 0 || rect.right > innerWidth || rect.width === 0 || rect.height === 0 ||
+      node.scrollWidth > node.clientWidth + 1;
+  }).map(node => node.id || node.className);
+  const surface = style(setup ? ".setup" : ".indicator");
+  const start = box(setup ? ".step" : ".capture");
+  const other = box(setup ? ".hero" : ".daily");
+  return {
+    width: Math.round(shell.width), centered: Math.abs(shell.x * 2 + shell.width - document.documentElement.clientWidth) < 1,
+    columns: desktop ? (setup ? hero.right <= start.left : start.right < other.left &&
+      Math.abs(start.width / other.width - 1.34) < .02) : other.bottom <= start.top,
+    colors: [page.backgroundColor, page.color, surface.backgroundColor],
+    input: setup ? [style("#invitation").color, style("#invitation").backgroundColor] : null,
+    title: style("h1").fontSize, question: setup ? null : style(".daily").backgroundColor,
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, cropped,
+    icons: ["#theme", "#settings"].every(id => box(id + " svg").width >= 18),
+    details: document.querySelector("#service").checkVisibility(),
+  };
+}
+
+export async function visualStates(ui, state) {
+  const setup = state === "setup";
+  for (const [width, height, area] of sizes) {
+    const desktop = width > 720;
+    await ui.page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: !desktop });
+    for (const [mode, [background, text, wash, surface]] of Object.entries(palettes)) {
+      const name = state + "-" + width + "-" + mode;
+      await ui.evaluate("scrollTo(0, 0)");
+      await system(ui, mode);
+      assert.deepEqual(await ui.evaluate(`(${layout})(${setup})`), {
+        width: area, centered: true, columns: true, colors: [background, text, surface],
+        input: setup ? [text, mode === "dark" ? background : surface] : null,
+        title: setup ? desktop ? "40px" : "32px" : desktop ? "56px" : "36px",
+        question: setup ? null : wash, overflow: false, cropped: [], icons: true, details: false,
+      }, name);
+      await scene(ui, name, mode);
+      await ui.enter("settings");
+      await ui.wait("appearance-system");
+      assert.deepEqual(await ui.evaluate(`(() => {
+        const dialog = document.querySelector("#appearance[open]");
+        const bounds = dialog.getBoundingClientRect();
+        const focus = getComputedStyle(document.activeElement);
+        return [getComputedStyle(dialog).backgroundColor, dialog.scrollWidth <= dialog.clientWidth,
+          bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight,
+          dialog.contains(document.activeElement) && focus.outlineStyle !== "none",
+          document.getElementById("appearance-system").ariaPressed];
+      })()`), [surface, true, true, true, "true"], name + " settings and keyboard focus");
+      await ui.enter("close-settings");
+      console.log("Lake appearance passed: " + name);
+    }
+  }
+}
+
+export async function chooseAppearance(ui, mode) {
+  await ui.enter("settings");
+  await ui.enter("appearance-" + mode);
+  await ui.enter("close-settings");
+  await retained(ui, mode);
+}
+
+export async function retained(ui, mode) {
+  assert.equal(await savedAppearance(ui), mode);
+  assert.deepEqual(await ui.evaluate(`[document.documentElement.dataset.appearance,
+    getComputedStyle(document.documentElement).backgroundColor]`), [mode, palettes[mode][0]]);
+}
+
+export async function savedAppearance(ui) {
+  await until(() => ui.evaluate('document.getElementById("theme")?.ariaBusy !== "true"'), "Appearance still saving");
+  return ui.evaluate(`(${storage})(true, true)`);
+}
