@@ -117,8 +117,8 @@ async function handover(fixture, target) {
     await network(ui, false);
     await observe(ui, loseReply);
     await signIn(ui, account);
-    await ui.wait("sync");
-    await ui.wait(account === user ? "send-history" : "receive-history");
+    await ui.checkSync();
+    await ui.checkSync(account === user ? "send-history" : "receive-history");
   }
 
   await reopen(1, async (chosen, old) => {
@@ -133,7 +133,7 @@ async function handover(fixture, target) {
     const before = await fixture.committed(user.account);
     await reconnect(old, peer, true);
     await question(old);
-    await old.enter("sync");
+    await old.syncAction();
     await old.expect("setup-error", "Sync unconfirmed");
     await old.expect("count", "1 pending");
     await preference(old, target);

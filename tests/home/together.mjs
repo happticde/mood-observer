@@ -54,7 +54,7 @@ export async function rehearse({ pair, stop, replace, restore, signal }, desktop
 export async function deliveries({ signal, sync }, desktop, visit, quit) {
   for (const offline of [true, false]) {
     const expected = ["desktop", "first", "exit", "quit", "capture", "quit",
-      "restart", "quit", "desktop", "exit", "unapproved", "quit"];
+      "upload", "quit", "desktop", "exit", "restart", "quit", "unapproved", "quit"];
     function step(name) {
       signal.throwIfAborted();
       assert.equal(name, expected.shift(), "Unexpected home sync visit");

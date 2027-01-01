@@ -39,9 +39,16 @@ through Settings.
 Compare [matching days](dev-env.md#lake-appearance) after a green answer
 and a skip. Both show red from **Overload**. Only the answer records
 an impression. Open **Reason at check-in** to see why the earlier phone
-result was provisional green. For [UI4 #125](https://github.com/happticde/mood-observer/issues/125),
-undo the red event and sync twice. Verify the [live signal changes while
+result was provisional green.
+
+**Entries · [UI4 #125](https://github.com/happticde/mood-observer/issues/125#issuecomment-8290680264).**
+Use the [three offline breaks](dev-env.md#home-sync-with-the-desktop-closed)
+to compare pending and confirmed rows. The header counts all pending
+changes. Open it for sync and **All days & details** for corrections.
+Undo the red event and sync twice. Verify the [live signal changes while
 both comparisons stay intact](dev-env.md#compare-two-independent-check-ins).
+Keep these states through [UI5 #126](https://github.com/happticde/mood-observer/issues/126)
+when reopening Today after local unlock.
 
 **Interrupted edits · [#115](https://github.com/happticde/mood-observer/issues/115).**
 The [third R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8240622739)

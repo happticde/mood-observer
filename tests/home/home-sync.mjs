@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { storage, toggleConnection, until } from "./controls.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
+import { entryViews } from "./appearance.mjs";
 
 const random = () => randomBytes(24).toString("hex");
 const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" });
@@ -44,7 +45,7 @@ export async function unlock(ui, user) {
 
 // A paired, unlocked browser should need only the account credentials.
 export async function signIn(ui, user, action = "pair-local") {
-  if (action) await ui.enter(action);
+  if (action) await ui.syncAction(action);
   await ui.wait("pair-name");
   assert.ok(await ui.evaluate(`document.querySelectorAll("input").length === 2 &&
     document.querySelectorAll('input[type="password"]').length === 1 &&
@@ -81,30 +82,46 @@ export async function observe(ui, loseReply = false, stall = false) {
     })(fetch); void 0`);
 }
 
-async function list(ui, saved, pending) {
-  await ui.expect("count", (pending ? 1 : 0) + " pending");
-  assert.ok(await ui.evaluate(`(() => {
-    const entries = document.querySelectorAll("#entries li");
-    const time = entries[0]?.querySelector("time");
-    return entries.length === 1 && time?.checkVisibility() && time.dateTime === "${saved.at}" &&
-      time.innerText.includes("${saved.day}") &&
-      entries[0].innerText.includes("${pending ? "Pending sync" : "On home server"}") &&
-      document.documentElement.scrollWidth <= innerWidth;
-  })()`), "Expected one visible break on the original day with its current sync state");
+// Keep Today on the assigned Berlin day without advancing the session or idle clocks.
+async function clock(ui, instant) {
+  await ui.evaluate(`window.RealDate ??= Date; window.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [${instant}])); }
+  }; document.dispatchEvent(new Event("visibilitychange"))`);
 }
 
-async function syncTwice(ui, user, saved) {
-  await ui.accessible("button", "Sync now");
+async function list(ui, expected, pending, count = pending ? expected.length : 0) {
+  await ui.expect("count", count + " pending");
+  assert.equal(await ui.text("entry-count"), String(expected.length));
+  assert.ok(await ui.evaluate(`(() => {
+    const entries = [...document.querySelectorAll("#entries li")];
+    const expected = ${JSON.stringify(expected)};
+    return document.querySelector(".hero time")?.dateTime === expected[0].day &&
+      document.documentElement.scrollWidth <= innerWidth && entries.length === expected.length &&
+      entries.every((entry, index) => {
+        const { id, at, time } = expected[index];
+        const stamp = entry.querySelector("time"), state = entry.querySelector(".state");
+        return entry.dataset.operation === id && entry.innerText.includes("Short break") &&
+          stamp?.checkVisibility() && stamp.dateTime === at && stamp.innerText.includes(time) &&
+          state?.checkVisibility() && state.innerText.includes("${pending ? "Pending sync" : "On home server"}") &&
+          state.querySelector("svg")?.checkVisibility() && entry.querySelector(".undo:enabled")?.checkVisibility();
+      });
+  })()`), "Expected each original break on its assigned day, newest first, with its own status and undo");
+}
+
+async function syncTwice(ui, user, expected, operations) {
   for (let i = 0; i < 2; ++i) {
     const before = await ui.evaluate("results.downloads");
+    await ui.syncMenu();
+    await ui.accessible("button", "Sync now");
     await ui.enter("sync");
     await until(async () => await ui.evaluate(`results.downloads > ${before} &&
       document.getElementById("sync")?.disabled === false`), "Missing fresh sync");
     await ui.expect("save-result", "Home server confirmed");
-    await list(ui, saved, false);
+    await list(ui, expected, false);
     const { records, attempts } = await rows(ui, user.account);
-    assert.ok(records.length === 1 && records[0].key.at(-1) === saved.id && !attempts.length,
-      "Expected the original operation and no pending write");
+    const ids = records.map(row => row.key.at(-1));
+    assert.ok(ids.length === operations.length && operations.every(id => ids.includes(id)) && !attempts.length,
+      "Expected exactly the original operations and no pending write");
   }
 }
 
@@ -347,10 +364,12 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
     if (expectedIndicator !== "Short break") assert.ok(!configuration.includes("Short break"));
   }
   assert.ok(!await right.visible("entries"));
-  if (resume) await right.wait("sync");
+  if (resume) await right.checkSync();
   else {
+    await right.syncMenu();
     await right.expect("pair-local", "Sign in to sync");
     assert.ok(!await right.visible("sync"));
+    await right.enter("close-sync");
   }
   assert.deepEqual(await right.evaluate("results.logins"), resume ? [200] : [], "Unexpected phone sign-in");
   if (audit) {
@@ -369,7 +388,8 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
   const user = await account("Writer"), other = await account("Draft");
   const applicant = { ...user, passphrase: random() };
   audit?.local(applicant.passphrase);
-  let draft, pending, saved;
+  const saved = [];
+  let draft, pending;
   async function isolated(ui) {
     assert.ok(JSON.stringify(await rows(ui, other.account)) === JSON.stringify(draft), "Other account changed");
     assert.equal(await committed(other.account), 0);
@@ -398,7 +418,7 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
     // until after a cold offline restart in the other network variant.
     if (offline) {
       await signIn(right, applicant);
-      await right.wait("sync");
+      await right.checkSync();
       await right.expect("count", "0 pending");
     }
     await left.expect("count", "0 pending");
@@ -408,40 +428,56 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
   await quit();
   await expire(user.account);
 
+  // Pick the next Berlin midnight. UTC is still on the previous day.
+  const day = berlin.format(Date.now() + 86400000);
+  let midnight = Date.parse(day);
+  while (berlin.format(midnight - 1) === day) midnight -= 3600000;
   await phone("capture", async tab => {
     const ui = screen(tab);
     await checkNetwork(ui, !offline);
+    await clock(ui, midnight);
     await unlock(ui, applicant);
     await ui.expect("count", "0 pending");
-    // Pick the next Berlin midnight. UTC is still on the previous day.
-    const day = berlin.format(Date.now() + 86400000);
-    let at = Date.parse(day);
-    while (berlin.format(at - 1) === day) at -= 3600000;
-    await ui.evaluate(`window.RealDate = Date; window.Date = class extends RealDate {
-      constructor(...args) { super(...(args.length ? args : [${at}])); }
-    }; void 0`);
-    await ui.enter("save");
-    await ui.expect("save-result", "Short break saved locally.");
-    await ui.evaluate("window.Date = RealDate; delete window.RealDate");
-    pending = await rows(ui, user.account);
-    assert.ok(pending.records.length === 1 && pending.attempts.length === 1);
-    saved = { day, at: new Date(at).toISOString(), id: pending.records[0].key.at(-1) };
-    audit?.local(saved.at);
-    assert.ok(!JSON.stringify(pending).includes(saved.at), "Clear capture time in storage");
-    await list(ui, saved, true);
+    for (const minutes of [0, 15, 45]) {
+      const instant = midnight + minutes * 60000;
+      await clock(ui, instant);
+      await ui.enter("save");
+      await ui.expect("count", (saved.length + 1) + " pending");
+      await ui.expect("save-result", "Short break saved locally.");
+      pending = await rows(ui, user.account);
+      const added = pending.records.map(row => row.key.at(-1)).filter(id => !saved.some(item => item.id === id));
+      assert.ok(added.length === 1 && pending.attempts.length === saved.length + 1);
+      const at = new Date(instant).toISOString();
+      saved.unshift({ day, at, id: added[0], time: "00:" + String(minutes).padStart(2, "0") });
+      audit?.local(at);
+      assert.ok(!JSON.stringify(pending).includes(at), "Clear capture time in storage");
+      await list(ui, saved, true);
+    }
     await isolated(ui);
   });
   await quit();
 
-  await phone("restart", async tab => {
-    const ui = screen(tab);
+  const operations = saved.map(item => item.id);
+  const survivors = [saved[0], saved[2]];
+  const noon = Date.parse(day + "T12:00:00Z");
+  async function reopen(ui) {
     await checkNetwork(ui, false);
+    await clock(ui, noon);
     await unlock(ui, applicant);
-    await list(ui, saved, true);
+  }
+  async function reconnect(ui) {
     await ui.page("Network.emulateNetworkConditions", {
       offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
     });
+  }
+  await phone("upload", async tab => {
+    const ui = screen(tab);
+    await reopen(ui);
+    await list(ui, saved, true);
+    if (audit && offline) await entryViews(ui, "pending");
+    await reconnect(ui);
     await observe(ui, true, offline);
+    await ui.syncMenu();
     await ui.accessible("button", "Sign in to sync");
     await ui.enter("pair-local");
     for (const [invalid, status] of [[{ ...applicant, password: random() }, 401], [other, 200]]) {
@@ -458,9 +494,9 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
       await isolated(ui);
     }
     await signIn(ui, applicant, null);
-    await ui.wait("sync");
+    await ui.checkSync();
     await list(ui, saved, true);
-    await ui.enter("sync");
+    await ui.syncAction();
     if (offline) {
       await until(() => ui.evaluate("results.uploads === 1"), "Upload did not commit");
       await ui.enter("lock");
@@ -474,7 +510,7 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
       await unlock(ui, applicant);
       await list(ui, saved, true);
       await signIn(ui, applicant);
-      await ui.wait("sync");
+      await ui.checkSync();
     } else {
       await ui.expect("setup-error", "Sync unconfirmed");
       await ui.accessible("alert");
@@ -484,21 +520,23 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
     assert.equal(await committed(user.account), 1);
     await list(ui, saved, true);
     await isolated(ui);
-    await syncTwice(ui, user, saved);
-    assert.equal(await ui.evaluate("results.uploads"), 2);
-    assert.equal(await committed(user.account), 1);
+    await syncTwice(ui, user, saved, operations);
+    assert.equal(await ui.evaluate("results.uploads"), 4);
+    assert.equal(await committed(user.account), 3);
+    if (audit && offline) await entryViews(ui, "confirmed");
     await isolated(ui);
   });
   await quit();
 
   await desktop(async tab => {
     const ui = screen(tab);
+    await clock(ui, noon);
     await unlock(ui, user);
     await ui.expect("count", "0 pending");
     assert.ok(!await ui.visible("entries"));
     await observe(ui);
     await signIn(ui, user);
-    await ui.wait("sync");
+    await ui.checkSync();
     await expire(user.account);
     if (audit) {
       // Even a valid login must match the history in this unlocked browser.
@@ -534,15 +572,42 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
       await ui.evaluate("Date.now = beforeIdle; delete window.beforeIdle; void 0");
       await unlock(ui, user);
       await signIn(ui, user);
-      await ui.wait("sync");
+      await ui.checkSync();
       await expire(user.account);
     }
     await signIn(ui, user, "reconnect");
-    await ui.wait("sync");
-    await syncTwice(ui, user, saved);
+    await ui.checkSync();
+    await syncTwice(ui, user, saved, operations);
     assert.equal(await ui.evaluate("results.uploads"), 0);
-    assert.equal(await committed(user.account), 1);
+    assert.equal(await committed(user.account), 3);
+
+    // Choose the visible middle row. Its undo is pending, the two surviving events are confirmed.
+    await ui.evaluate('document.querySelectorAll("#entries li")[1].querySelector(".undo").click()');
+    await ui.expect("save-result", "Event undone locally.");
+    await list(ui, survivors, false, 1);
+    const { records, attempts } = await rows(ui, user.account);
+    const undo = records.map(row => row.key.at(-1)).filter(id => !operations.includes(id));
+    assert.ok(undo.length === 1 && attempts.length === 1);
+    operations.push(undo[0]);
+    await syncTwice(ui, user, survivors, operations);
+    assert.equal(await committed(user.account), 4);
   });
+
+  await phone("restart", async tab => {
+    const ui = screen(tab);
+    await reopen(ui);
+    await list(ui, saved, false);
+    await isolated(ui);
+    await reconnect(ui);
+    await observe(ui);
+    await signIn(ui, applicant);
+    await ui.checkSync();
+    await syncTwice(ui, user, survivors, operations);
+    assert.equal(await ui.evaluate("results.uploads"), 0);
+    assert.equal(await committed(user.account), 4);
+    await isolated(ui);
+  });
+  await quit();
 
   // Account sign-in succeeds on an empty profile but grants no access.
   await phone("unapproved", async tab => {
@@ -555,9 +620,9 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
     await ui.blocked();
     assert.ok(!await ui.visible("entries") && !await ui.visible("sync"));
     assert.equal((await rows(ui, user.account)).records.length, 0);
-    assert.equal(await committed(user.account), 1);
+    assert.equal(await committed(user.account), 4);
   });
   await quit();
   console.log("Home sync passed (" + (offline ? "offline" : "online without home access") +
-    "). Cold restart, rejected sign-in, lost reply, two retries, one desktop break and isolated drafts.");
+    "). Three breaks, cold restart, rejected sign-in, lost reply, middle undo, two syncs per device and isolated draft.");
 }

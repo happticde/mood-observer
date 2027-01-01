@@ -20,6 +20,7 @@ async function stage(ui) {
 }
 
 async function entries(ui) {
+  await ui.allDays();
   return ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => {
     const time = row.querySelector("time");
     return { id: row.dataset.operation, name: row.dataset.name, at: time.dateTime,
@@ -138,7 +139,7 @@ async function journey(fixture, visit) {
     const { attempts } = await rows(right, user.account);
     assert.ok(attempts.length === 1 && attempts[0].key.at(-1) === unsent.id);
     pending = JSON.stringify(attempts);
-    await right.enter("sync");
+    await right.syncAction();
     await right.expect("setup-error", "Sync unconfirmed");
     await right.accessible("alert");
     await compare(left, right);
@@ -186,7 +187,7 @@ async function journey(fixture, visit) {
     for (const [ui, account] of [[left, user], [right, applicant]]) {
       await observe(ui);
       await signIn(ui, account);
-      await ui.wait(ui === left ? "send-history" : "receive-history");
+      await ui.checkSync(ui === left ? "send-history" : "receive-history");
     }
     for (const ui of [right, left, right, left]) await sync(ui);
     assert.equal(await right.evaluate("results.uploads"), 1);

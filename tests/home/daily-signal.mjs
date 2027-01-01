@@ -479,7 +479,7 @@ async function independentChecks(fixture, mobileFirst) {
     await network(ui, false);
     await observe(ui);
     await signIn(ui, who);
-    await ui.wait("sync");
+    await ui.checkSync();
   }
   await visit(order[0], async ui => {
     await comparison(ui, original(order[0]));
@@ -493,7 +493,7 @@ async function independentChecks(fixture, mobileFirst) {
       }
       return reply;
     })(fetch); void 0`);
-    await ui.enter("sync");
+    await ui.syncAction();
     await ui.expect("setup-error", "Sync unconfirmed");
     assert.equal(await ui.evaluate("results.lostCheckIn"), true, "Wrong upload interrupted");
     const uploads = await ui.evaluate("results.uploads");
@@ -525,6 +525,10 @@ async function independentChecks(fixture, mobileFirst) {
     await comparison(ui, later, earlier);
     if (who === user) {
       await undo(ui, red);
+      await ui.expect("count", "1 pending");
+      await ui.expect("entry-count", "1");
+      assert.deepEqual(await ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), row =>
+        [row.dataset.name, row.querySelector(".state").innerText.trim()])`), [[pause, "On home server"]]);
       await result(ui, "●", "Green", [pause], false);
       await comparison(ui, later, earlier);
     }
