@@ -148,9 +148,13 @@ test("delivery requires closed browsers and both network variants", async () => 
       await quit();
       await phone("capture", noop);
       if (fault !== "warm") await quit();
-      await phone("restart", noop);
+      await phone("upload", noop);
       await quit();
       await desktop(noop);
+      if (fault !== "missing correction") {
+        await phone("restart", noop);
+        await quit();
+      }
       await phone("unapproved", noop);
       if (fault !== "incomplete") await quit();
     },
@@ -159,20 +163,20 @@ test("delivery requires closed browsers and both network variants", async () => 
   }, noop);
   await run();
   assert.deepEqual(variants, [true, false]);
-  for (const fault of ["overlap", "warm", "skip", "incomplete"]) await assert.rejects(run(fault));
+  for (const fault of ["overlap", "warm", "skip", "missing correction", "incomplete"]) await assert.rejects(run(fault));
 });
 
 test("Android loses connectivity before loading the app and always restarts offline", async () => {
   const url = "http://127.0.0.1:81/";
   for (const offline of [true, false]) {
-    for (const phase of ["capture", "restart"]) {
+    for (const phase of ["capture", "upload", "restart"]) {
       const commands = [];
       await navigateHome((method, params) => {
         commands.push([method, params]);
         return {};
       }, url, phase, offline);
       assert.equal(commands[0][0], "Network.enable");
-      if (offline || phase === "restart") {
+      if (offline || phase !== "capture") {
         assert.equal(commands[1][0], "Network.emulateNetworkConditions");
         assert.equal(commands[1][1].offline, true);
       } else assert.deepEqual(commands[1], ["Network.setBlockedURLs", { urls: [url + "api/*"] }]);

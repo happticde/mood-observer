@@ -201,7 +201,7 @@ the shared layout and colors. The fast suite reproduces all six pages.
 The [home test instance](#home-test-instance) runs the separate
 [integrated checks](../../tests/home/appearance.mjs) in Chrome. Use
 `sh tests/postgres/check-isolation.sh 18 --home` for both setup and Today.
-For local visual comparison, save all 30 synthetic screenshots to a
+For local visual comparison, save all 42 synthetic screenshots to a
 fresh directory outside the checkout.
 
 ```sh
@@ -237,7 +237,7 @@ simulated phone and the Android check-ins job
 exercise separate choices. The fixed viewport checks use desktop Chrome.
 Keep the physical phone and owner verdict for [R1](https://github.com/happticde/mood-observer/issues/67).
 
-Compare five states in each size and palette. Start with `setup` and
+Compare seven states in each size and palette. Start with `setup` and
 `today` (the unanswered question). In `answered` and `skipped`, one
 **Overload** and three **Short break** entries give the same red signal.
 Only the answer adds a green impression. In `comparisons`, the newer
@@ -245,6 +245,14 @@ desktop check-in appears above the phone's earlier provisional green
 result. **Reason at check-in** expands each saved explanation separately.
 The [paired checks](../../tests/home/daily-signal.mjs) open each reason
 and check the deciding names again after a correction and offline restart.
+
+The [home sync check](#home-sync-with-the-desktop-closed) captures
+`pending` after offline reopening and `confirmed` after two syncs.
+These images include the list below the fold on phones. Compare the
+header, three times, names, clock or cloud with its label and individual
+undo buttons. Check that the header stays on one line. The sync control
+counts all pending changes, including edits outside today's list. Open it
+to check the scope of confirmation and reach the permitted actions.
 
 ### Home update and restore
 
@@ -282,7 +290,8 @@ The [home sync check](#home-sync-with-the-desktop-closed) exercises
 local keys, [device approval](../architecture/security-architecture.md#qr-pairing-in-the-home-test-instance)
 and a disposable home service. Keep the desktop signed in and unlocked.
 
-1. Choose **Pair a phone or resume delivery**, sign in and choose **Show QR code**.
+1. Open the sync control in the header. Choose **Pair a phone or resume
+   delivery**, sign in and choose **Show QR code**.
    The [client](../../client/home/src/routes/QrPairing.svelte) renders the
    link locally. Open it with the test phone's camera. The automated
    check opens the same link directly. Test camera recognition separately.
@@ -314,7 +323,8 @@ desktop reads its synthetic setup document in memory. The separate
 first browser check verifies the file download.
 
 1. Save one break just before Berlin midnight and another at midnight.
-   Choose **Pair a phone or resume delivery**. Sign in to the same account
+   Open the sync control and choose **Pair a phone or resume delivery**.
+   Sign in to the same account
    on both screens. On the desktop choose **Pair without a camera**.
    On the phone choose **Join on this phone** and enter
    the eight-character desktop invitation and a separate local password.
@@ -325,7 +335,8 @@ first browser check verifies the file download.
    Mood Observer on this desktop**. A prompt preference has no effect on access.
 3. Check for settings on the phone. Expect limited access from today,
    an empty list and a missing-history notice. Save one pending break.
-   Send eligible history from the desktop and check for it on the phone.
+   Open sync on each device. Send eligible history from the desktop and
+   check for it on the phone.
    Repeat. After a cold offline restart, unlock locally. Only the midnight
    break and the pending phone break appear. The phone never uploads in
    this check. The [home sync check](#home-sync-with-the-desktop-closed)
@@ -362,24 +373,29 @@ break for a different account in the phone profile throughout the test.
 2. Open the phone without a network. In the second run, leave the browser
    online and block only the home service. An uncached request to the
    local publisher must fail offline and succeed with just the service
-   blocked. Neither run contacts an external site. Unlock locally. Save one short
-   break at simulated Berlin midnight. Close Chrome fully, restart offline
+   blocked. Neither run contacts an external site. Unlock locally. Save three short
+   breaks at 00:00, 00:15 and 00:45 on the simulated Berlin day.
+   Close Chrome fully, restart offline
    and check that the locked screen hides the list and count. Unlock
-   locally to see one **Pending sync** entry on the original day.
-3. Restore the route. Choose **Sign in to sync**. Expect only **Account
+   locally to see all three **Pending sync** rows on the original day.
+3. Restore the route. Open the sync control and choose **Sign in to sync**. Expect only **Account
    username** and **Account password**. Reject a wrong password and a valid
-   login to the other account. Both edits stay protected. Retry without
+   login to the other account. Both accounts stay protected. Retry without
    entering **Local password** again.
    Sign in to the correct account and choose **Sync now**. Withhold the
    first successful upload reply. In one run lock during the wait and
    reopen locally. In the other, lose the reply immediately. Verify one
-   committed revision and one pending edit before retrying twice.
-4. Expect **On home server** and zero pending. Quit the phone before
+   committed revision and three pending edits before retrying twice.
+4. Expect **On home server** on all three rows and zero pending. Quit the phone before
    reopening the desktop. Unlock and sign in. Expire the online session.
    **Sign in again** must show the same two fields. Use **Sync now** twice.
-   Check one row with the original operation, time and Berlin day. The
-   server confirmation alone cannot establish what the desktop received.
-   A fresh profile with valid account credentials still has no history.
+   Check all three original operations, times and the Berlin day.
+   Server confirmation alone cannot establish what the desktop received.
+5. Undo the middle row on desktop. Expect two confirmed rows and one
+   pending correction. Sync twice and close the desktop. Reopen the
+   phone offline and verify all three originals before connecting.
+   After two syncs, only 00:00 and 00:45 remain. A fresh profile with
+   valid account credentials still has no history.
 
 The desktop run also rejects a different history for the same account.
 Check **Stop and lock** and simulate inactivity as the last sign-in response
@@ -480,9 +496,11 @@ profiles and synthetic data only.
    A monotonic timer includes input dispatch and polling until a new
    row and local confirmation appear. Each must take under five seconds.
    Check for one new stored operation. Undo the timing samples.
-3. Record three breaks offline. Reopen offline and sync twice at home
+3. Record three breaks at the same instant offline. Verify their distinct
+   numbers and order. Reopen offline and sync twice at home
    with the desktop closed. Undo the middle break on desktop with the
-   phone closed. Both lists must converge to the first and third breaks.
+   phone closed. Sync twice on each device. Both lists must converge to
+   the original first and third visible breaks.
    Clear these examples with one tap each. The simulated phone shifts
    the viewport after scrolling to the first undo. Measure the button
    after the next paint and verify the intended entry disappears.
@@ -496,7 +514,8 @@ profiles and synthetic data only.
    confirmation labels on both ordinary lists. The other account's pending
    draft must stay unchanged.
 
-The desktop fixture dispatches mouse and touch input in two Chrome profiles.
+The desktop fixture also checks a numbered indicator name alongside
+two repeated breaks in the same minute. It dispatches mouse and touch input in two Chrome profiles.
 It uses a 320-pixel phone layout, checks a rejected preference change and
 undoes the fourth event. Android undoes the third at the same timestamp.
 The [two-device check](#desktop-and-android-together) runs the touch sequence
@@ -528,7 +547,8 @@ different dates in both summer and winter.
    Disconnect the phone. Change the account zone to New York on desktop.
 2. Record three breaks on the phone, two at the same instant. Reconnect.
    Both lists must retain the Berlin dates. A fourth break uses New York.
-   Reject a new capture before the grant and a move across its boundary.
+   Open **All days & details** to inspect assigned dates, original meanings
+   and possible moves. Reject a new capture before the grant and a move across its boundary.
    Check the pending work. Abort a permitted correction and check it again.
 3. Move one of the identical taps offline. Restart offline, lose the
    committed upload reply and retry twice. Verify the exact entries,
@@ -578,10 +598,12 @@ The [daily example](../../tests/home/daily-signal.mjs) and the
    Green stays provisional until the missing red arrives. Sync twice.
    Both devices must explain red, with eight active entries. Lock and
    check the second account's unchanged pending draft and hidden result.
-4. In the correction example, skip on each of two permitted days.
-   Move the only red event offline. Verify green on the source day and
-   red on the destination. Sync, move back and repeat delivery. Compare
-   each day on both devices. A stale skip crossing midnight must fail.
+4. In the correction example, skip on the red day. Give a yellow
+   impression on the green day. Move the only red event offline.
+   Verify green on the source day and red on the destination. Sync twice,
+   move back and repeat delivery. Compare both days on both devices.
+   The yellow impression, original green result and explanation must
+   survive both moves. A stale skip crossing midnight must fail.
 
 The browser checks inspect Chrome's accessibility tree and live regions.
 They do not measure spoken output. [D-049](../product/product-decisions.md#when-to-show-the-daily-signal)

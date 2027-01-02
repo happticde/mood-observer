@@ -193,23 +193,28 @@ async function failed(ui, user, selector, reason, value) {
   assert.ok(await snapshot() === before, "Failed write changed the list or encrypted storage");
 }
 
-// Advance only the observation clock on the disposable page. Two inputs
-// share an instant, while performance.now(), session and idle clocks run.
-async function series(ui, user, count) {
+// Hold the observation day across cold restarts. Session, performance and idle clocks run.
+async function setTime(ui, at) {
+  await ui.evaluate(`window.RealDate ??= Date; window.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [${at}])); }
+  }; document.dispatchEvent(new Event("visibilitychange"))`);
+}
+
+async function series(ui, user, count, start) {
   const saved = [];
-  const start = await ui.evaluate("Date.now()");
   for (let i = 0; i < count; ++i) {
-    const at = start + (i === 3 ? 2 : i) * 1000;
-    await ui.evaluate(`window.RealDate = Date; window.Date = class extends RealDate {
-      constructor(...args) { super(...(args.length ? args : [${at}])); }
-    }; void 0`);
-    try {
-      const row = await record(ui, user, true, i === 0 && count === 7 ? "phone offline" : undefined);
-      assert.equal(row.at, new Date(at).toISOString());
-      saved.push(row);
-    } finally { await ui.evaluate("window.Date = RealDate; delete window.RealDate"); }
+    const at = start + (count === 3 ? 0 : i === 3 ? 2 : i) * 1000;
+    await setTime(ui, at);
+    const row = await record(ui, user, true, i === 0 && count === 7 ? "phone offline" : undefined);
+    assert.equal(row.at, new Date(at).toISOString());
+    saved.push(row);
   }
   await events(ui, saved, "pending");
+  if (count === 3) {
+    // Equal instants have no capture order. Follow the visible rows across devices.
+    assert.equal(new Set(saved.map(row => row.at)).size, 1);
+    return list(ui);
+  }
   return saved;
 }
 
@@ -217,7 +222,23 @@ async function reconnect(ui, user, lose = false) {
   await network(ui, false);
   await observe(ui, lose);
   await signIn(ui, user);
-  await ui.wait("sync");
+  await ui.checkSync();
+}
+
+// A custom name may itself end in a number. It must not be mistaken for a row number.
+async function similarNames(ui) {
+  const similar = event + " · 1";
+  await change(ui, similar, "green", "event");
+  await setTime(ui, await ui.evaluate("new Date().getTime()") + 86400000);
+  for (const [i, name] of [event, event, similar].entries()) {
+    await ui.evaluate(`document.querySelector('${button(name)}').click()`);
+    await ui.expect("entry-count", String(i + 1));
+  }
+  const labels = await ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => [
+    row.querySelector("b").innerText, row.querySelector(".undo").ariaLabel
+  ])`);
+  for (const column of [0, 1]) assert.equal(new Set(labels.map(pair => pair[column])).size, 3,
+    "A numbered name and a repeated break must stay distinguishable");
 }
 
 export async function quickCapture({ desktop, phone: visit, quit, invitation, committed, audit }) {
@@ -236,7 +257,7 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
   const user = await account("Capture"), other = await account("SeparateDraft");
   const applicant = { ...user, passphrase: random() };
   audit?.local(applicant.passphrase, event, attribute, second);
-  let draft, three, survivors, baseline;
+  let draft, three, survivors, baseline, noon;
   async function isolated(ui) {
     assert.ok(JSON.stringify(await rows(ui, other.account)) === draft, "Other account's pending edit changed");
     assert.equal(await committed(other.account), 0);
@@ -262,7 +283,7 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     await pairByScan(left, right, user, applicant.passphrase, undefined, true, event);
     await preference(right, "tap");
     await signIn(right, applicant);
-    await right.wait("sync");
+    await right.checkSync();
     await observe(left);
     await sync(left);
     await sync(right);
@@ -318,7 +339,8 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     await right.page("Network.enable");
     await network(right, true);
     await checkPublisher(right, false);
-    three = await series(right, user, 3);
+    noon = Date.parse((await right.text("access")).slice(-10) + "T12:00:00Z");
+    three = await series(right, user, 3, noon);
     await isolated(right);
   }));
   await quit();
@@ -326,8 +348,11 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
   await phone("capture", async mobile => {
     const right = screen(mobile);
     await checkNetwork(right, false);
+    await setTime(right, noon);
     await unlock(right, applicant);
     await events(right, three, "pending");
+    const ids = entries => entries.map(row => row.id).join();
+    assert.ok(ids(await list(right)) === ids(three), "Same-time rows reordered on restart");
     await reconnect(right, applicant);
     await sync(right);
     await sync(right);
@@ -338,6 +363,7 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
 
   await desktop(async tab => {
     const left = screen(tab);
+    await setTime(left, noon);
     await unlock(left, user);
     await reconnect(left, user);
     await sync(left);
@@ -346,7 +372,16 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
       await choose(left, mode);
       await events(left, three, "confirmed");
     }
-    await remove(left, three[1]);
+    const visible = await list(left);
+    assert.ok(visible.every((row, i) => row.id === three[i].id), "Same-time rows reordered on desktop");
+    const labels = await left.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => [
+      row.querySelector("b").innerText, row.querySelector(".undo").ariaLabel
+    ])`);
+    for (const index of [0, 1]) assert.equal(new Set(labels.map(pair => pair[index])).size, 3);
+    await press(left, "#entries li:nth-child(2) .undo", false);
+    await left.expect("save-result", "Event undone locally.");
+    await events(left, [three[0], three[2]], "confirmed");
+    await sync(left);
     await sync(left);
     await events(left, [three[0], three[2]], "confirmed");
   });
@@ -354,9 +389,11 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
   await phone("capture", async mobile => {
     const right = screen(mobile);
     await checkNetwork(right, false);
+    await setTime(right, noon);
     await unlock(right, applicant);
     await events(right, three, "confirmed");
     await reconnect(right, applicant);
+    await sync(right);
     await sync(right);
     await events(right, [three[0], three[2]], "confirmed");
     if (audit) {
@@ -376,10 +413,10 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     await network(right, true);
     await checkPublisher(right, false);
     await preference(right, "tap");
-    const seven = await series(right, user, 7);
+    const seven = await series(right, user, 7, noon);
     assert.equal(seven[2].at, seven[3].at);
     const labels = await right.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => [
-      row.querySelector("b").innerText, row.querySelector(".undo").getAttribute("aria-label")
+      row.querySelector("time").innerText + row.querySelector("b").innerText, row.querySelector(".undo").ariaLabel
     ])`);
     for (const index of [0, 1]) assert.equal(new Set(labels.map(pair => pair[index])).size, 7);
     const target = seven[audit ? 3 : 2];
@@ -407,6 +444,8 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
     survivors = seven.filter(row => row.id !== target.id);
     await events(right, survivors, "pending");
     await right.expect("count", "12 pending");
+    await right.expect("entry-count", "6");
+    assert.ok((await right.text("sync-options")).includes("12"), "Missing pending count on phone");
     await isolated(right);
   });
   await quit();
@@ -414,12 +453,13 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
   await phone("restart", async mobile => {
     const right = screen(mobile);
     await checkNetwork(right, false);
+    await setTime(right, noon);
     await unlock(right, applicant);
     await preference(right, "tap");
     await events(right, survivors, "pending");
     await right.expect("count", "12 pending");
     await reconnect(right, applicant, true);
-    await right.enter("sync");
+    await right.syncAction();
     await right.expect("setup-error", "Sync unconfirmed");
     assert.equal(await committed(user.account), baseline + 1);
     await events(right, survivors, "pending");
@@ -437,12 +477,14 @@ export async function quickCapture({ desktop, phone: visit, quit, invitation, co
   await quit();
   await desktop(async tab => {
     const left = screen(tab);
+    await setTime(left, noon);
     await unlock(left, user);
     await reconnect(left, user);
     for (let i = 0; i < 2; ++i) {
       await sync(left);
       await events(left, survivors, "confirmed");
     }
+    if (audit) await similarNames(left);
   });
   console.log("Quick capture passed. Middle correction, seven taps, targeted undo, restart, failed writes and isolated retry.");
 }

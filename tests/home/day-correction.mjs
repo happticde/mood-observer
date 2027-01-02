@@ -5,6 +5,7 @@ import { checkNetwork, checkPublisher, observe, pairByScan, rows, signIn, unlock
 import { change, favorite, group, sync } from "./indicators.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
 import { choose, record } from "./quick-capture.mjs";
+import { answer, comparison } from "./daily-signal.mjs";
 
 const event = "Quiet pause", berlin = "Europe/Berlin", west = "America/New_York";
 const random = () => randomBytes(24).toString("hex");
@@ -29,6 +30,7 @@ async function zone(ui, name) {
 }
 
 export async function list(ui) {
+  await ui.allDays();
   return ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => {
     const time = row.querySelector("time");
     return { id: row.dataset.operation, at: time.dateTime, day: time.innerText.slice(0, 10),
@@ -102,7 +104,7 @@ async function retry(ui, user, committed, count) {
   await network(ui, false);
   await observe(ui, true);
   await signIn(ui, user);
-  await ui.enter("sync");
+  await ui.syncAction();
   await ui.expect("setup-error", "Sync unconfirmed");
   assert.equal(await committed(user.account), count + 1);
   await sync(ui);
@@ -120,12 +122,15 @@ async function clock(ui, day, hour = 12) {
 
 async function correctedSignals(left, right, first, next) {
   const red = "Overload";
+  const saved = { device: "Desktop", impression: "▲ Yellow", signal: "● Green", reason: event,
+    provisional: false, zone: west, at: new Date(Date.parse(next) + 3600000).toISOString() };
   async function expect(ui, day, color, name) {
     await ui.expect("signal-day", day);
     await ui.accessible("heading", color);
     const text = await ui.text("signal");
     assert.ok(text.includes(name) && !text.includes(name === red ? event : red),
       "Signal names the wrong determining indicator after a move");
+    if (day === first) await comparison(ui, saved);
   }
   await network(left, true);
   await clock(left, next, 1);
@@ -148,7 +153,8 @@ async function correctedSignals(left, right, first, next) {
   await zone(left, west);
   await left.wait("skip-today");
   assert.equal(await left.evaluate('document.getElementById("signal").textContent.trim()'), "");
-  await left.enter("skip-today");
+  await left.enter("check-in");
+  await answer(left, "yellow");
   await expect(left, first, "Green", event);
   const changed = await move(left, selected, first);
   await expect(left, first, "Red", red);
@@ -156,6 +162,8 @@ async function correctedSignals(left, right, first, next) {
   await expect(left, next, "Green", event);
 
   await network(left, false);
+  await sync(left);
+  await sync(right);
   await sync(left);
   await sync(right);
   for (const ui of [left, right]) {
@@ -168,6 +176,7 @@ async function correctedSignals(left, right, first, next) {
   await move(left, changed, next);
   await sync(left);
   await sync(right);
+  await sync(left);
   await sync(right);
   for (const ui of [left, right]) {
     await expect(ui, next, "Red", red);
@@ -256,7 +265,7 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     next = day(1);
     prior = day(-1);
     await signIn(right, applicant);
-    await right.wait("sync");
+    await right.checkSync();
     await observe(left);
     await zone(left, berlin);
     await sync(left);
@@ -416,7 +425,7 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
       await network(ui, false);
       await observe(ui);
       await signIn(ui, account);
-      await ui.wait("sync");
+      await ui.checkSync();
     }
     // A missing red version would make this later edit conflict with green.
     await change(left, event, "yellow", "event", event);

@@ -234,6 +234,8 @@ async function dailyPrompt(fixture, target) {
       await sync(ui);
       await comparison(ui, { ...saved, pending: false });
       await result(ui, "●", "Green", [pause], false);
+      assert.equal(await ui.text("entry-count"), "2");
+      await ui.allDays();
       assert.equal(await ui.evaluate('document.querySelectorAll("#entries li").length'), 3);
       if (mobile) await retained(ui, ui === chosen ? "dark" : "light");
     }
@@ -271,7 +273,7 @@ async function dailyPrompt(fixture, target) {
       await network(ui, false);
       await observe(ui);
       await signIn(ui, account);
-      await ui.wait("sync");
+      await ui.checkSync();
       if (ui === chosen) await question(ui);
       await sync(ui);
       await result(ui, "?", "Unknown", [], false);
@@ -311,7 +313,10 @@ async function dailyPrompt(fixture, target) {
       expectedEntries += observations.length;
       await reopen(later, async chosen => {
         assert.ok(!await chosen.visible("question"));
+        await chosen.expect("entry-count", "4");
+        await chosen.allDays();
         assert.equal(await chosen.evaluate('document.querySelectorAll("#entries li").length'), expectedEntries);
+        await chosen.enter("all-days");
         await result(chosen, "◆", "Red", [red], false);
         if (state === "answered") await comparison(chosen, sample);
         else assert.ok(!await chosen.visible("comparisons"));
@@ -328,7 +333,7 @@ async function dailyPrompt(fixture, target) {
       await network(ui, false);
       await observe(ui);
       await signIn(ui, account);
-      await ui.wait("sync");
+      await ui.checkSync();
     }
     if (mobile) {
       // Simulate the account calendar falling behind the fixed phone grant.
@@ -346,6 +351,7 @@ async function dailyPrompt(fixture, target) {
     }
     await question(away);
     await quiet(chosen);
+    await chosen.allDays();
     assert.equal(await chosen.evaluate('document.querySelectorAll("#entries li").length'), expectedEntries);
   });
   await reopen(later + 86400000, async (chosen, away) => {

@@ -19,8 +19,30 @@ export function screen({ evaluate, page }) {
     await evaluate(toggle);
     return settings;
   }
+  async function syncMenu() {
+    await ui.enter("sync-options");
+    await ui.wait("sync-actions");
+    assert.ok(await evaluate('document.querySelector("#sync-actions:modal")?.contains(document.activeElement)'),
+      "Sync options must open with focus inside the dialog");
+  }
+  async function checkSync(id = "sync") {
+    await syncMenu();
+    await ui.wait(id);
+    await ui.enter("close-sync");
+    assert.ok(!await ui.visible(id), "Sync actions left on Today");
+  }
+  async function syncAction(id = "sync") {
+    await syncMenu();
+    await ui.enter(id);
+    assert.ok(!await ui.visible("sync-actions"), "Sync dialog covers transfer feedback or lock");
+  }
+  async function allDays() {
+    if (await evaluate('document.getElementById("all-days")?.ariaExpanded === "false"'))
+      await ui.enter("all-days");
+  }
   async function login(user, action, code) {
-    await ui.enter(action);
+    if (action === "pair-local" && !await ui.visible(action)) await syncAction(action);
+    else await ui.enter(action);
     if (code) await ui.fill("pair-code", code);
     await ui.fill("pair-name", user.username);
     await ui.accessible("textbox", "Account password");
@@ -34,7 +56,7 @@ export function screen({ evaluate, page }) {
     for (const id of ["save", "count", "entries", "configuration"])
       assert.ok(!await ui.visible(id), "Unexpected access before verification");
   }
-  return { ...ui, text, configuration, login, denied, evaluate, page };
+  return { ...ui, text, configuration, syncMenu, checkSync, syncAction, allDays, login, denied, evaluate, page };
 }
 
 // B1 verifies a real download separately. Read this disposable desktop's
@@ -250,7 +272,7 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
     await left.wait("approve");
   } else await exchange(false);
   await approve(user.passphrase);
-  await left.wait("send-history");
+  await left.checkSync("send-history");
   await right.enter("configure");
   await right.expect("access", "Limited from " + day);
   await right.expect("count", "0 pending");
@@ -275,17 +297,20 @@ export async function pairDevices(desktop, phone, code, audit) {
   async function list(ui) {
     await ui.expect("access", "Limited from " + day);
     await ui.expect("count", "1 pending");
+    // Today's filter would also hide the unauthorized break just before midnight.
+    await ui.allDays();
+    assert.equal(await ui.evaluate('document.getElementById("all-days").ariaExpanded'), "true");
     await until(async () => {
       const entries = await ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), li =>
-        [li.querySelector("time").dateTime, !!li.querySelector("strong")])`);
-      return entries.length === 2 && entries.some(([at, pending]) => at === morning && !pending) &&
-        entries.some(([at, pending]) => at === saved && pending);
+        [li.querySelector("time").dateTime, li.querySelector(".state")?.innerText.trim()])`);
+      return entries.length === 2 && entries.some(([at, state]) => at === morning && state === "On home server") &&
+        entries.some(([at, state]) => at === saved && state === "Pending sync");
     }, "Expected only the earlier break today and the pending phone break");
     assert.ok(!await ui.visible("history-gap"));
   }
   if (audit) {
     await interrupt(left, "relay");
-    await left.enter("send-history");
+    await left.syncAction("send-history");
     await left.wait("setup-error");
     assert.equal(audit.sql("SELECT count(*) FROM mood.revisions"), "2");
     assert.ok((await left.text("count")).startsWith("0 pending"), "Stale queue after interrupted delivery");
@@ -293,10 +318,10 @@ export async function pairDevices(desktop, phone, code, audit) {
     await right.wait("history-gap");
   }
   for (let i = 0; i < 2; ++i) {
-    await left.enter("send-history");
+    await left.syncAction("send-history");
     await left.expect("count", "0 pending");
     await left.expect("save-result", "History sent");
-    await right.enter("receive-history");
+    await right.syncAction("receive-history");
     await right.expect("save-result", "History checked");
     await list(right);
   }

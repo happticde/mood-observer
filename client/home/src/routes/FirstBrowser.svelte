@@ -43,6 +43,7 @@
   });
   const indicators = $derived(history?.indicatorsFor(day) ?? []);
   let header: ReturnType<typeof AppHeader>;
+  let syncDialog = $state<HTMLDialogElement>();
   let picker = $state<ReturnType<typeof Indicators>>();
   let settingsOpen = $state(false);
   let managing = $state(false);
@@ -334,6 +335,7 @@
   function pair(id = "", sync = false) {
     checkIdle();
     if (busy) return;
+    syncDialog?.close();
     if (sync) {
       if (step !== "active" || !history?.paired || history.account !== id) return;
       // Hide the list during sign-in without closing the unlocked browser.
@@ -371,6 +373,7 @@
   }
 
   function transfer(action: "sync" | "history") {
+    syncDialog?.close();
     return run(async () => {
       try {
         if (action === "sync") await browser.sync();
@@ -421,7 +424,7 @@
   {/if}
 {/snippet}
 <AppHeader bind:this={header} pending={history?.pending} lock={history ? () => browser.lock() : undefined}
-  onSettings={settings} {managing}>
+  openSync={() => syncDialog?.showModal()} onSettings={settings} {managing}>
   {#if history}
     {#if settingsOpen}<div class="settings-feedback">{@render feedback()}</div>{/if}
     <IndicatorSettings items={indicators} activation={history.activation} prompt={history.prompt} paired={history.paired}
@@ -555,12 +558,21 @@
             favorite={(id, value) => write(() => browser.favorite(id, value), "Favorite saved locally.", "setting")} />
         </div>
         <div class="history">
-          <LocalHistory {history} {busy} undo={id => write(() => browser.undo(id), "Event undone locally.")}
+          <LocalHistory {history} today={day} {busy} undo={id => write(() => browser.undo(id), "Event undone locally.")}
             move={(id, day) => write(() => browser.correct(id, day), "Event moved to " + day + " locally.")} />
         </div>
       </div>
-      <div id="sync-actions" tabindex="-1">
-        <strong>Local account {accountLabel(history.account)}</strong>
+      <dialog id="sync-actions" bind:this={syncDialog} aria-labelledby="sync-title">
+        <div class="sync-heading">
+          <h2 id="sync-title">Home sync</h2>
+          <button id="close-sync" class="secondary" onclick={() => syncDialog?.close()}>Close</button>
+        </div>
+        <strong>{history.pending ? history.pending + (history.pending === 1 ? " change pending" : " changes pending")
+          : "No pending changes"}</strong>
+        <p>Changes saved here stay pending until the home server confirms them.
+          Your other devices can sync entries within their access.</p>
+        <p>Local account {accountLabel(history.account)} · {history.access === "limited"
+          ? "Limited from " + history.firstDay : "Full history"}</p>
         {#if history.connected}
           <div class="actions">
             <button id="sync" disabled={busy} onclick={() => transfer("sync")}>Sync now</button>
@@ -581,7 +593,7 @@
             {history.paired ? "Sign in to sync" : "Pair a phone or resume delivery"}
           </button>
         {/if}
-      </div>
+      </dialog>
     {:else if step === "locked"}
       {#if accounts.length}
         <p>Use your local password, even when the home server is offline.</p>
@@ -658,8 +670,12 @@
   details p { margin: .25rem 0; }
   .actions, footer { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.25rem; align-items: center; }
   footer { justify-content: space-between; padding-top: 1rem; border-top: 1px solid var(--line); }
-  #sync-actions { margin-top: 1.75rem; border-top: 1px solid var(--line); padding-block: 1rem; }
-  #sync-actions > strong { display: block; margin-bottom: .75rem; }
+  #sync-actions { width: min(430px, 94vw); max-width: 94vw; padding: clamp(14px, 4vw, 26px); }
+  #sync-actions p { font-size: 15px; }
+  #sync-actions > button { margin-top: .75rem; }
+  .sync-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+  .sync-heading h2 { margin: 0; }
+  #close-sync { width: auto; }
   #save-result { margin-bottom: 0; }
   .feedback { position: sticky; top: 0; z-index: 1; background: var(--page); }
   .settings-feedback { position: sticky; top: 0; background: var(--surface); z-index: 1; }

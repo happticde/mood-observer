@@ -362,7 +362,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
       await homeSync({
         desktop: run => client(profile, false, run),
         phone: (phase, run) => client(phase === "unapproved" ? mobile + "-fresh" : mobile,
-          phase === "restart" || (phase === "capture" && offline), run,
+          phase === "upload" || phase === "restart" || (phase === "capture" && offline), run,
           phase === "capture" && !offline ? [api + "/*"] : []),
         // inBrowser already waited for the child process to exit.
         quit() {},

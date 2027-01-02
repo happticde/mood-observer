@@ -88,7 +88,7 @@ async function interrupted(fixture, fromPhone) {
     await pair(left, right);
     await ready(right, "green");
     await signIn(right, applicant);
-    await right.wait("sync");
+    await right.checkSync();
     await observe(left);
     const writer = fromPhone ? right : left, reader = fromPhone ? left : right;
     if (fromPhone) {
@@ -107,7 +107,7 @@ async function interrupted(fixture, fromPhone) {
     assert.equal(delivered.length, initial.length + 1);
     if (fromPhone) await network(right, false);
     await writer.evaluate(`(${interrupt})("${user.account}", ${all.indexOf(yellow)}, ${fromPhone})`);
-    await writer.enter("sync");
+    await writer.syncAction();
     await writer.expect("setup-error", "Sync unconfirmed");
     assert.equal(await committed(), fromPhone ? initial.length + 1 : all.length);
     await network(writer, true);
@@ -143,7 +143,7 @@ async function interrupted(fixture, fromPhone) {
         await network(ui, false);
         await observe(ui);
         await signIn(ui, account);
-        await ui.wait("sync");
+        await ui.checkSync();
       }
       for (const ui of [writer, reader, writer, reader]) await sync(ui);
       for (const ui of [left, right]) {
@@ -204,7 +204,7 @@ export async function interruptedSelection(fixture) {
     green = await added(left, () => capture(left, pause));
     await pair(left, right);
     await signIn(right, applicant);
-    await right.wait("sync");
+    await right.checkSync();
     await observe(left);
     await sync(left);
     await sync(right);
@@ -225,7 +225,7 @@ export async function interruptedSelection(fixture) {
     await operations(right, phoneEdits);
     await network(right, false);
     await right.evaluate(`(${interrupt})("${user.account}", ${phoneEdits.indexOf(clear)}, true, "first")`);
-    await right.enter("sync");
+    await right.syncAction();
     await right.expect("setup-error", "Sync unconfirmed");
     await right.expect("count", "3 pending");
     assert.equal(await committed(), initial.length + 1);
@@ -285,7 +285,7 @@ export async function interruptedSelection(fixture) {
       await network(ui, false);
       await observe(ui);
       await signIn(ui, account);
-      await ui.wait("sync");
+      await ui.checkSync();
     }
     for (const ui of [right, left, right, left]) await sync(ui);
     await complete(left, right);

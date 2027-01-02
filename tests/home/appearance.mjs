@@ -17,8 +17,8 @@ export async function system(ui, value) {
 
 // Only call with a blank setup or synthetic Today. Sample the painted scene,
 // independent of the SVG's structure, to catch a missing or obscured offline asset.
-async function scene(ui, name, mode) {
-  const { data } = await ui.page("Page.captureScreenshot", { format: "png" });
+async function scene(ui, name, mode, clip) {
+  const { data } = await ui.page("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: !!clip });
   if (process.env.MOOD_LAKE_PREVIEWS)
     writeFileSync(join(process.env.MOOD_LAKE_PREVIEWS, name + ".png"), Buffer.from(data, "base64"), { flag: "wx" });
   const pixel = await ui.evaluate(`(async () => {
@@ -31,6 +31,54 @@ async function scene(ui, name, mode) {
     return [...context.getImageData(x, y, 1, 1).data];
   })()`);
   checkPaint(pixel, mode, name);
+}
+
+// Include rows below the fold on a phone. Keep the header and lake in the same picture.
+export async function entryViews(ui, state) {
+  const pending = state === "pending";
+  for (const [width, height] of sizes) {
+    await ui.page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width <= 720 });
+    for (const [mode, [background, text]] of Object.entries(palettes)) {
+      const name = state + "-" + width + "-" + mode;
+      await ui.evaluate("scrollTo(0, 0)");
+      await system(ui, mode);
+      const page = await ui.evaluate(`(${layout})(false)`);
+      assert.deepEqual(page.colors.slice(0, 2), [background, text], name);
+      assert.ok(!page.overflow && !page.cropped.length, name + " controls");
+      assert.ok(await ui.evaluate(`(() => {
+        const total = document.querySelector("#sync-options");
+        const rows = [...document.querySelectorAll("#entries li")];
+        const box = element => element.getBoundingClientRect();
+        const brand = document.querySelector(".brand");
+        return Math.abs(box(total).top + box(total).height / 2 - box(brand).top - box(brand).height / 2) < 1 &&
+          total.innerText.trim() === (innerWidth <= 415 && ${pending} ? "3" : "${pending ? "3 pending" : "Sync"}") &&
+          !document.querySelector("#sync-actions").checkVisibility() && rows.length === 3 &&
+          rows.every(row => {
+            const cells = ["time", "b", ".state", ".undo"].map(selector => row.querySelector(selector));
+            const [time, label, status, undo] = cells;
+            return cells.every((cell, index) => cell.checkVisibility() &&
+              (!index || box(cells[index - 1]).right <= box(cell).left)) &&
+              box(row).width >= box(document.querySelector(".history")).width - 1 &&
+              box(row).height <= 64 && box(undo).width >= 44 && box(undo).height >= 44 &&
+              label.innerText === "Short break" && /[0-9]{2}:[0-9]{2}/.test(time.innerText) &&
+              undo.ariaLabel.includes(time.innerText) && !row.innerText.includes(row.dataset.operation) &&
+              status.querySelector("svg").checkVisibility() && status.innerText.trim() ===
+                "${pending ? "Pending sync" : "On home server"}";
+          });
+      })()`), name + " readable rows with separate actions");
+      const bottom = await ui.evaluate('Math.ceil(document.querySelector(".history").getBoundingClientRect().bottom)');
+      await scene(ui, name, mode, { x: 0, y: 0, width, height: Math.max(height, bottom), scale: 1 });
+      await ui.syncMenu();
+      assert.ok(await ui.evaluate(`(() => {
+        const dialog = document.querySelector("#sync-actions");
+        return dialog.scrollWidth <= dialog.clientWidth && dialog.innerText.includes("${pending ? "3 changes" : "No pending"}") &&
+          dialog.innerText.includes("home server") && dialog.innerText.includes("other devices") &&
+          dialog.innerText.includes("within their access");
+      })()`), name + " server confirmation scope");
+      await ui.enter("close-sync");
+      console.log("Lake appearance passed: " + name);
+    }
+  }
 }
 
 export function checkPaint(pixel, mode, name) {

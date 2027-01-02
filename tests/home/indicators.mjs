@@ -152,7 +152,7 @@ async function capture(ui, hold = false) {
 
 export async function sync(ui) {
   const previous = await ui.evaluate("results.downloads");
-  await ui.enter("sync");
+  await ui.syncAction();
   await until(() => ui.evaluate(`results.downloads > ${previous} &&
     document.getElementById("sync")?.disabled === false`), "Missing fresh indicator sync");
   await ui.expect("save-result", "Home server confirmed");
@@ -263,6 +263,7 @@ async function lockDuringEdit(ui) {
 }
 
 async function history(ui, expected, earlier) {
+  await ui.allDays();
   const actual = await ui.evaluate(`Array.from(document.querySelectorAll("#entries li"), row => {
     const { name, mode, color } = row.dataset;
     const text = row.innerText.toLowerCase();
@@ -321,7 +322,7 @@ export async function indicators({ desktop, phone, quit, invitation, committed, 
     await pairedSettings(right);
     await isolated(right);
     await signIn(right, applicant);
-    await right.wait("sync");
+    await right.checkSync();
     await observe(left);
     // Supersede the version in the pairing snapshot without sending its history.
     for (const name of events) await change(left, name, "green", "event", name === pairedName ? pairedName : undefined);
@@ -357,7 +358,7 @@ export async function indicators({ desktop, phone, quit, invitation, committed, 
     assert.ok(before.includes(original[0]));
     await unlock(left, user);
     await signIn(left, user);
-    await left.wait("sync");
+    await left.checkSync();
     await observe(left);
     await change(left, "Short break", "red", "daily", "Short break");
     await favorite(left, "Short break");
@@ -372,7 +373,7 @@ export async function indicators({ desktop, phone, quit, invitation, committed, 
       offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
     });
     await signIn(right, applicant);
-    await right.wait("sync");
+    await right.checkSync();
     await observe(right);
     for (const ui of [right, left, right]) await sync(ui);
     for (const ui of [left, right]) {

@@ -2,8 +2,9 @@
   import { onMount, type Snippet } from "svelte";
   import { applyAppearance, saveAppearance, type Appearance } from "../../appearance";
 
-  let { pending, lock, children, onSettings, managing = false }: {
+  let { pending, lock, children, onSettings, openSync, managing = false }: {
     pending?: number;
+    openSync?: () => void;
     lock?: () => void;
     children?: Snippet;
     onSettings?: (open: boolean) => void;
@@ -78,8 +79,9 @@
   <div class="tools">
     {#if pending !== undefined}
       <button id="sync-options" aria-label={"Sync options · " + pending + " pending"} title="Sync options"
-        onclick={() => document.getElementById("sync-actions")?.focus()}>
-        {@render icon("sync")}<span>{pending ? pending + " pending" : "Sync"}</span>
+        aria-haspopup="dialog" onclick={openSync}>
+        {@render icon("sync")}
+        {#if pending}<span class="pending">{pending}<span>{" pending"}</span></span>{:else}Sync{/if}
       </button>
     {/if}
     <button id="theme" aria-busy={saving} title={dark ? "Switch to light" : "Switch to dark"}
@@ -125,6 +127,7 @@
     font-size: 14px; gap: 6px; border-radius: 12px; }
   button:hover { background: var(--wash); }
   #sync-options { padding-inline: 10px; }
+  .pending { font-variant-numeric: tabular-nums; color: var(--accent); }
   dialog { width: min(430px, 94vw); max-width: 94vw; padding: clamp(14px, 4vw, 26px); }
   h2 { font-size: 23px; margin: 0; }
   p { font-size: 14px; margin: 1rem 0 .45rem; }
@@ -137,12 +140,18 @@
     .tools { gap: 0; }
     .brand { gap: 5px; font-size: 16px; }
     .brand svg { width: 26px; }
-    #sync-options span { display: none; }
+    #sync-options { font-size: 13px; padding-inline: 4px; gap: 4px; }
+  }
+  @media (max-width: 415px) {
+    .pending span { display: none; }
+    .pending { min-width: 1.5em; border-radius: 6px; background: var(--wash); }
   }
   @media (max-width: 380px) {
     .brand { font-size: 15px; }
     .brand svg { width: 23px; }
-    .tools button { min-width: 39px; padding: 0; }
+    #sync-options { gap: 2px; font-size: 12px; padding: 0; }
+    #sync-options svg { width: 17px; }
+    .tools button { min-width: 37px; padding: 0; }
     .looks button { flex-direction: column; font-size: 13px; min-height: 54px; }
   }
 </style>

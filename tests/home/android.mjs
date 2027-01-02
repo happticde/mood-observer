@@ -32,9 +32,9 @@ export async function waitForPage(evaluate, url) {
 // Set conditions on the new test tab before its first app request. The
 // USB adapter puts only service traffic under /api/ on the same origin.
 export async function navigateHome(page, url, phase, offline) {
-  if (phase === "capture" || phase === "restart") {
+  if (phase === "capture" || phase === "upload" || phase === "restart") {
     await page("Network.enable");
-    if (offline || phase === "restart") {
+    if (offline || phase !== "capture") {
       await page("Network.emulateNetworkConditions", {
         offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
       });
@@ -87,7 +87,7 @@ export async function withPhone({ origin, signal }, host, run) {
           }
           await waitForPage(evaluate, root);
           await check(client);
-          keepForRestart = phase === "first" || phase === "capture";
+          keepForRestart = phase === "first" || phase === "capture" || phase === "upload";
         } finally {
           if (ownsData && !keepForRestart) await clear(client);
         }

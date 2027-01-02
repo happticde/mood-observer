@@ -52,6 +52,16 @@ async function rejected(ui, user, passphrase, expected) {
 async function list(ui, saved, count) {
   await ui.expect("access", "Full history");
   await ui.expect("count", count + " pending");
+  // The account day can change while Chrome is closed.
+  await ui.enter("all-days");
+  assert.ok(await ui.evaluate(`(() => {
+    const option = document.querySelector("#sync-options");
+    const entries = [...document.querySelectorAll("#entries li")];
+    return option?.innerText.includes("${count}") && entries.length === ${count} &&
+      entries.every(row => row.querySelector(".state svg")?.checkVisibility() &&
+        row.querySelector(".state").innerText.includes("Pending sync") &&
+        row.querySelector(".undo")?.checkVisibility());
+  })()`), "Offline unlock must show the pending total, a clock, status and undo for each break");
   assert.ok(await ui.evaluate(`(() => {
     const entries = [...document.querySelectorAll("#entries li")];
     return entries.length === ${count} && entries.every(e => e.innerText.includes("Pending")) &&
@@ -59,6 +69,7 @@ async function list(ui, saved, count) {
         e.innerText.includes(${json(saved.day)})).length === 1 &&
       document.documentElement.scrollWidth <= innerWidth;
   })()`), "Expected the original pending break exactly once in the visible list");
+  await ui.enter("all-days");
 }
 
 export async function checkReopening({ visit, stop, restore, user, other, before, attempts, saved, control }) {
