@@ -41,8 +41,13 @@ export function screen({ evaluate, page }) {
       await ui.enter("all-days");
   }
   async function login(user, action, code) {
-    if (action === "pair-local" && !await ui.visible(action)) await syncAction(action);
+    if (await ui.visible("setup")) await ui.enter("setup");
+    if (action === "pair-local" && await ui.visible("sync-options")) await syncAction(action);
     else await ui.enter(action);
+    if (action === "join-phone") {
+      await ui.blocked();
+      await ui.enter("manual-join");
+    }
     if (code) await ui.fill("pair-code", code);
     await ui.fill("pair-name", user.username);
     await ui.accessible("textbox", "Account password");
@@ -62,8 +67,7 @@ export function screen({ evaluate, page }) {
 // B1 verifies a real download separately. Read this disposable desktop's
 // download in memory so the same journey also runs in the USB driver.
 export async function enroll(ui, user, audit) {
-  await until(async () => await ui.visible("setup") || await ui.visible("begin"), "Desktop not ready");
-  if (await ui.visible("setup")) await ui.enter("setup");
+  await ui.firstDevice();
   await ui.fill("invitation", user.code);
   await ui.enter("begin");
   await ui.wait("download");
@@ -98,6 +102,7 @@ export async function enroll(ui, user, audit) {
   await ui.enter("verify");
   await ui.credentials(user, "finish");
   await ui.expect("access", "Full history");
+  await ui.today();
 }
 
 // Vary only capture time. Session challenges, comparison expiry and the

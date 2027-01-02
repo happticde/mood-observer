@@ -19,7 +19,7 @@ async function offlineReload(ui, delay = "none") {
     window.setupColors = new Set();
     requestAnimationFrame(function sample() {
       if (document.body) setupColors.add(getComputedStyle(document.documentElement).backgroundColor);
-      if (document.getElementById("begin")) window.setupReady = true;
+      if (document.getElementById("first-device")) window.setupReady = true;
       else requestAnimationFrame(sample);
     });
   ` });
@@ -55,18 +55,23 @@ export async function setupAppearance(ui) {
       '#appearance[open] [aria-pressed="true"]'), button => button.id)`), ["appearance-" + mode]);
     await check(color, mode === "system" ? null : mode);
   }
+  await ui.wait("first-device");
+  await visualStates(ui, "welcome");
+  await ui.enter("first-device");
+  await ui.wait("begin");
   await visualStates(ui, "setup");
   await check("dark", null);
+  await ui.enter("cancel-setup");
 
   // Keep the validation error and a partially edited setup in place.
   await ui.enter("continue");
-  await ui.enter("finish");
-  await ui.expect("setup-error", "Enter the same invitation");
+  await ui.enter("resume");
+  await ui.expect("setup-error", "Enter your username");
   await ui.fill("username", "Unfinished");
   async function draft() {
     assert.ok(await ui.evaluate(`document.activeElement.id === "username" &&
       document.activeElement.value === "Unfinished"`), "Appearance lost setup focus or input");
-    await ui.expect("setup-error", "Enter the same invitation");
+    await ui.expect("setup-error", "Enter your username");
     return ui.evaluate('getComputedStyle(document.getElementById("setup-error")).color');
   }
   const darkError = await draft();

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inBrowser } from "../../interop/chrome.mjs";
 import { withAndroid } from "./android.mjs";
-import { checkBrowserRevision } from "./revision-browser.mjs";
+import { checkBrowserRevision, retained } from "./revision-browser.mjs";
 import { checkBrowserPairing } from "./pairing-browser.mjs";
 import { checkBrowserResets } from "./reset-browser.mjs";
 import { checkBrowserRevocation } from "./revocation-browser.mjs";
@@ -92,6 +92,19 @@ async function abortWrite(method, operation) {
   }
 }
 
+// Exercise the same offline tap that succeeds in checkBrowserRevision after activation.
+async function refuseBreak(evaluate, account) {
+  assert.ok(await evaluate(`(async () => {
+    try {
+      await setup.recordBreak(${json(account)}, { zone: "Europe/Berlin", calendar: "zone-1" });
+      return false;
+    } catch (error) { return error.message === "Recording locked"; }
+  })()`), "Expected recording to be locked before activation");
+  for (const store of ["records", "attempts"])
+    assert.equal(await evaluate(`(${retained})("${store}").then(rows => rows.length)`), 0,
+      "A refused break must leave " + store + " empty");
+}
+
 export async function enrollInBrowser({ origin, api, pin, proxy, publish, service, sql, login, bob, remember,
     restart, separate, inspect: inspectRows, group = "all" }) {
   const code = sql("SELECT code FROM mood.issue_invitation()", "mood_admin");
@@ -156,6 +169,10 @@ export async function enrollInBrowser({ origin, api, pin, proxy, publish, servic
   let account, root, unlock, save, savedDocument, identity;
   const attempts = path => traffic.filter(entry => entry.url === path);
   const count = () => sql("SELECT count(*) FROM mood.first_enrollments");
+  async function beforeActivation(evaluate) {
+    await assert.rejects(evaluate(save));
+    await refuseBreak(evaluate, account);
+  }
   async function checkRow(evaluate, page, status) {
     assert.ok(await evaluate(`(async () => !document.cookie && !localStorage.length && !sessionStorage.length &&
       !(await caches.keys()).length && (await indexedDB.databases()).length === 1)()`));
@@ -201,13 +218,15 @@ export async function enrollInBrowser({ origin, api, pin, proxy, publish, servic
     }
     await browser(async evaluate => {
       // Interrupt an in-flight local confirmation before any durable setup exists.
-      assert.ok(await evaluate(`(async () => {
+      const interrupted = await evaluate(`(async () => {
         const { document, accountGroup, contentGroup } = await ${prepare};
         const confirming = setup.confirm(document.accountCode.slice(8 * accountGroup, 8 * accountGroup + 8),
           document.contentKey.slice(8 * contentGroup, 8 * contentGroup + 8), ${json(passphrase)});
         setup.lock();
-        return confirming.then(() => false, () => true);
-      })()`));
+        return confirming.then(() => null, () => document.root[4]);
+      })()`);
+      assert.ok(interrupted);
+      await refuseBreak(evaluate, interrupted);
     });
     await browser(async (evaluate, offline, page) => {
       const result = await evaluate(prepare);
@@ -228,20 +247,20 @@ export async function enrollInBrowser({ origin, api, pin, proxy, publish, servic
         return grant.access === "full" && JSON.stringify(scope) === '${json(root.slice(3, 8))}' && window.writes;
       })`;
       const confirm = (a, b) => `setup.confirm(...${json([a, b, passphrase])})`;
-      for (const pair of [["", second], [first, ""], ["wrong", second], [first, "wrong"]]) {
+      for (const pair of [["", ""], ["", second], [first, ""], ["wrong", second], [first, "wrong"]]) {
         await assert.rejects(evaluate(confirm(...pair)));
-        await assert.rejects(evaluate(save));
+        await beforeActivation(evaluate);
         await offline(true);
-        await assert.rejects(evaluate(save));
+        await beforeActivation(evaluate);
         await offline(false);
       }
       assert.equal(await evaluate("window.writes || 0"), 0);
       assert.equal(traffic.length, 2);
       assert.ok(await evaluate(`(${abortWrite})("add", () => ${confirm(first, second)})`));
-      await assert.rejects(evaluate(save));
+      await beforeActivation(evaluate);
       await evaluate(confirm(first, second));
       assert.equal(traffic.length, 2);
-      await assert.rejects(evaluate(save));
+      await beforeActivation(evaluate);
       await checkRow(evaluate, page, "pending");
     });
     assert.equal(attempts("/register").length, 0);
@@ -252,36 +271,37 @@ export async function enrollInBrowser({ origin, api, pin, proxy, publish, servic
       drop = "/register";
       await assert.rejects(evaluate(register));
       assert.equal(attempts("/register")[0]?.status, 201);
-      await assert.rejects(evaluate(save));
+      await beforeActivation(evaluate);
     });
     assert.equal(count(), "0");
     await browser(async evaluate => {
       await evaluate(signIn(bob));
       await assert.rejects(evaluate(activate));
       await assert.rejects(evaluate(unlock));
+      await beforeActivation(evaluate);
       await evaluate(signIn({ username, password }));
       await assert.rejects(evaluate(activate.replace(passphrase, password)));
       assert.equal(attempts("/enrollment").length, 0);
       drop = "/enrollment";
       await assert.rejects(evaluate(activate));
       assert.equal(attempts("/enrollment")[0]?.status, 200);
-      await assert.rejects(evaluate(save));
+      await beforeActivation(evaluate);
     });
     assert.equal(count(), "1");
     await browser(async (evaluate, offline, page) => {
       await offline(true);
       await assert.rejects(evaluate(unlock));
-      await assert.rejects(evaluate(save));
+      await beforeActivation(evaluate);
       await assert.rejects(evaluate(`setup.stageRevision(${json(account)}, "pending")`));
       await offline(false);
       await checkRow(evaluate, page, "pending");
       await evaluate(signIn({ username, password }));
       incorrect = true;
       await assert.rejects(evaluate(activate));
-      await assert.rejects(evaluate(save));
+      await beforeActivation(evaluate);
       incorrect = false;
       assert.ok(await evaluate(`(${abortWrite})("put", () => ${activate})`));
-      await assert.rejects(evaluate(save));
+      await beforeActivation(evaluate);
       await checkRow(evaluate, page, "pending");
       await evaluate(activate);
       await checkRow(evaluate, page, "active");

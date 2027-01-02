@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { interrupt } from "../offline/interrupt.mjs";
+import { visualStates } from "./appearance.mjs";
 
 const json = JSON.stringify;
 
@@ -22,9 +23,9 @@ async function unchanged(ui, expected) {
 }
 
 async function locked(ui) {
-  await ui.expect("access", "History locked");
+  await ui.blocked();
   await ui.accessible("textbox", "Local password");
-  assert.ok(await ui.evaluate(`!document.querySelector("#count, #entries, #save") &&
+  assert.ok(await ui.evaluate(`!document.querySelector("#invitation, #account-part, #first-device, #join-phone, #continue") &&
     !document.getElementById("passphrase").value && !document.getElementById("save-result").innerText`),
     "Locked browser still shows private state or recording controls");
 }
@@ -51,6 +52,7 @@ async function rejected(ui, user, passphrase, expected) {
 
 async function list(ui, saved, count) {
   await ui.expect("access", "Full history");
+  await ui.today();
   await ui.expect("count", count + " pending");
   // The account day can change while Chrome is closed.
   await ui.enter("all-days");
@@ -77,6 +79,7 @@ export async function checkReopening({ visit, stop, restore, user, other, before
   let after;
   await visit(true, async ui => {
     await locked(ui);
+    await visualStates(ui, "unlock");
     await ui.accessible("button", "Unlock locally");
     await ui.accessible("combobox", "Local account");
     await unchanged(ui, before);

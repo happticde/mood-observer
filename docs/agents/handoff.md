@@ -47,8 +47,15 @@ to compare pending and confirmed rows. The header counts all pending
 changes. Open it for sync and **All days & details** for corrections.
 Undo the red event and sync twice. Verify the [live signal changes while
 both comparisons stay intact](dev-env.md#compare-two-independent-check-ins).
-Keep these states through [UI5 #126](https://github.com/happticde/mood-observer/issues/126)
-when reopening Today after local unlock.
+Keep these states when reopening Today after local unlock.
+
+**Setup and unlock · [UI5 #126](https://github.com/happticde/mood-observer/issues/126#issuecomment-8296230511).**
+Compare [fresh setup and offline unlock](dev-env.md#lake-appearance).
+Only **Set up first device** needs the [four setup steps](../product/user-journeys.md#set-up-the-first-browser).
+Use **Connect this phone** or scan the desktop code for
+[UI6 #127](https://github.com/happticde/mood-observer/issues/127).
+Keep [pairing](dev-env.md#qr-pairing) separate from
+[sign-in for sync](../product/product-decisions.md#signing-in-after-local-unlock).
 
 **Interrupted edits · [#115](https://github.com/happticde/mood-observer/issues/115).**
 The [third R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8240622739)

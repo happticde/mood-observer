@@ -59,21 +59,49 @@ export function controls(evaluate, page) {
     await expect("status", status);
     await toggleConnection(evaluate, false);
   }
-  async function blocked() {
+  async function blocked(step) {
     assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "Setup overflows");
-    await enter("save");
-    await expect("save-result", "Nothing saved or queued.");
-    await expect("count", "0 pending");
     await expect("access", "History locked");
+    assert.ok(await evaluate(`!document.querySelector(
+      ".journal, #save, #count, #entries, #sync-options, #add-indicator, #check-in, #signal, #lock")`),
+      "Private state or daily controls present before activation");
+    if (step) {
+      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[aria-current="step"]'),
+        node => node.innerText.trim())`), ["First device · " + step + " of 4"]);
+      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(
+        "#begin, #download, #verify, #finish, #resume, #unlock, #first-device, #join-phone"), el => el.id)`),
+        [["begin"], ["download"], ["verify"], ["finish"]][step - 1], "Expected one setup step");
+      await wait("cancel-setup");
+    }
+  }
+  async function firstDevice() {
+    await until(async () => await visible("setup") || await visible("first-device"), "Missing setup entry");
+    if (await visible("setup")) await enter("setup");
+    await wait("first-device");
+    await wait("join-phone");
+    await blocked();
+    assert.ok(await evaluate('!document.querySelector("article input, #unlock")'), "Choose a path before entering credentials");
+    await enter("first-device");
+    await wait("begin");
+    await blocked(1);
+    await accessible("button", "Check invitation");
+  }
+  async function today() {
+    await wait("entry-count");
+    assert.ok(await evaluate(`document.querySelector("h1").innerText.trim() === "Today" &&
+      document.querySelector(".journal")?.checkVisibility() && document.querySelector("#save")?.checkVisibility() &&
+      !document.querySelector(".setup, #invitation, #first-device, #account-part, #passphrase, #unlock, #join-phone") &&
+      !document.querySelector("#service").checkVisibility()`), "Expected Today without setup or diagnostics");
   }
   async function credentials(user, action) {
+    if (action === "finish" && await visible("register-instead")) await enter("register-instead");
     if (action === "finish" && await visible("invitation")) await fill("invitation", user.code);
     await fill("username", user.username);
     await fill("password", user.password);
     await fill("passphrase", user.passphrase);
     await enter(action);
   }
-  return { visible, wait, expect, fill, enter, accessible, connection, blocked, credentials };
+  return { visible, wait, expect, fill, enter, accessible, connection, blocked, firstDevice, today, credentials };
 }
 
 // Run in the disposable browser. Never open a missing database just to inspect it.

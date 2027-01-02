@@ -96,9 +96,9 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         assert.ok(!await ui.visible("count") && !await ui.visible("entries"));
       } else {
         if (otherRows && directory === profile) await ui.enter("setup");
-        await ui.wait("begin");
-        await ui.accessible("button", "Check invitation");
-        await ui.accessible("button", "Save short break");
+        await ui.wait("first-device");
+        await ui.accessible("button", "Set up first device");
+        await ui.accessible("button", "Connect this phone");
         await ui.blocked();
       }
       async function rows(vaults, edits, navigated = false) {
@@ -115,11 +115,12 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         return data;
       }
       async function challenge(user) {
+        await ui.firstDevice();
         await ui.fill("invitation", user.code);
         await ui.enter("begin");
         await ui.wait("download");
         assert.ok(await evaluate('document.getElementById("kept").disabled'), "Check offered before download");
-        await ui.blocked();
+        await ui.blocked(2);
         const downloadPath = mkdtempSync(join(temp, "copy-"));
         await page("Page.setDownloadBehavior", { behavior: "allow", downloadPath });
         await ui.enter("download");
@@ -160,7 +161,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
         local(accountCode, contentKey, first, second);
         secrets.push(accountCode, contentKey, first, second);
         await ui.accessible("button", "Check both parts");
-        await ui.blocked();
+        await ui.blocked(3);
         user.root = root;
         return [first, second];
       }
@@ -177,11 +178,12 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
           await ui.wait("setup-error");
           await ui.accessible("alert");
         }
-        await ui.blocked();
+        await ui.blocked(valid ? 4 : 3);
         assert.deepEqual(calls(), before, "Checking the document must stay local");
       }
       async function save(user, count) {
         await ui.expect("access", "Full history");
+        await ui.today();
         await ui.expect("count", "0 pending");
         assert.ok(await evaluate(`document.querySelector("#events #save.record-indicator")?.checkVisibility() &&
           !document.querySelector("footer #save") && !document.querySelector("#add-indicator")?.checkVisibility()`),
@@ -203,6 +205,25 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
   try {
     const other = account("Control"), user = account("Pilot");
     await visit(false, setupAppearance);
+    await visit(false, async ui => {
+      await ui.enter("join-phone");
+      await ui.wait("manual-join");
+      await ui.blocked();
+      assert.ok(await ui.evaluate('!document.querySelector("article input")'));
+      await ui.enter("cancel-setup");
+      const abandoned = await ui.challenge(other);
+      await ui.fill("account-part", abandoned[0]);
+      await ui.fill("passphrase", other.passphrase);
+      await ui.enter("cancel-setup");
+      await ui.wait("first-device");
+      await ui.blocked();
+      await ui.rows(0, 0);
+      const fresh = await ui.challenge(other);
+      assert.ok(await ui.evaluate(`[...document.querySelectorAll("article input")].every(field => !field.value)`));
+      await ui.verify(other, abandoned, false);
+      assert.ok(!same(fresh, abandoned));
+      await ui.rows(0, 0);
+    });
     // A real, pending break for another account in the same profile must survive every step.
     await visit(false, async ui => {
       const parts = await ui.challenge(other);
@@ -215,7 +236,25 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
       await ui.expect("setup-error", "Choose an account password different from your local password.");
       await ui.blocked();
       assert.equal(attempts("/register").length, 0);
+      // Activation can succeed even when the first read of Today fails.
+      // Recovery must not require reloading or registering the account again.
+      await ui.evaluate(`const get = IDBObjectStore.prototype.getAll;
+        IDBObjectStore.prototype.getAll = function (...args) {
+          if (this.name === "records") {
+            IDBObjectStore.prototype.getAll = get;
+            throw Error("Interrupted first read");
+          }
+          return get.apply(this, args);
+        }; void 0`);
       await ui.credentials(other, "finish");
+      await ui.wait("setup-error");
+      await ui.blocked();
+      inspect(await ui.rows(1, 0), other, api, "active", false, secrets);
+      assert.ok(await ui.visible("unlock"), "Activated browser must return to local unlock after an interrupted read");
+      await ui.expect("setup-error", "Activated");
+      await ui.network(true);
+      await ui.fill("passphrase", other.passphrase);
+      await ui.enter("unlock");
       otherRows = await ui.save(other, 1);
       await ui.enter("lock");
       await ui.expect("access", "History locked");
@@ -241,9 +280,13 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
       assert.ok(!await ui.visible("account-part") && !await ui.visible("download"));
       // The visible continuation path must not bypass either local check.
       await ui.enter("continue");
-      assert.ok(!await ui.evaluate('document.querySelector("article ol")?.innerText.includes("✓")'));
-      await ui.enter("back");
-      await ui.wait("begin");
+      await ui.wait("resume");
+      assert.ok(await ui.evaluate('!document.querySelector("#finish, #invitation")'));
+      assert.ok(await ui.evaluate('!document.querySelector("[aria-current=step]")'), "Resume claimed progress before verification");
+      await ui.enter("register-instead");
+      await ui.wait("finish");
+      assert.ok(await ui.evaluate('!document.querySelector("[aria-current=step]")'), "Retry claimed progress before verification");
+      await ui.enter("cancel-setup");
       await ui.enter("continue");
       await ui.blocked();
       await restore();
@@ -255,18 +298,34 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
     });
     counts(1, 1);
     committed(other);
+    let pending;
     await visit(false, async ui => {
       const parts = await ui.challenge(user);
       await ui.verify(user, abandoned, false);
       await ui.network(true);
       await ui.verify(user, parts, true);
-      inspect(await ui.rows(2, 1), user, api, "pending", false, secrets);
+      pending = await ui.rows(2, 1);
+      inspect(pending, user, api, "pending", false, secrets);
+      await ui.enter("cancel-setup");
+      await ui.enter("continue");
+      await ui.wait("resume");
+      assert.ok(await ui.evaluate(`[...document.querySelectorAll("article input")].every(field => !field.value)`));
+      await ui.blocked();
+      assert.ok(same(pending, await ui.rows(2, 1)), "Cancellation changed the verified draft");
     });
     assert.equal(attempts("/register").length, 1);
 
     // Losing a reply is different from losing the request. Check the service after each loss.
     await visit(true, async ui => {
-      await ui.rows(2, 1);
+      await ui.evaluate(`{ const select = document.getElementById("account");
+        select.value = ${json(user.root[4])};
+        select.dispatchEvent(new Event("change", { bubbles: true })); }`);
+      await ui.fill("passphrase", user.passphrase);
+      await ui.enter("unlock");
+      await ui.expect("setup-error", "Unlock failed");
+      await ui.blocked();
+      assert.ok(same(pending, await ui.rows(2, 1)), "Local unlock changed the pending setup");
+      await ui.enter("setup");
       await ui.network(false);
       await ui.connection("Instance reachable", true);
       await ui.enter("continue");
@@ -274,9 +333,11 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
       drop("/register");
       await ui.credentials(user, "finish");
       await ui.wait("setup-error");
+      await ui.wait("resume");
+      assert.ok(!await ui.visible("invitation"), "After a lost registration reply offer sign-in first");
       await ui.blocked();
       await ui.rows(2, 1);
-    });
+    }, { reopen: true });
     counts(2, 1);
     assert.deepEqual(attempts("/register").map(call => call.status), [201, 201]);
     assert.equal(attempts("/enrollment").length, 1);
@@ -319,6 +380,7 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
     });
     assert.equal(sql("SELECT count(*) FROM mood.revisions"), "0");
     await visit(false, async ui => {
+      await ui.firstDevice();
       await ui.fill("invitation", user.code);
       await ui.enter("begin");
       await ui.wait("setup-error");
@@ -332,6 +394,39 @@ export async function enrollment({ origin, api, instance, pin, sql, drop, attemp
     counts(2, 2);
     committed(user);
     committed(other);
+    // Suspend a fresh browser after its activation write succeeds but before
+    // the transaction reports completion. Keep the account reachable offline.
+    await visit(false, async ui => {
+      const paused = account("Paused");
+      await ui.verify(paused, await ui.challenge(paused), true);
+      await ui.evaluate(`const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args) {
+          const request = put.apply(this, args);
+          if (this.name === "vaults") {
+            IDBObjectStore.prototype.put = put;
+            request.addEventListener("success", () => {
+              const now = Date.now;
+              Date.now = () => now() + 301000;
+              document.dispatchEvent(new Event("visibilitychange"));
+              Date.now = now;
+            });
+          }
+          return request;
+        }; void 0`);
+      await ui.credentials(paused, "finish");
+      await ui.until(() => ui.evaluate('!!document.querySelector("#setup:enabled, #first-device:enabled, #lock")'),
+        "Missing activation interruption");
+      await ui.blocked();
+      inspect(await ui.rows(1, 0), paused, api, "active", false, secrets);
+      assert.ok(await ui.visible("unlock"), "A lock during activation lost the local account");
+      await ui.network(true);
+      await ui.fill("passphrase", paused.passphrase);
+      await ui.enter("unlock");
+      await ui.today();
+      await ui.expect("count", "0 pending");
+      committed(paused);
+    }, { directory: join(temp, "paused") });
+    counts(3, 3);
     const client = (directory, offline, run, blocked) => inBrowser(directory, origin, offline,
       (evaluate, network, page) => run({ evaluate, page }),
       { pin, blocked, readySelector: "#preparation[data-ready]", observe: data => { diagnostics += data; } });
