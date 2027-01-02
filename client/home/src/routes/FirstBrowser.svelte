@@ -12,6 +12,7 @@
   import DailySignal from "./DailySignal.svelte";
   import PhonePairing from "./PhonePairing.svelte";
   import QrPairing from "./QrPairing.svelte";
+  import SyncSignIn from "./SyncSignIn.svelte";
   import type { Instance } from "../../probe";
   import { argon, hpke } from "../../providers";
 
@@ -19,7 +20,7 @@
     home: Instance; checkHome: () => Promise<boolean>; scan: string;
   } = $props();
   type Browser = ReturnType<typeof firstBrowser>;
-  type Step = "opening" | "welcome" | "first" | "resume" | "phone" | "active" | "locked" | "pair";
+  type Step = "opening" | "welcome" | "first" | "resume" | "phone" | "active" | "locked" | "pair" | "sync";
   let browser = $state.raw<Browser>()!;
   let step = $state<Step>("opening");
   let busy = $state(false);
@@ -28,7 +29,6 @@
   let accounts = $state<string[]>([]);
   let account = $state("");
   let selected = $state("");
-  let forSync = $state(false);
   let fragment = $state("");
   type History = Awaited<ReturnType<Browser["history"]>>;
   let history = $state.raw<History>();
@@ -278,19 +278,23 @@
     }
   }
 
-  function pair(id = "", sync = false) {
+  function signIn() {
+    checkIdle();
+    if (busy || step !== "active" || !history?.paired) return;
+    syncDialog?.close();
+    selected = history.account;
+    // Hide the journal but retain the local unlock for this account.
+    history = undefined;
+    void go("sync");
+  }
+
+  function pair(id = "") {
     checkIdle();
     if (busy) return;
     syncDialog?.close();
-    if (sync) {
-      if (step !== "active" || !history?.paired || history.account !== id) return;
-      // Hide the list during sign-in without closing the unlocked browser.
-      history = undefined;
-      fragment = "";
-    } else restart();
+    restart();
     if (settingsOpen) header.close();
     selected = id;
-    forSync = sync;
     startDeadline();
     void go("pair");
   }
@@ -310,12 +314,20 @@
   }
 
   async function paired(message = "") {
-    const view = await browser.history();
-    checkIdle();
-    if (step !== "pair") return;
-    history = view;
-    await go("active");
-    if (!isLocked()) result = message;
+    const start = generation;
+    try {
+      // Re-read the current session and verified grant even on cancellation.
+      const view = await browser.history();
+      checkIdle();
+      if (generation !== start || (step !== "pair" && step !== "sync")) return;
+      history = view;
+      await go("active");
+      if (generation === start) result = message;
+    } catch {
+      if (generation !== start) return;
+      browser.lock();
+      failure = "Today could not load. Unlock locally to try again.";
+    }
   }
 
   function transfer(action: "sync" | "history") {
@@ -402,9 +414,9 @@
     <h1 id="setup-title" bind:this={title} tabindex="-1">
       {#if step === "active"}Today
       {:else if step === "welcome"}Welcome
-      {:else if step === "phone"}Connect
+      {:else if step === "phone" || step === "pair"}Connect
       {:else if step === "locked"}Unlock
-      {:else if step === "pair"}{forSync ? "Home sync" : "Connect"}
+      {:else if step === "sync"}Home sync
       {:else}Setup{/if}
     </h1>
     {#if day}
@@ -412,7 +424,7 @@
         { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })}</time>
     {/if}
   </div>
-  <div class={{ step: step !== "active", guided: step !== "active" && step !== "pair" }}>
+  <div class={{ step: step !== "active", guided: step !== "active" }}>
     {#if step === "opening"}
       <h2>Opening local storage…</h2>
     {:else if step === "welcome"}
@@ -446,18 +458,21 @@
     {:else if step === "phone"}
       <p class="tag">Existing account</p>
       <h2>Connect this phone</h2>
-      <p>At home, open Sync on your desktop and choose Pair a phone. Show the QR code and scan it with this phone’s camera.</p>
+      <p>At home, open Sync on your desktop and choose Pair a phone. Sign in, then choose Show QR code.</p>
+      <p>Scan it with this phone’s camera. You’ll choose one local password here and approve the phone on your desktop.</p>
       <button id="manual-join" disabled={busy} onclick={() => pair()}>Pair without a camera</button>
       <button id="cancel-setup" class="link" disabled={busy} onclick={() => choices()}>Cancel</button>
     {:else if step === "first" || step === "resume"}
       <FirstSetup {browser} {zones} resume={step === "resume"} {busy} bind:failure {run} {remember}
         current={currentSetup} activate={activated} cancel={choices} />
+    {:else if step === "sync"}
+      <SyncSignIn {browser} account={selected} finish={paired} />
     {:else if step === "pair" && fragment}
       {#key browser}
         <QrPairing {browser} {fragment} {checkIdle} {remember} finish={paired} />
       {/key}
     {:else if step === "pair"}
-      <PhonePairing {browser} {selected} {forSync} {checkIdle} {remember} finish={paired} />
+      <PhonePairing {browser} {selected} {checkIdle} {remember} finish={paired} />
     {:else if step === "active" && history}
       <div class="feedback">
         {#if !settingsOpen}{@render feedback()}{/if}
@@ -494,7 +509,7 @@
           <div class="actions">
             <button id="sync" disabled={busy} onclick={() => transfer("sync")}>Sync now</button>
             <button id="reconnect" class="secondary" disabled={busy}
-              onclick={() => pair(history?.account, true)}>Sign in again</button>
+              onclick={signIn}>Sign in again</button>
           </div>
           {#if history.access === "limited"}
             <button id="receive-history" class="secondary" disabled={busy}
@@ -506,8 +521,8 @@
           {/if}
         {:else}
           <button id="pair-local" class={{ secondary: !history.paired }} disabled={busy}
-            onclick={() => pair(history?.account, history?.paired)}>
-            {history.paired ? "Sign in to sync" : "Pair a phone or resume delivery"}
+            onclick={() => history?.paired ? signIn() : pair(history?.account)}>
+            {history.paired ? "Sign in to sync" : "Pair a phone"}
           </button>
         {/if}
       </dialog>
@@ -536,7 +551,7 @@
         </div>
       </footer>
     {:else}
-      <small id="access">{step === "pair" && forSync ? "History hidden" : "History locked"}</small>
+      <small id="access">{step === "sync" ? "History hidden" : "History locked"}</small>
     {/if}
     {#if step !== "active"}{@render feedback()}{/if}
   </div>

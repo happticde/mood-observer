@@ -38,7 +38,8 @@ F-016 and F-017. Repeat with synthetic data during integrated validation.
    with the phone. Set one local password. The phone needs no invitation
    to type, account name, account password or comparison to enter.
 2. The phone waits. On the desktop, check that this is the intended phone
-   and review what it will receive. Decline an unexpected request. A
+   and review the current settings and the exact midnight boundary in
+   the account time zone. Decline an unexpected request. A
    cancelled, expired or reused code gives no new access. Existing devices
    and their pending edits stay unchanged.
 3. Confirm with **Local password for Mood Observer on this desktop**.
@@ -59,10 +60,12 @@ Continue with the
    **Local password** to see the pending break.
 2. At home, keep the desktop closed. While the phone stays unlocked,
    **Sign in to sync** shows only **Account username** and **Account password**.
+   **Back to Today** returns to the pending break without signing in.
    After signing in, **Sign in again** shows the same two fields.
 3. Reject a different account or a different history for the same account.
    Leave both accounts' pending edits unchanged. After a manual lock or
-   inactivity lock, require **Local password** again before showing records.
+   inactivity lock, require **Local password** again before showing records,
+   even when a successful sign-in reply arrives late.
 
 Repeat on the paired desktop under [D-053](product-decisions.md#signing-in-after-local-unlock).
 

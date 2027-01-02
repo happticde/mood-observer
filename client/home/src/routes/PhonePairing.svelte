@@ -5,10 +5,9 @@
   import QrPairing from "./QrPairing.svelte";
 
   type Browser = ReturnType<typeof firstBrowser>;
-  let { browser, selected, forSync, checkIdle, remember, finish }: {
+  let { browser, selected, checkIdle, remember, finish }: {
     browser: Browser;
     selected: string;
-    forSync: boolean;
     checkIdle: () => void;
     remember: (account: string) => void;
     finish: (message?: string) => Promise<void>;
@@ -24,7 +23,15 @@
   let view = $state<Comparison>();
   let qr = $state(false);
   let manual = $state(false);
+  let checkingApproval = $state(false);
   let heading = $state<HTMLHeadingElement>();
+
+  async function showManual(value: boolean) {
+    manual = value;
+    error = "";
+    await tick();
+    heading?.focus();
+  }
 
   async function run(action: () => Promise<Comparison | undefined>, message: string) {
     checkIdle();
@@ -48,16 +55,15 @@
   }
 
   async function login() {
-    if (forSync) {
-      await browser.signInForSync(selected, name.trim(), password);
-      return { step: "ready" as const };
-    }
     const result = await browser.connectPhone(name.trim(), password, secret, selected, code.trim().toLowerCase());
     if (result) remember(result.account);
+    // Resuming can follow a lost reply after the server committed the grant.
+    checkingApproval = result?.view.step === "approve";
     return result?.view;
   }
 
   async function approve() {
+    checkingApproval = true;
     await browser.pairing().approve(secret);
     return { step: "ready" as const };
   }
@@ -71,53 +77,55 @@
 {#if qr}
   <QrPairing {browser} {checkIdle} {remember} {finish} />
 {:else}
-<div class="pairing">
+  <p class="tag">
+    {#if !view}{selected ? "Setup & devices" : "Phone · Without a camera"}
+    {:else if view.step === "invite" && !manual}Desktop · Connect a phone
+    {:else if view.step === "configure" && !view.fingerprint}Phone · Resume pairing
+    {:else if checkingApproval}Desktop · Resume pairing
+    {:else}{view.applicant || view.step === "request" ? "Phone" : "Desktop"} · Without a camera{/if}
+  </p>
   <h2 tabindex="-1" bind:this={heading}>
-    {#if !view}Sign in at home
-    {:else if view.step === "invite"}Invite your phone
+    {#if !view}{selected ? "Sign in to pair" : "Use the desktop invitation"}
+    {:else if view.step === "invite"}{manual ? "Enter this on your phone" : "Invite your phone"}
     {:else if view.step === "request"}Check your desktop
     {:else if view.step === "compare"}Compare both screens
-    {:else if view.step === "approve"}Approve this phone
-    {:else}Check for approval{/if}
+    {:else if view.step === "approve"}{checkingApproval ? "Resume approval" : "Approve this phone?"}
+    {:else if view.fingerprint}Check for approval
+    {:else}Verify your settings{/if}
   </h2>
   {#if !view}
-    {#if forSync}
-      <p>This browser is unlocked. Sign in with the account for {selected.slice(0, 8)} to sync.</p>
-    {:else if !selected}
-      <p>On your enrolled desktop, choose Pair a phone. Enter the invitation shown there. It expires in ten minutes.</p>
+    {#if !selected}
+      <p>On your desktop, choose Pair without a camera. Enter its eight characters here within ten minutes.</p>
       <label for="pair-code">Desktop invitation</label>
       <input id="pair-code" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} bind:value={code} />
     {:else}
-      <p>Continue with local account {selected.slice(0, 8)}. Your local password stays on this device.</p>
+      <p>Sign in at home to connect a phone or resume a request for local account {selected.slice(0, 8)}.</p>
     {/if}
     <label for="pair-name">Account username</label>
     <input id="pair-name" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} bind:value={name} />
     <label for="pair-password">Account password</label>
     <input id="pair-password" type="password" autocomplete="off" disabled={busy} bind:value={password} />
-    {#if !forSync}
-      <label for="pair-secret">Local password</label>
-      <input id="pair-secret" type="password" autocomplete="off" disabled={busy} bind:value={secret} />
-    {/if}
-    {#if !selected}
-      <p>Choose a local password for this phone. Use 15 to 1024 characters and make it different from your account password.
-        For a retry, use the same local password.
-        A new invitation replaces an expired, unapproved request.</p>
-    {/if}
-    <button id="pair-login" disabled={busy} onclick={() => run(login, forSync
-      ? "Could not sign in. Check your home connection, account username and account password. Pending edits stay on this device."
-      : "Could not connect. Check the account, local password and invitation. Use local pairing to resume a request.")}>
-      {forSync ? "Sign in to sync" : "Sign in to pair"}
+    <label for="pair-secret">Local password</label>
+    <input id="pair-secret" type="password" autocomplete="off" disabled={busy} bind:value={secret} aria-describedby="pair-hint" />
+    <small id="pair-hint">{selected ? "Use the password that unlocks Mood Observer in this browser."
+      : "Choose 15 to 1024 characters for this phone, different from your account password. Reuse your local password on retry."}</small>
+    <button id="pair-login" disabled={busy || !name.trim() || !password || !secret || (!selected && !code.trim())}
+      onclick={() => run(login, "Could not connect. Check your account and local password. To resume, select your account on the unlock screen, then choose Setup & devices → Resume pairing.")}>
+      {selected ? "Sign in to pair" : "Request pairing"}
     </button>
   {:else if view.step === "invite"}
-    <p>Scan on your phone and choose one local password. Keep this window open to approve it.</p>
-    <button id="show-qr" disabled={busy} onclick={() => qr = true}>Show QR code</button>
-    <button class="cancel" id="manual-pair" aria-expanded={manual} disabled={busy}
-      onclick={() => manual = !manual}>Pair without a camera</button>
     {#if manual}
       <p>On your phone, choose Connect this phone, then Pair without a camera. Enter this invitation within ten minutes.</p>
       <p class="code" id="invite-code">{view.code}</p>
       <button id="offer" disabled={busy} onclick={() => run(() => browser.pairing().offer(view!.code!),
         "Could not find a matching phone. Check the request and retry.")}>Find phone request</button>
+      {#if !busy && !error}
+        <button class="link" onclick={() => showManual(false)}>Back to pairing options</button>
+      {/if}
+    {:else}
+      <p>Scan a one-time code with your phone and choose a local password there. You’ll approve the phone here.</p>
+      <button id="show-qr" disabled={busy} onclick={() => qr = true}>Show QR code</button>
+      <button class="secondary" id="manual-pair" disabled={busy} onclick={() => showManual(true)}>Pair without a camera</button>
     {/if}
   {:else if view.step === "request"}
     <p>Choose Find phone request on your desktop, then check for the comparison here.
@@ -127,7 +135,7 @@
   {:else if view.step === "compare" || view.step === "approve"}
     <p>Phone <strong>{view.target?.slice(0, 8)}</strong></p>
     {#if !view.applicant}
-      <p id="exposure">{view.exposure} History starts at midnight on {view.firstDay} in the account time zone.
+      <p id="exposure">{view.exposure} History starts at midnight on {view.firstDay} ({view.zone}).
         Earlier days stay private. Choosing a prompt device does not change access.</p>
     {/if}
     <p id="fingerprint" class="code">{view.fingerprint?.match(/.{8}/g)?.join(" ")}</p>
@@ -141,26 +149,33 @@
     {:else}
       <label for="approve-secret">Local password for Mood Observer on this desktop</label>
       <input id="approve-secret" type="password" autocomplete="off" disabled={busy} bind:value={secret} />
-      <button id="approve" disabled={busy} onclick={() => run(approve,
-        "Approval unconfirmed. Check the local password for Mood Observer on this desktop. Retry at home with the same phone.")}>Approve limited access</button>
+      <button id="approve" disabled={busy || !secret} onclick={() => run(approve,
+        "Approval unconfirmed. Check the local password for Mood Observer on this desktop. Retry at home with the same phone.")}>
+        {checkingApproval ? "Check and retry approval" : "Approve limited access"}
+      </button>
     {/if}
   {:else}
-    <p>Use the last group below to confirm on your desktop. Recording starts after this phone verifies its settings.</p>
-    <p id="fingerprint" class="code">{view.fingerprint?.match(/.{8}/g)?.join(" ")}</p>
+    {#if view.fingerprint}
+      <p>Use the last group below to confirm on your desktop.</p>
+      <p id="fingerprint" class="code">{view.fingerprint.match(/.{8}/g)?.join(" ")}</p>
+    {/if}
+    <p>Recording starts after this phone verifies its settings. Earlier days stay private.</p>
     <button id="configure" disabled={busy} onclick={() => run(configure,
       "Settings not verified. Finish approval on the desktop and retry.")}>Check for settings</button>
   {/if}
   {#if view?.expired}<p>Request expired. Check for an existing approval first. Otherwise start again with a new invitation.</p>{/if}
-  <button class="cancel" id="cancel-pair" onclick={() => browser.lock()}>Stop and lock</button>
+  {#if view && !view.applicant && (view.step === "compare" || view.step === "approve") && !checkingApproval}
+    <button class="link" id="cancel-pair" onclick={() => browser.lock()}>Decline and lock</button>
+    <small>This stops here without approval. The request can be resumed until it expires.</small>
+  {:else}
+    <button class="link" id="cancel-pair" onclick={() => browser.lock()}>Stop and lock</button>
+  {/if}
   {#if busy}<p role="status">Working…</p>{/if}
   {#if error}<p role="alert" id="pair-error">{error}</p>{/if}
-</div>
 {/if}
 
 <style>
-  h2 { font-size: 1.15rem; }
-  .code { font: 1.1rem/1.6 ui-monospace, monospace; background: var(--wash); border-radius: .75rem; padding: .8rem; }
-  label { display: block; font-weight: 600; margin-top: .75rem; }
-  button { display: block; margin-top: .75rem; font-size: .95rem; min-height: 44px; }
-  .cancel { background: transparent; color: var(--accent); border: 1px solid currentColor; }
+  p.code { margin: 14px 0; padding: 14px; border-radius: 12px; text-align: center;
+    font: 1.05rem/1.6 ui-monospace, monospace; background: var(--wash); color: var(--text); }
+  #invite-code { font-size: 1.35rem; letter-spacing: .1em; }
 </style>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { storage, toggleConnection, until } from "./controls.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
-import { entryViews } from "./appearance.mjs";
+import { entryViews, pairingViews } from "./appearance.mjs";
 
 const random = () => randomBytes(24).toString("hex");
 const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" });
@@ -143,12 +143,15 @@ async function rejectQr(ui, kind, code, status, digest) {
   assert.deepEqual(outcome, [status, 0], "Expected rejection of QR " + kind);
 }
 
-async function invitePhone(left, user, root, audit) {
+async function invitePhone(left, user, root, audit, inspect = false) {
   await left.login(user, "pair-local");
   await left.wait("show-qr");
   assert.ok(!await left.visible("invite-code"), "Manual invitation should be optional");
+  if (inspect) await pairingViews(left, "invite");
   await left.enter("show-qr");
   await left.wait("pair-qr");
+  await qrStep(left, "Desktop · 1 of 4");
+  if (inspect) await pairingViews(left, "scan");
   await left.wait("pair-link");
   const link = await left.evaluate('document.querySelector("a#pair-link")?.href');
   assert.ok(link?.startsWith(root) && /^#pair=[a-f0-9]{64}\.[a-f0-9]{64}$/.test(link.slice(root.length)),
@@ -157,6 +160,12 @@ async function invitePhone(left, user, root, audit) {
   audit?.local(link);
   audit?.remember(code);
   return { link, code, digest: link.split(".").at(-1) };
+}
+
+async function qrStep(ui, label) {
+  assert.ok(await ui.evaluate(`document.querySelector('.guided [aria-current="step"]')?.innerText.trim() ===
+    ${JSON.stringify(label)} && !document.querySelector(".journal, #count, #sync-options")`),
+    "Expected a separate pairing step for " + label);
 }
 
 // Follow the same-origin scan link in the phone browser. No camera or
@@ -170,7 +179,7 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
   const before = await snapshot();
   let cancelled;
   if (audit && newDocument) {
-    cancelled = await invitePhone(left, user, root, audit);
+    cancelled = await invitePhone(left, user, root, audit, true);
     await left.enter("cancel-qr");
     await selectAccount(left, user);
     await rejectQr(right, "scan", cancelled.code, 400, cancelled.digest);
@@ -207,7 +216,9 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
   }
   await navigate(link);
   await right.wait("qr-secret");
+  await qrStep(right, "Phone · 2 of 4");
   await right.accessible("textbox", "Local password");
+  if (audit && newDocument) await pairingViews(right, "phone");
   await left.wait("qr-scanned");
   if (audit) await rejectQr(right, "scan", code, 400, digest);
   assert.ok(await right.evaluate(`location.href === location.origin + "/" &&
@@ -230,6 +241,7 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
   await right.fill("qr-secret", passphrase);
   await right.enter("qr-join");
   const label = await right.text("qr-label");
+  await qrStep(right, "Phone · 3 of 4");
   if (audit && cancel === "interrupted") {
     await left.wait("retry-qr");
     await right.enter("cancel-qr");
@@ -243,9 +255,13 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
     return pairByScan(left, right, user, passphrase, audit, false, expectedIndicator, "phone");
   }
   assert.ok(label.trim() && label === await left.text("qr-label"), "Expected matching phone and desktop labels");
+  await qrStep(left, "Desktop · 4 of 4");
   const exposure = await left.text("exposure");
-  assert.ok(exposure.includes(day) && exposure.includes(zone) && exposure.includes("settings"), "Missing scope of phone access");
+  assert.ok([day, zone, "midnight", "settings", "Earlier days stay private"]
+    .every(part => exposure.includes(part)), "Missing scope of phone access");
   await left.accessible("textbox", "Local password for Mood Observer on this desktop");
+  await left.accessible("button", "Decline");
+  if (audit && newDocument) await pairingViews(left, "approval");
   if (audit) {
     const pending = await snapshot();
     await rejectQr(right, "scan", code, 400, digest);
@@ -267,6 +283,11 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
         await right.denied();
         await left.enter("cancel-qr");
         await right.wait("pair-error");
+        assert.ok(await right.evaluate(`!document.body.innerText.includes("Waiting for approval") &&
+          document.body.innerText.includes("fresh QR code") && document.body.innerText.includes("Resume pairing")`),
+          "Interrupted exchange must explain both fresh pairing and safe resume");
+        await right.enter("stop-qr");
+        await right.wait("unlock");
       } else if (cancel === "phone") {
         await right.enter("cancel-qr");
         await left.expect("pair-error", "Pairing stopped on the phone");
@@ -328,6 +349,10 @@ export async function pairByScan(left, right, user, passphrase, audit, newDocume
       await until(async () => await right.visible("configure") || await right.visible("pair-error"),
         "Missing authenticated resumption");
       assert.ok(await right.visible("configure"), "Expired QR blocked an already approved phone");
+      assert.ok(await right.evaluate(`!document.querySelector("#fingerprint, #comparison") &&
+        !document.body.innerText.includes("Without a camera") &&
+        document.querySelector(".step h2").innerText === "Verify your settings"`),
+        "An approved scan must resume at settings without another comparison");
       await right.denied();
       await right.enter("configure");
     } else {
@@ -480,6 +505,38 @@ export async function homeSync({ desktop, phone, quit, invitation, expire, commi
     await ui.syncMenu();
     await ui.accessible("button", "Sign in to sync");
     await ui.enter("pair-local");
+    if (audit && offline) {
+      await ui.wait("pair-name");
+      await pairingViews(ui, "sign-in");
+      await ui.fill("pair-name", applicant.username);
+      await ui.fill("pair-password", applicant.password);
+      await ui.enter("back-today");
+      await list(ui, saved, true);
+      assert.equal(await ui.evaluate("results.logins.length"), 0, "Cancellation submitted credentials");
+      await ui.syncAction("pair-local");
+      assert.ok(await ui.evaluate(`!document.querySelector("#pair-name").value &&
+        !document.querySelector("#pair-password").value`), "Cancelled credentials retained");
+      // Deliver a valid response only after the user manually locks the browser.
+      await ui.evaluate(`window.fetch = (send => async (url, options) => {
+        const reply = await send(url, options);
+        if (url.endsWith("/pairing-root") && reply.ok) {
+          window.fetch = send;
+          await new Promise(resolve => window.releaseLogin = resolve);
+        }
+        return reply;
+      })(fetch); void 0`);
+      await signIn(ui, applicant, null);
+      await until(() => ui.evaluate("!!window.releaseLogin"), "Missing sign-in reply");
+      await ui.enter("cancel-pair");
+      await ui.wait("unlock");
+      await ui.evaluate("releaseLogin(); delete window.releaseLogin; void 0");
+      await ui.denied();
+      await unlock(ui, applicant);
+      await list(ui, saved, true);
+      assert.ok(JSON.stringify(await rows(ui, user.account)) === JSON.stringify(pending), "Lock changed the queue");
+      await isolated(ui);
+      await ui.syncAction("pair-local");
+    }
     for (const [invalid, status] of [[{ ...applicant, password: random() }, 401], [other, 200]]) {
       await signIn(ui, invalid, null);
       await ui.wait("pair-error");

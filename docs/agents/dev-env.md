@@ -216,8 +216,8 @@ the shared layout and colors. The fast suite reproduces all six pages.
 The [home test instance](#home-test-instance) runs the separate
 [integrated checks](../../tests/home/appearance.mjs) in Chrome. Use
 `sh tests/postgres/check-isolation.sh 18 --home` for both setup and Today.
-For local visual comparison, save all 54 synthetic screenshots to a
-fresh directory outside the checkout.
+The fixture checks 84 views. For local comparison, save the 72 views
+that omit codes and identifiers to a fresh directory outside the checkout.
 
 ```sh
 preview=$(mktemp -d)
@@ -252,12 +252,22 @@ simulated phone and the Android check-ins job
 exercise separate choices. The fixed viewport checks use desktop Chrome.
 Keep the physical phone and owner verdict for [R1](https://github.com/happticde/mood-observer/issues/67).
 
-Compare nine states in each size and palette. Start with `welcome`
+Compare fourteen states in each size and palette. Start with `welcome`
 (two device choices), `setup` (blank invitation) and `unlock` (no
 account selected, offline). The fixture checks that the fields are
 empty before capturing these views. Use interaction checks for the
 remaining setup steps. Keep credentials and recovery material out of
-previews. Continue with `today` (the unanswered question).
+previews.
+
+In the [pairing and sync check](../../tests/home/home-sync.mjs), compare
+`invite` (desktop options), `phone` (blank local password) and `sign-in`
+(blank account fields). Each step replaces Today. Check `scan` and
+`approval` in memory only. Sample the painted QR code's three finder
+patterns and four-module white border. Verify the matched label and
+access boundary separately. Opening the link simulates a scan. Keep
+camera recognition for the physical trial.
+
+Continue with `today` (the unanswered question).
 In `answered` and `skipped`, one
 **Overload** and three **Short break** entries give the same red signal.
 Only the answer adds a green impression. In `comparisons`, the newer
@@ -310,14 +320,16 @@ The [home sync check](#home-sync-with-the-desktop-closed) exercises
 local keys, [device approval](../architecture/security-architecture.md#qr-pairing-in-the-home-test-instance)
 and a disposable home service. Keep the desktop signed in and unlocked.
 
-1. Open the sync control in the header. Choose **Pair a phone or resume
-   delivery**, sign in and choose **Show QR code**.
+1. Open the sync control in the header. Choose **Pair a phone**, sign in
+   and choose **Show QR code**.
    The [client](../../client/home/src/routes/QrPairing.svelte) renders the
    link locally. Open it with the test phone's camera. The automated
    check opens the same link directly. Test camera recognition separately.
 2. Set one local password on the phone. Expect **Waiting for approval**.
    On the desktop compare the two labels, review the target, date and
-   settings, and decline any mismatch. Approve with **Local password for
+   settings, and decline any mismatch. The phone cannot distinguish a
+   decline from a broken connection. Check the desktop before retrying.
+   Approve with **Local password for
    Mood Observer on this desktop**.
 3. Expect the phone to verify its settings automatically. Confirm limited
    access from today and the option to record a short break before signing
@@ -330,7 +342,8 @@ The desktop tests also cover invalid links, a different history digest,
 a second scan, an expired desktop session and cancellation after a lost
 offer reply. A missing grant in the membership evidence must block
 activation. After a lost activation reply, retry directly or reopen
-the phone and resume an approved pairing after the QR deadline.
+the phone and resume an approved pairing after the QR deadline. Expect
+**Verify your settings** without another comparison.
 The desktop must reject the phone's distinct local password at
 approval. Keep the existing automated checks for keyboard input and accessible names.
 
@@ -344,16 +357,17 @@ desktop reads its synthetic setup document in memory. The separate
 first browser check verifies the file download.
 
 1. Save one break just before Berlin midnight and another at midnight.
-   Open the sync control and choose **Pair a phone or resume delivery**.
-   Sign in to the same account
-   on both screens. On the desktop choose **Pair without a camera**.
+   Open the sync control and choose **Pair a phone**. Sign in on the
+   desktop and choose **Pair without a camera**.
    On the phone choose **Connect this phone**, then **Pair without a
-   camera**. Enter
-   the eight-character desktop invitation and a separate local password.
+   camera**. Enter the eight-character desktop invitation, the same
+   account credentials and a separate local password.
 2. Choose **Find phone request** on the desktop and **Show comparison**
    on the phone. Check the target and all eight groups. Stop on any
    mismatch. Confirm first on the phone, then on the desktop. Review
-   the exposed settings and first day. Confirm with **Local password for
+   the shared settings, first day and account time zone. **Decline and
+   lock** stops locally. An unapproved request can resume until expiry.
+   Confirm with **Local password for
    Mood Observer on this desktop**. A prompt preference has no effect on access.
 3. Check for settings on the phone. Expect limited access from today,
    an empty list and a missing-history notice. Save one pending break.
@@ -375,8 +389,8 @@ The desktop variant also uses a different phone time zone. Reject a
 foreign sign-in, a different history for the same account, the phone's
 distinct local password at desktop approval and approval after five
 minutes of inactivity.
-Interrupt the offer,
-answer and approval before dispatch. Replace an expired request with a
+Interrupt the offer, answer and approval before dispatch. Retry the
+same offer without switching to QR. Replace an expired request with a
 new comparison. Lose the approval reply after commit and resume from
 the local account. Check the pending count after interrupted delivery.
 Verify a single limited approval and the unchanged
@@ -401,7 +415,11 @@ break for a different account in the phone profile throughout the test.
    and check that the locked screen hides the list and count. Unlock
    locally to see all three **Pending sync** rows on the original day.
 3. Restore the route. Open the sync control and choose **Sign in to sync**. Expect only **Account
-   username** and **Account password**. Reject a wrong password and a valid
+   username** and **Account password**. In the desktop fixture, choose
+   **Back to Today** before submission. Expect the same three pending
+   entries and no login. Return to the blank form and choose **Stop and
+   lock** while a successful reply is held. Release it and require local
+   unlock. Compare both queues. Reject a wrong password and a valid
    login to the other account. Both accounts stay protected. Retry without
    entering **Local password** again.
    Sign in to the correct account and choose **Sync now**. Withhold the

@@ -126,6 +126,7 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
   await left.login(user, "pair-local");
   await left.enter("manual-pair");
   let invitation = await left.text("invite-code");
+  assert.ok(!await left.visible("show-qr"), "Keep the camera-free exchange on its own step");
   if (audit) {
     audit.local(applicant.passphrase);
     await right.page("Emulation.setTimezoneOverride", { timezoneId: "Pacific/Honolulu" });
@@ -133,6 +134,8 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
       { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
     await right.login(audit.other, "join-phone", invitation);
     await right.wait("pair-error");
+    assert.ok((await right.text("pair-error")).includes("unlock screen, then choose Setup & devices"),
+      "Select a local account before opening Setup & devices");
     await right.denied();
     assert.equal((await right.evaluate(`(${audit.storage})()`)).vaults.length, 0);
     await right.enter("cancel-pair");
@@ -172,6 +175,8 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
       await interrupt(left, "pair-offer");
       await left.enter("offer");
       await left.wait("pair-error");
+      assert.ok(await left.evaluate(`!document.body.innerText.includes("Back to pairing options") &&
+        !document.querySelector("#show-qr")`), "Do not switch to QR while a comparison is pending");
     } else if (audit) {
       // The service has replaced the expired request. A desktop restart
       // here must not look for a receipt under the retired phone identity.
@@ -190,7 +195,9 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
     const fingerprint = await left.text("fingerprint");
     await right.enter("get-offer");
     assert.ok(fingerprint === await right.text("fingerprint") && fingerprint.replace(/\s/g, "").length === 64);
-    assert.ok((await left.text("exposure")).includes(day) && (await left.text("exposure")).includes("settings"));
+    const exposure = await left.text("exposure");
+    assert.ok([day, "midnight", "Europe/Berlin", "Earlier days stay private", "settings"]
+      .every(part => exposure.includes(part)), "Missing camera-free history boundary");
     assert.ok(await right.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Pairing overflows");
     await right.denied();
     const fromDesktop = fingerprint.slice(0, 8);
@@ -220,6 +227,8 @@ export async function approvePhone(left, right, user, applicant, day, audit) {
     await compare(left, fromPhone, "confirm");
     await left.wait("approve");
     await left.accessible("textbox", "Local password for Mood Observer on this desktop");
+    await left.accessible("button", "Decline");
+    assert.equal(await left.text("exposure"), exposure, "Access changed after comparison");
     return fingerprint;
   }
 

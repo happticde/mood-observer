@@ -30,6 +30,7 @@ export type Comparison = {
   fingerprint?: string;
   target?: string;
   firstDay?: string;
+  zone?: string;
   exposure?: string;
   expired?: boolean;
 };
@@ -65,11 +66,14 @@ export function phonePairing(session: Session, device: Device, account: string) 
     if (!applicant && !confirmed) await exchange("pair-offer", review.target, review.offer);
     // The QR deadline can precede the signed request's expiry. A verified
     // approval already covers this answer, even after a lost activation reply.
-    if (response && !expired && !await pair.hasApproval())
+    if (response) {
+      if (expired || await pair.hasApproval()) return { step: "configure", applicant, expired };
       await exchange("pair-answer", review.target, response);
+    }
     return {
       step: confirmed ? (applicant ? "configure" : "approve") : "compare", applicant,
-      target: review.target, firstDay: review.firstDay, exposure: review.exposure, fingerprint: review.fingerprint,
+      target: review.target, firstDay: review.firstDay, zone: review.zone,
+      exposure: review.exposure, fingerprint: review.fingerprint,
       expired,
     };
   }

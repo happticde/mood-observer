@@ -15,22 +15,95 @@ export async function system(ui, value) {
   await ui.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
 }
 
-// Only call with a blank setup, blank unlock or synthetic Today. Sample the painted scene,
+async function pixels(data) {
+  const image = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)], { type: "image/png" }));
+  const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+  context.drawImage(image, 0, 0);
+  return context;
+}
+
+// Only call with blank setup forms or synthetic Today. Sample the painted scene,
 // independent of the SVG's structure, to catch a missing or obscured offline asset.
 async function scene(ui, name, mode, clip) {
   const { data } = await ui.page("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: !!clip });
   if (process.env.MOOD_LAKE_PREVIEWS)
     writeFileSync(join(process.env.MOOD_LAKE_PREVIEWS, name + ".png"), Buffer.from(data, "base64"), { flag: "wx" });
   const pixel = await ui.evaluate(`(async () => {
-    const bytes = Uint8Array.fromBase64("${data}");
-    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-    const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
-    context.drawImage(image, 0, 0);
+    const context = await (${pixels})("${data}");
     const lake = document.querySelector(".lake").getBoundingClientRect();
     const x = lake.left + lake.width * 451 / 640, y = lake.top + lake.height * 113 / 330;
     return [...context.getImageData(x, y, 1, 1).data];
   })()`);
   checkPaint(pixel, mode, name);
+}
+
+// Sample the rendered symbol in memory only. Check the quiet zone and the
+// three fixed finder patterns independently of the changing invitation.
+function readableQr(context) {
+  const qr = document.getElementById("pair-qr");
+  const box = qr.getBoundingClientRect(), grid = qr.viewBox.baseVal;
+  const size = grid.width, unit = box.width / size;
+  if (grid.x !== -4 || grid.y !== -4 || size !== grid.height || unit < 3 ||
+      box.width !== box.height || box.top < 0 || box.bottom > innerHeight) return false;
+  const { data } = context.getImageData(0, 0, innerWidth, innerHeight);
+  function matches(x, y, color) {
+    const column = Math.floor(box.left + (x + .5) * unit);
+    const row = Math.floor(box.top + (y + .5) * unit);
+    const i = 4 * (row * innerWidth + column);
+    return data[i] === color && data[i + 1] === color && data[i + 2] === color;
+  }
+  for (let x = 0; x < size; x++) for (let y = 0; y < size; y++) {
+    if (Math.min(x, y, size - x - 1, size - y - 1) < 4 && !matches(x, y, 255)) return false;
+  }
+  for (const [cx, cy] of [[7, 7], [size - 8, 7], [7, size - 8]]) {
+    for (let x = -3; x <= 3; x++) for (let y = -3; y <= 3; y++) {
+      const white = Math.max(Math.abs(x), Math.abs(y)) === 2;
+      if (!matches(cx + x, cy + y, white ? 255 : 0)) return false;
+    }
+  }
+  return true;
+}
+
+function pairingStep(state) {
+  const visible = id => document.getElementById(id)?.checkVisibility();
+  const tag = document.querySelector(".setup .guided .tag");
+  if (!tag?.checkVisibility() || !tag.innerText.trim() ||
+      document.querySelector(".journal, #save, #count, #entries, #sync-options, #signal, #first-device")) return false;
+  if (state === "scan") return visible("pair-qr") && !visible("invite-code");
+  if (state === "approval")
+    return ["qr-label", "exposure", "approve-secret", "approve", "cancel-qr"].every(visible) && !visible("pair-qr");
+  // Only these three blank screens may be written to the preview directory.
+  const inputs = [...document.querySelectorAll("input, select, textarea")];
+  if (inputs.some(field => field.value) || /\b[0-9a-f]{8,}\b/i.test(document.body.innerText) ||
+      document.querySelector("#invite-code, #pair-qr, #pair-link, #fingerprint, #qr-label, #exposure")) return false;
+  if (state === "invite") return !inputs.length && visible("show-qr") && visible("manual-pair");
+  if (state === "phone") return inputs.length === 1 && visible("qr-secret") && visible("qr-join");
+  return state === "sign-in" && inputs.length === 2 && visible("pair-name") && visible("pair-password");
+}
+
+export async function pairingViews(ui, state) {
+  for (const [width, height, area] of sizes) {
+    await ui.page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width <= 720 });
+    for (const [mode, [background, text, , surface]] of Object.entries(palettes)) {
+      const name = state + "-" + width + "-" + mode;
+      await ui.evaluate("scrollTo(0, 0)");
+      await system(ui, mode);
+      const page = await ui.evaluate(`(${layout})(true)`);
+      assert.deepEqual(page.colors, [background, text, surface], name);
+      assert.ok(page.width === area && page.centered && page.columns && !page.overflow && !page.cropped.length,
+        name + " pairing layout");
+      assert.ok(await ui.evaluate(`(${pairingStep})("${state}")`), name + " focused pairing step");
+      if (state === "scan") {
+        await ui.evaluate('document.getElementById("pair-qr").scrollIntoView({ block: "center" })');
+        const { data } = await ui.page("Page.captureScreenshot", { format: "png" });
+        assert.ok(await ui.evaluate(`(${pixels})("${data}").then(${readableQr})`), name + " QR contrast and margin");
+      } else if (state !== "approval") {
+        const bottom = await ui.evaluate('Math.ceil(document.querySelector(".setup").getBoundingClientRect().bottom)');
+        await scene(ui, name, mode, { x: 0, y: 0, width, height: Math.max(height, bottom), scale: 1 });
+      }
+      console.log("Lake appearance passed: " + name);
+    }
+  }
 }
 
 // Include rows below the fold on a phone. Keep the header and lake in the same picture.

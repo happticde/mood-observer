@@ -57,6 +57,14 @@ Use **Connect this phone** or scan the desktop code for
 Keep [pairing](dev-env.md#qr-pairing) separate from
 [sign-in for sync](../product/product-decisions.md#signing-in-after-local-unlock).
 
+**Phone pairing · [UI6 #127](https://github.com/happticde/mood-observer/issues/127#issuecomment-8305095582).**
+Decline a [QR request](dev-env.md#qr-pairing) before approving a fresh
+one. Compare the midnight boundary and account zone with the
+[camera-free route](dev-env.md#home-phone-pairing). After offline unlock,
+return from [sign-in](dev-env.md#home-sync-with-the-desktop-closed) to
+three pending entries. Check the [guarded previews](dev-env.md#lake-appearance).
+After the verified UI6 merge, review the whole candidate for #67.
+
 **Interrupted edits · [#115](https://github.com/happticde/mood-observer/issues/115).**
 The [third R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8240622739)
 blocked recording when one writer's last edit arrived before its predecessor.
