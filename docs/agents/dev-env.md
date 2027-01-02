@@ -584,8 +584,16 @@ different dates in both summer and winter.
    Return to Tokyo and pair. Check the zone and first day. Switch to
    Berlin and sync. Only the red definition arrives in history. The
    current green button must stay enabled through sync and offline restart.
-   Disconnect the phone. Change the account zone to New York on desktop.
-2. Record three breaks on the phone, two at the same instant. Reconnect.
+   Disconnect the desktop. Choosing dark mode leaves zero changes pending.
+   Change only the account zone to New York. Expect one pending change
+   in the header and Home sync, with no pending entry. Sync the phone.
+   It still shows Berlin.
+2. Restart both browsers offline. Unlock the desktop, sign in at home
+   and lose the first successful reply to the calendar summary. Check
+   for one pending change at each step. Retry twice. Expect zero pending
+   after the home server confirms the summary. The phone still shows
+   Berlin before its own sync. Record three breaks on the phone offline,
+   two at the same instant. Reconnect.
    Both lists must retain the Berlin dates. A fourth break uses New York.
    Open **All days & details** to inspect assigned dates, original meanings
    and possible moves. Reject a new capture before the grant and a move across its boundary.
@@ -595,14 +603,18 @@ different dates in both summer and winter.
    assigned days, original instants and states in both lists.
 4. On desktop move the boundary event to the prior day. Repeat the
    interruption. The phone must lose the event without receiving the
-   hidden revision. Return to Berlin and check the original capture date
+   hidden revision. Return to Berlin. Use **Send eligible history** and
+   lose the batch reply after the server confirms the calendar summary.
+   The delivery needs a retry, but the zone stays confirmed.
+   Sync again and check the original capture date
    separately from the assigned day. Move both events back offline. Restart
    both browsers offline and lose each upload reply in turn. The returning
    boundary event shows the permitted day without its old timestamp. Check
    another account's encrypted draft and server count throughout.
 5. After the signal checks, change from Berlin to New York at 01:00 UTC
-   on the first permitted day. Record on desktop and change the event
-   color, favorite and recording preference. The phone must receive the
+   on the first permitted day. Record on desktop. Expect two pending
+   changes and one new pending entry. Change the event color, favorite
+   and recording preference. The phone must receive the
    new settings without the earlier observation. Restart both browsers
    offline. On an eligible day edit the color again on desktop and sync
    twice. One tap on the phone must use the new color without a conflict.

@@ -63,7 +63,14 @@ one. Compare the midnight boundary and account zone with the
 [camera-free route](dev-env.md#home-phone-pairing). After offline unlock,
 return from [sign-in](dev-env.md#home-sync-with-the-desktop-closed) to
 three pending entries. Check the [guarded previews](dev-env.md#lake-appearance).
-After the verified UI6 merge, review the whole candidate for #67.
+The [review after UI6](https://github.com/happticde/mood-observer/issues/67#issuecomment-8314946973)
+found an unreported time zone change before sync.
+
+**Time zone status · [#134](https://github.com/happticde/mood-observer/issues/134).**
+Follow the [paired example](dev-env.md#correct-an-assigned-day). A zone
+change alone counts as pending until the home server confirms its summary.
+Check the phone separately before and after its next sync. After the
+verified merge, reassess the full candidate for [R1](https://github.com/happticde/mood-observer/issues/67).
 
 **Interrupted edits · [#115](https://github.com/happticde/mood-observer/issues/115).**
 The [third R1 candidate](https://github.com/happticde/mood-observer/issues/67#issuecomment-8240622739)
