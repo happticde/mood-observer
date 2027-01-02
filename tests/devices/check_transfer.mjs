@@ -9,6 +9,52 @@ const { reconcile } = transfer;
 const at = new Date("2026-03-31T22:30:00Z");
 const config = { zone: "Europe/Berlin", calendar: "first" };
 const firstDay = "2026-04-01", earlier = "2026-03-31";
+
+// Older vaults have the original pairing and completed sends, but no
+// separate calendar confirmation. An unchanged send can reuse that evidence.
+async function checkCalendar() {
+  const device = { calendar: { ...config, version: 1 } };
+  const identity = { enrollment: { root: Array(8).fill("desktop") } };
+  const request = Array(9).fill("phone"), approval = Array(14).fill("approval");
+  const grant = await exchange.hash(approval);
+  const context = {
+    device, identity, session: { origin: "test" }, guard() {},
+    sync: () => ({ grants: [[request, approval]], members: [{ id: "desktop", full: true }] }),
+    writer: () => ({ records: () => ({ records: [], pendingIds: [] }) }),
+    checkpoint: change => Object.assign(device, change),
+  };
+  const desk = transfer.transfers(context);
+  assert.equal(desk.calendarPending(), false);
+  device.pairing = { active: { configuration: config } };
+  device.boundaries = { [grant]: firstDay };
+  assert.equal(desk.calendarPending(), false);
+  device.calendar = { zone: "America/New_York", calendar: "second", version: 2 };
+  assert.equal(desk.calendarPending(), true);
+  const phone = transfer.transfers({ ...context, identity: { ...identity, request } });
+  assert.equal(phone.calendarPending(), false);
+  const position = await exchange.hash([approval[13], "[]"]);
+  device.sent = { [grant]: await exchange.hash([position, JSON.stringify([device.calendar, null])]) };
+  const interrupted = transfer.transfers({ ...context, checkpoint() { throw Error("Write interrupted"); } });
+  await assert.rejects(interrupted.sendHistory("phone"), /Write interrupted/);
+  assert.equal(desk.calendarPending(), true);
+
+  // A new local version won the lock while the old confirmation waited.
+  const changed = structuredClone(device);
+  const delayed = transfer.transfers({ ...context, device: changed,
+    guard() { changed.calendar = { ...config, calendar: "third", version: 3 }; },
+    checkpoint() { assert.fail("Stale confirmation overwrote a newer calendar"); },
+  });
+  await delayed.sendHistory("phone");
+  assert.equal(delayed.calendarPending(), true);
+
+  await desk.sendHistory("phone");
+  assert.equal(desk.calendarPending(), false);
+  await desk.changeZone("Europe/Berlin");
+  assert.equal(desk.calendarPending(), true, "Returning to the original zone creates a new calendar");
+  console.log("Calendar confirmation passed for earlier vaults, interrupted writes and superseded versions.");
+}
+await checkCalendar();
+
 const access = { firstDay, grant: ["", "", "pair-approve"] };
 const row = (operation, action) => ({ operation: operation.repeat(32), intent: JSON.stringify(action) });
 const tap = row("0", captureBreak(at, config));

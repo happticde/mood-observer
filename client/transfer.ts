@@ -24,6 +24,7 @@ type Progress = Request & {
 };
 export type TransferState = {
   calendar?: Version;
+  confirmedCalendar?: string;
   delivery?: Progress;
   boundaries?: Record<string, string>;
   requests?: Record<string, Request>;
@@ -207,6 +208,24 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
   const local = applicant?.request[8] ?? root[7];
   const exclusively = <T>(run: () => Promise<T>) => serialize(session.origin, account, run);
 
+  // Pairing already shared the initial calendar. Only the first device
+  // publishes later versions, independently of its queue of entry edits.
+  function calendarPending() {
+    const paired = device.pairing?.active;
+    return !applicant && !!paired && !!device.calendar &&
+      device.calendar.calendar !== paired.configuration.calendar &&
+      device.calendar.calendar !== device.confirmedCalendar;
+  }
+
+  async function confirmCalendar(sent?: Version) {
+    if (!sent || !calendarPending()) return;
+    await exclusively(async () => {
+      await guard();
+      if (device.calendar?.calendar === sent.calendar)
+        await checkpoint({ confirmedCalendar: sent.calendar }, []);
+    });
+  }
+
   function status() {
     const { delivery, pairing } = device;
     const gaps = delivery?.missing.length ?? 0;
@@ -315,7 +334,9 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     const requested = device.requests?.[reference];
     const saved = device.sending?.[reference];
     const received = device.received?.[reference];
-    if (!saved && !received && !requested && device.sent?.[reference] === snapshot) return;
+    // Older vaults can prove confirmation from a completed, identical send.
+    if (!saved && !received && !requested && device.sent?.[reference] === snapshot)
+      return confirmCalendar(summary.calendar);
     // The writer may still need pages from before it sent us its edits.
     // Reconstruct that order from the currently eligible view only.
     let prior = saved;
@@ -353,6 +374,8 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
     for (let part = 0; part < count; ++part) {
       const start = part * pageSize;
       await send(chain, { ...summary, position, part, count, references: summary.references.slice(start, start + pageSize) });
+      // The relay confirmed the calendar even if a later entry batch fails.
+      if (part === 0) await confirmCalendar(summary.calendar);
       const unseen = requested && Object.keys(requested.parts).length && !requested.parts[position]?.includes(part);
       const page = edits.slice(start, start + pageSize).filter(edit => !needed || unseen || needed.has(edit.operation));
       for (let offset = 0; offset < page.length; offset += batchSize) {
@@ -502,7 +525,7 @@ export function transfers({ identity, hpke, session, device, writer, current, sy
   }
 
   return {
-    recipients, sendHistory, sendAuthored, requestHistory, receiveHistory, status,
+    recipients, sendHistory, sendAuthored, requestHistory, receiveHistory, status, calendarPending,
     receiveCopies(edits: Edit[], tips: string[], signal: AbortSignal) {
       return delivery(tips, signal).apply(edits);
     },

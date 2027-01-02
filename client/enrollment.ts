@@ -81,7 +81,7 @@ export function createEnrollment(session: ReturnType<typeof createSession>, argo
     // Direct copies can reveal a missing definition without a history summary.
     const progress = controller.progress();
     const seed = progress.applicant ? progress.active?.configuration.indicators : undefined;
-    return { ...view, gaps: status.gaps,
+    return { ...view, pending: view.pending + Number(transfer.calendarPending()), gaps: status.gaps,
       provisional: view.provisional || status.provisional || hasIndicatorGap(view.settings, seed) };
   }
 

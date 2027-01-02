@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { interrupt } from "../offline/interrupt.mjs";
+import { chooseAppearance, retained } from "./appearance.mjs";
 import { checkNetwork, checkPublisher, observe, pairByScan, rows, signIn, unlock } from "./home-sync.mjs";
 import { change, favorite, group, sync } from "./indicators.mjs";
 import { enroll, screen } from "./phone-pairing.mjs";
@@ -27,6 +28,51 @@ async function zone(ui, name) {
   await ui.expect("current-zone", name);
   await ui.expect("save-result", "Time zone saved locally.");
   await ui.enter("close-settings");
+}
+
+async function pendingChanges(ui, count) {
+  const label = count === 0 ? "No pending changes" : count === 1 ? "1 change pending" : count + " changes pending";
+  assert.equal(await ui.text("count"), count + " pending sync");
+  await ui.accessible("button", "Sync options · " + count + " pending");
+  await ui.syncMenu();
+  assert.equal(await ui.evaluate('document.querySelector("#sync-actions strong").innerText'), label);
+  await ui.enter("close-sync");
+}
+
+// The first relay carries the calendar summary. The next one carries entries.
+async function loseRelayReply(ui, index) {
+  await ui.evaluate(`window.relays = 0;
+    window.fetch = (send => async (url, options) => {
+      const reply = await send(url, options);
+      if (reply.ok && url.endsWith("/relay") && ++relays === ${index}) {
+        window.fetch = send;
+        throw Error("Lost relay confirmation");
+      }
+      return reply;
+    })(fetch); void 0`);
+}
+
+async function retryZone(ui, user) {
+  await reopen(ui, user);
+  await retained(ui, "dark");
+  await ui.enter("settings");
+  await ui.expect("current-zone", west);
+  await ui.enter("close-settings");
+  await pendingChanges(ui, 1);
+  await network(ui, false);
+  await observe(ui);
+  await signIn(ui, user);
+  await ui.checkSync();
+  await pendingChanges(ui, 1);
+
+  await loseRelayReply(ui, 1);
+  await ui.syncAction();
+  await ui.expect("setup-error", "Sync unconfirmed");
+  assert.ok(await ui.evaluate("relays === 1 && results.uploads === 0"));
+  await pendingChanges(ui, 1);
+  await sync(ui);
+  await pendingChanges(ui, 0);
+  await sync(ui);
 }
 
 export async function list(ui) {
@@ -260,8 +306,7 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     first = (await right.text("access")).slice(-10);
     assert.equal(first, today);
     assert.ok(await ready(right), "Missing current event at pairing");
-    const midnight = Date.parse(first), hour = 3600000;
-    const day = offset => new Date(midnight + offset * 24 * hour).toISOString().slice(0, 10);
+    const day = offset => new Date(Date.parse(first) + offset * 86400000).toISOString().slice(0, 10);
     next = day(1);
     prior = day(-1);
     await signIn(right, applicant);
@@ -275,12 +320,27 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     assert.ok(delivered.includes(red) && !delivered.includes(green));
     assert.ok(await ready(right), "Pre-pairing history disabled the current event");
     assert.ok(!await right.evaluate('!!document.querySelector("#zone")'));
-    await right.page("Network.enable");
-    await network(right, true);
-    await checkPublisher(right, false);
+    await left.page("Network.enable");
+    await network(left, true);
+    await checkPublisher(left, false);
+    await chooseAppearance(left, "dark");
+    await pendingChanges(left, 0);
     await zone(left, west);
-    await sync(left);
+    await pendingChanges(left, 1);
+    assert.equal((await rows(left, user.account)).attempts.length, 0);
+    await sync(right);
+    await right.expect("current-zone", berlin);
+    await isolated(right);
+  }));
+  await quit();
 
+  await desktop(tab => phone("capture", async mobile => {
+    const left = screen(tab), right = screen(mobile);
+    await retryZone(left, user);
+    await reopen(right, applicant);
+    await right.expect("current-zone", berlin);
+    await isolated(right);
+    const midnight = Date.parse(first), hour = 3600000;
     // 01:00 UTC is still the previous day in New York in both summer and winter.
     boundary = await capture(right, midnight + hour, first);
     selected = await capture(right, midnight + 25 * hour, next);
@@ -288,6 +348,10 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     if (audit) [selected, twin] = [twin, selected];
     await expectList(right, [boundary, selected, twin], [boundary.id, selected.id, twin.id]);
     await network(right, false);
+    await observe(right);
+    await signIn(right, applicant);
+    await right.checkSync();
+    await right.expect("current-zone", berlin);
     for (const ui of [right, right, left]) {
       await sync(ui);
       if (ui === left) await ui.enter("settings");
@@ -295,6 +359,7 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
       if (ui === left) await ui.enter("close-settings");
       await expectList(ui, [boundary, selected, twin]);
     }
+    console.log("Offline time zone passed through restart, sign-in, lost relay reply, retry and later phone sync.");
     const restricted = (await list(right)).find(row => row.id === boundary.id);
     assert.ok(restricted.restricted && !restricted.move, "Phone offered a move before its grant");
     await network(right, true);
@@ -315,7 +380,7 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
     moved = await move(right, selected, first);
     await expectList(right, [boundary, twin, control, moved], [moved.id]);
     await isolated(right);
-  }));
+  }), true);
   await quit();
 
   await desktop(tab => phone("capture", async mobile => {
@@ -363,6 +428,12 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
         "Hidden date disclosed");
     }
     await zone(left, berlin);
+    await pendingChanges(left, 1);
+    await loseRelayReply(left, 2);
+    await left.syncAction("send-history");
+    await left.expect("setup-error", "Delivery unconfirmed");
+    assert.equal(await left.evaluate("relays"), 2);
+    await pendingChanges(left, 0);
     await sync(left);
     await sync(right);
     await right.expect("current-zone", berlin);
@@ -406,6 +477,7 @@ export async function dayCorrection({ desktop, phone: visit, quit, invitation, c
       await left.expect("save-result", event + " saved locally.");
     });
     assert.equal(earlier.day, prior);
+    await pendingChanges(left, 2);
     await change(left, event, "red", "event", event);
     await favorite(left, "Overload");
     await choose(left, "tap");
