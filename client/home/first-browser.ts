@@ -297,7 +297,11 @@ export function firstBrowser(home: Instance, argon: Argon2id, hpke: Hpke, onLock
           await change(() => device.register(username, password, invitation, passphrase));
         await change(() => session.login(username, password));
         await change(() => device.activate(passphrase));
-        return await history();
+        // Activation has committed. A failed first read now needs local unlock,
+        // even on a fresh page that had no account hints when it opened.
+        check();
+        if (!target) throw Error("Missing activated account");
+        return target;
       } catch (error) {
         // A valid sign-in can still be for the wrong account. Discard its
         // session before retrying. Keep the checked account and pending vault.

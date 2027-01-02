@@ -15,7 +15,7 @@ export async function system(ui, value) {
   await ui.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
 }
 
-// Only call with a blank setup or synthetic Today. Sample the painted scene,
+// Only call with a blank setup, blank unlock or synthetic Today. Sample the painted scene,
 // independent of the SVG's structure, to catch a missing or obscured offline asset.
 async function scene(ui, name, mode, clip) {
   const { data } = await ui.page("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: !!clip });
@@ -104,17 +104,39 @@ function layout(setup) {
   const surface = style(setup ? ".setup" : ".indicator");
   const start = box(setup ? ".step" : ".capture");
   const other = box(setup ? ".hero" : ".daily");
+  const field = setup && document.querySelector(".step input");
   return {
     width: Math.round(shell.width), centered: Math.abs(shell.x * 2 + shell.width - document.documentElement.clientWidth) < 1,
     columns: desktop ? (setup ? hero.right <= start.left : start.right < other.left &&
       Math.abs(start.width / other.width - 1.34) < .02) : other.bottom <= start.top,
     colors: [page.backgroundColor, page.color, surface.backgroundColor],
-    input: setup ? [style("#invitation").color, style("#invitation").backgroundColor] : null,
+    input: field ? [getComputedStyle(field).color, getComputedStyle(field).backgroundColor] : null,
     title: style("h1").fontSize, question: setup ? null : style(".daily").backgroundColor,
     overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, cropped,
     icons: ["#theme", "#settings"].every(id => box(id + " svg").width >= 18),
     details: document.querySelector("#service").checkVisibility(),
   };
+}
+
+// Check the blank form before capturing it. Never return account labels or input values to the driver.
+function blankSetup(state) {
+  const visible = selector => document.querySelector(selector)?.checkVisibility();
+  const fields = [...document.querySelectorAll("input, select, textarea")];
+  if (fields.some(field => field.value) || document.querySelector("#count, #entries, #save, #sync-options, .journal"))
+    return false;
+  if (state === "welcome") {
+    const choices = [...document.querySelectorAll("button.choice")];
+    return !fields.length && visible("#continue") && choices.length === 2 &&
+      choices.every((button, i) => button.id === ["first-device", "join-phone"][i] &&
+        button.checkVisibility() && button.querySelector("svg")?.checkVisibility() && button.innerText.trim() &&
+        button.getBoundingClientRect().bottom <= innerHeight) &&
+      choices[0].getBoundingClientRect().bottom <= choices[1].getBoundingClientRect().top;
+  }
+  if (state === "setup")
+    return fields.length === 1 && visible("#invitation") && visible("#begin") && visible("#cancel-setup");
+  const account = document.querySelector("#account");
+  return fields.length === 2 && visible("#account") && account.options.length >= 3 &&
+    account.selectedOptions[0]?.text === "Choose an account" && visible("#passphrase") && visible("#unlock");
 }
 
 function todayLayout() {
@@ -177,7 +199,7 @@ export async function signalViews(ui, state) {
 }
 
 export async function visualStates(ui, state) {
-  const setup = state === "setup";
+  const setup = ["welcome", "setup", "unlock"].includes(state);
   for (const [width, height, area] of sizes) {
     const desktop = width > 720;
     await ui.page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: !desktop });
@@ -187,7 +209,7 @@ export async function visualStates(ui, state) {
       await system(ui, mode);
       assert.deepEqual(await ui.evaluate(`(${layout})(${setup})`), {
         width: area, centered: true, columns: true, colors: [background, text, surface],
-        input: setup ? [text, mode === "dark" ? background : surface] : null,
+        input: setup && state !== "welcome" ? [text, mode === "dark" ? background : surface] : null,
         title: setup ? desktop ? "40px" : "32px" : desktop ? "56px" : "36px",
         question: setup ? null : wash, overflow: false, cropped: [], icons: true, details: false,
       }, name);
@@ -202,7 +224,11 @@ export async function visualStates(ui, state) {
           comparisons: { skipped: [], answered: [desktopAnswer], comparisons: [desktopAnswer, phoneAnswer] }[state],
         }, name + " live and saved results");
       }
-      await scene(ui, name, mode);
+      if (setup) {
+        assert.ok(await ui.evaluate(`(${blankSetup})(${JSON.stringify(state)})`), name + " blank setup controls");
+        const bottom = await ui.evaluate('Math.ceil(document.querySelector(".setup").getBoundingClientRect().bottom)');
+        await scene(ui, name, mode, { x: 0, y: 0, width, height: Math.max(height, bottom), scale: 1 });
+      } else await scene(ui, name, mode);
       await ui.enter("settings");
       await ui.wait("appearance-system");
       assert.deepEqual(await ui.evaluate(`(() => {

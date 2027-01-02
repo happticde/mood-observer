@@ -158,10 +158,24 @@ in the cached page. Use only disposable profiles and synthetic data.
 
 The [first browser check](../../tests/home/enrollment.mjs) follows the
 [accepted setup journey](../product/user-journeys.md#set-up-the-first-browser).
-It reads the downloaded document in a temporary directory, tests both
-groups on and offline, then reopens Chrome cold with both hosts stopped.
-An interrupted draft cannot record or register. A verified setup can
-resume after lost registration and activation replies. Check the first
+Start with **Set up first device** or **Connect this phone**. Only the
+[first device](../../client/home/src/routes/FirstSetup.svelte) needs the
+four invitation, document, verification and activation steps. The test
+reads the downloaded document in a temporary directory and checks both
+groups on and offline. Cancel during verification. The old answers
+must fail against the next copy. No journal, pending count or recording
+control is available. The [core browser check](../../tests/postgres/sessions/first-device.mjs)
+also attempts an actual break before activation. Expect rejection with
+no record or pending edit.
+
+Restart with both hosts stopped. Even the right local password cannot
+open a pending setup. Choose **Setup & devices**, then **Resume first
+device setup**. At home, try signing in first after a lost reply. Use the
+same invitation if registration is still needed. Expect one account and
+one grant. Interrupt the first read after activation. Expect a return to
+local unlock and successful offline access without reloading. Repeat on
+a fresh profile with an inactivity lock between the final vault write
+and transaction completion. The account must remain selectable. Check the first
 grant, the local time zone suggestion, the chosen Tokyo zone in both
 the pending and activated vault, an encrypted break in that zone and the
 unchanged queue of another account. Check keyboard activation, accessible
@@ -172,7 +186,8 @@ The [reopening check](../../tests/home/reopen.mjs) continues with the same
 two accounts. Expire the server session before saving and exit Chrome.
 Restart once with the network disabled and once with the network available
 but both hosts stopped. Expect a locked screen without records or counts.
-Select the local account and use its local password. Check the original
+Select the local account and use its local password. Expect **Today**
+without setup steps or visible connection details. Check the original
 day, capture time and pending status against the protected record. Reject
 a wrong local password and a substituted record. Switch accounts, then try
 an incorrect account password through setup. Compare both encrypted queues
@@ -201,7 +216,7 @@ the shared layout and colors. The fast suite reproduces all six pages.
 The [home test instance](#home-test-instance) runs the separate
 [integrated checks](../../tests/home/appearance.mjs) in Chrome. Use
 `sh tests/postgres/check-isolation.sh 18 --home` for both setup and Today.
-For local visual comparison, save all 42 synthetic screenshots to a
+For local visual comparison, save all 54 synthetic screenshots to a
 fresh directory outside the checkout.
 
 ```sh
@@ -237,8 +252,13 @@ simulated phone and the Android check-ins job
 exercise separate choices. The fixed viewport checks use desktop Chrome.
 Keep the physical phone and owner verdict for [R1](https://github.com/happticde/mood-observer/issues/67).
 
-Compare seven states in each size and palette. Start with `setup` and
-`today` (the unanswered question). In `answered` and `skipped`, one
+Compare nine states in each size and palette. Start with `welcome`
+(two device choices), `setup` (blank invitation) and `unlock` (no
+account selected, offline). The fixture checks that the fields are
+empty before capturing these views. Use interaction checks for the
+remaining setup steps. Keep credentials and recovery material out of
+previews. Continue with `today` (the unanswered question).
+In `answered` and `skipped`, one
 **Overload** and three **Short break** entries give the same red signal.
 Only the answer adds a green impression. In `comparisons`, the newer
 desktop check-in appears above the phone's earlier provisional green
@@ -303,7 +323,8 @@ and a disposable home service. Keep the desktop signed in and unlocked.
    access from today and the option to record a short break before signing
    in for sync. A closed or expired invitation cannot approve a phone.
    After a decline, open a fresh code and reuse the local password.
-   If approval may have committed, use **Resume pairing at home**.
+   If approval may have committed, select the local account on the
+   unlock screen. Open **Setup & devices** and choose **Resume pairing**.
 
 The desktop tests also cover invalid links, a different history digest,
 a second scan, an expired desktop session and cancellation after a lost
@@ -326,7 +347,8 @@ first browser check verifies the file download.
    Open the sync control and choose **Pair a phone or resume delivery**.
    Sign in to the same account
    on both screens. On the desktop choose **Pair without a camera**.
-   On the phone choose **Join on this phone** and enter
+   On the phone choose **Connect this phone**, then **Pair without a
+   camera**. Enter
    the eight-character desktop invitation and a separate local password.
 2. Choose **Find phone request** on the desktop and **Show comparison**
    on the phone. Check the target and all eight groups. Stop on any

@@ -11,7 +11,7 @@ COPYFILE_DISABLE=1 tar -cf - \
     client/home/appearance.ts client/home/first-browser.ts client/home/phone.ts client/home/qr.ts client/home/probe.ts client/home/home.css \
     client/home/package.json client/home/package-lock.json client/home/tsconfig.json \
     client/home/vite.config.js client/home/src/app.html client/home/src/routes/+page.ts \
-    client/home/src/routes/+page.svelte client/home/src/routes/FirstBrowser.svelte \
+    client/home/src/routes/+page.svelte client/home/src/routes/FirstBrowser.svelte client/home/src/routes/FirstSetup.svelte \
     client/home/src/routes/AppHeader.svelte client/home/src/routes/Lake.svelte client/home/src/routes/IndicatorSettings.svelte \
     client/home/src/routes/DailySignal.svelte client/home/src/routes/LocalHistory.svelte client/home/src/routes/PhonePairing.svelte \
     client/home/src/routes/QrPairing.svelte client/home/src/routes/Indicators.svelte client/home/qr-license.txt \

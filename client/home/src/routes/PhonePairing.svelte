@@ -114,7 +114,7 @@
     <button class="cancel" id="manual-pair" aria-expanded={manual} disabled={busy}
       onclick={() => manual = !manual}>Pair without a camera</button>
     {#if manual}
-      <p>Choose Join on this phone on the other screen. Enter this invitation within ten minutes.</p>
+      <p>On your phone, choose Connect this phone, then Pair without a camera. Enter this invitation within ten minutes.</p>
       <p class="code" id="invite-code">{view.code}</p>
       <button id="offer" disabled={busy} onclick={() => run(() => browser.pairing().offer(view!.code!),
         "Could not find a matching phone. Check the request and retry.")}>Find phone request</button>
